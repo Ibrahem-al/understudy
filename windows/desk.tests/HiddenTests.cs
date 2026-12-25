@@ -178,8 +178,8 @@ public class HiddenTests : Real
         try
         {
             var t = await web.Text();
-            Expect(!new[] { "4111", "4222", "4333", "4444", "4555", "4666", "4777", "4888" }.Any(t.Contains), t);
-            Expect(t.Split("= \"•••\"").Length == 9 && t.Contains("\"Empty card number\" = \"\"") && t.Contains("\"Town\" = \"Lisbon\""), t);
+            Expect(!new[] { "4111", "4222", "4333", "4444", "4555", "4666", "4777", "4888", "4999" }.Any(t.Contains), t);
+            Expect(t.Split("= \"•••\"").Length == 10 && t.Contains("\"Empty card number\" = \"\"") && t.Contains("\"Town\" = \"Lisbon\""), t);
             Expect(t.Contains("= \"My account number is on the letter\"") && t.Contains("= \"It is on the letter\""), t);
         }
         finally { await p.Close(); }

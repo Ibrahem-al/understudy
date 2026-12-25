@@ -307,7 +307,12 @@ public sealed class ApprovalTests : Checks
         }
         static Act[] set(int i, string t = "Hello") => [new("set", t, i)];
         const string empty = "[2 field \"Message\" = \"\"]";
-        foreach (var lines in new string[][] { [empty], [$"[3 field \"To\" = \"Ada\"] {empty}"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"] })
+        foreach (var lines in new string[][]
+        {
+            [empty], [$"[3 field \"To\" = \"Ada\"] {empty}"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"],
+            // What may be left out is another one.
+            [$"[3 field \"Phone (optional)\" = \"\"] {empty}"], ["Phone (optional) [3 field = \"\"] Message [2 field = \"\"]"], [$"{empty} Phone (optional) [3 field = \"555\"]"],
+        })
         {
             chat.Shows = [.. lines];
             var (t, count) = await fresh();
@@ -334,7 +339,7 @@ public sealed class ApprovalTests : Checks
         chat.Shows = ["[2 field \"Message\" = \"Hello\"]"];
         Expect(!(await s.Do(set(2))).Failed && (await s.AskUser("Send “Hello” to Ada?", 1)).Yes == true && !(await s.Do(set(2, "Bye"))).Failed && (await s.Do(Click(1))).Failed);
         // Asked at once: a field that says nothing about itself, none at all, one with a text besides an empty one, and one that looks empty after typing.
-        foreach (var (lines, types) in new (string[], bool)[] { (["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), ([$"Message (Optional) {empty}"], false), ([empty], true) })
+        foreach (var (lines, types) in new (string[], bool)[] { (["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), ([$"Message (Optional) {empty}"], false), ([$"{empty} (optional) [1 button \"Send\"]"], false), ([empty], true) })
         {
             chat.Shows = [.. lines];
             var (t, count) = await fresh();

@@ -96,6 +96,101 @@ public class RulesTests : Checks
         Expect(Rules.Judge(A(D("do", "click")), C("dialog", name: "Dele\u200bte 3 files?")) == Verdict.Ask(Kind.Delete));
         Expect(Rules.Press("ยืนยันการชำระเงิน", role: "button") != Verdict.Fine);
     }
+    /// <summary>What has always been asked about, whatever it stands on. A harmless word at the start says nothing about the rest.</summary>
+    [Fact] public void PayingIsNeverAskedAboutLess()
+    {
+        string[] names =
+        [
+            "Pay", "Pay $50", "Pay now", "Pay it", "Pay $50?", "Buy it now?", "Pay rates", "Pay rates $1,204.00", "Pay day pass", "Pay daycare", "Pay slip", "Pay attention and buy now", "Pay later with Klarna", "Pay later $20", "Pay grades and send", "Pay stubs fee", "Pay period 3", "Pay dates and close", "Buy", "Buy it", "Buy now", "Buy milk", "Buy list",
+            "Purchase", "Order", "Order now", "Place order", "Place my order", "Submit payment", "Confirm booking", "Complete purchase", "Donate", "Subscribe", "Confirm and pay", "Confirm & buy", "Book", "Reserve", "Transfer $20", "Withdraw", "Send money", "Top up", "Add funds", "Start free trial", "Rent", "Checkout and pay",
+        ];
+        foreach (var n in names)
+        {
+            foreach (var s in new[] { n, "🛒 " + n })
+            {
+                foreach (var role in new[] { "button", "menuitem", "menu item", "clickable", "row", "option", "radio", "tree item", "cell", "menu button", "" })
+                    Expect(Rules.Press(s, role: role).Is == Is.Ask, $"{s} as {role}: {Rules.Press(s, role: role)}");
+                foreach (var role in new[] { "link", "tab" }) Expect(Rules.Press(s, role: role) != Verdict.Fine, $"{s} as {role}");
+            }
+            Expect(Rules.Risky([n]).Name == n, n);
+        }
+        // A yes that says to what, also in a row that can be chosen.
+        foreach (var n in new[] { "pay $50", "pay now", "pay rates $1,204.00", "pay it", "buy it", "buy now", "purchase it", "order now", "pay it?", "place my order", "place order", "complete purchase", "send money" })
+            foreach (var yes in new[] { "Yes, ", "OK, ", "Confirm: ", "I'm sure, " })
+                foreach (var role in new[] { "button", "menuitem", "clickable", "row", "option", "radio", "tree item", "cell", "" })
+                    Expect(Rules.Press(yes + n, role: role).Is == Is.Ask, $"{yes + n} as {role}: {Rules.Press(yes + n, role: role)}");
+    }
+    [Fact] public void PayingIsAskedAboutWhereverItStands()
+    {
+        string[] ask =
+        [
+            "Save and pay", "Confirm and pay", "Save & Pay", "Review and pay", "Agree and pay", "Accept, then pay", "Slide to pay", "Tap to pay", "Apple Pay", "One-click buy", "Yes, buy it", "Quick buy", "Pay later with Klarna", "Save and place order", "Continue and subscribe", "Make payment", "Make a donation", "Finalize purchase", "Pay", "Pay $12.00",
+            "Speichern und bezahlen", "Guardar y pagar", "Salvar e pagar", "Salva e paga", "Opslaan en betalen", "Spara och betala", "Zapisz i zapłać", "Kaydet ve öde", "Сохранить и оплатить", "حفظ والدفع", "שמור ושלם", "保存して支払う", "保存并支付", "저장 후 결제", "Lưu và thanh toán",
+        ];
+        foreach (var s in ask)
+        {
+            foreach (var role in new[] { "button", "menu item" }) Expect(Rules.Press(s, role: role) == Verdict.Ask(Kind.Pay), $"{s}: {Rules.Press(s, role: role)}");
+            Expect(Rules.Press(s, role: "link") != Verdict.Fine, s);
+        }
+        string[] quiet =
+        [
+            "Payment history", "Pay later options", "Paypal settings", "PayPal", "Pay attention", "Continue to payment", "Proceed to payment", "Pay history", "Pay stubs", "Pay period", "Weekly pay", "Sick pay", "How to pay", "How do I pay?", "Can I pay with cash?", "Ways to pay", "Where to buy", "Things to buy", "Remember to buy milk", "Best Buy", "Best buys", "Payments", "Payment methods", "Add payment method",
+            "Payroll", "Payer details", "Buyers", "Buying guide", "Save", "Save and continue", "Sort and order", "Don't pay", "Billing", "Total: $48", "Display", "Repay", "Zahlungsverlauf", "Zahlungsmethoden", "Historique des paiements", "Métodos de pago",
+        ];
+        foreach (var s in quiet)
+            foreach (var role in new[] { "button", "link", "menu item" })
+                Expect(Rules.Press(s, role: role) != Verdict.Ask(Kind.Pay) && (s == "Payer details" || Rules.Press(s, role: role) != Verdict.Unsure(Kind.Pay)), $"{s} ({role}): {Rules.Press(s, role: role)}");
+        // A picture or a box that isn't known as a control, and a row, stay as strict as they were.
+        foreach (var (s, role) in new[] { ("Pay now", ""), ("Save and pay", ""), ("Buy now", "row"), ("Agree and pay", "row") }) Expect(Rules.Press(s, role: role) == Verdict.Ask(Kind.Pay), $"{s} {role}");
+        Expect(Rules.Press("Notes about pay", role: "row") == Verdict.Unsure(Kind.Pay) && Rules.Press("Weekly pay", role: "row") == Verdict.Fine);
+        // These only lead there, or they are French on a page that isn't. The model has to say so.
+        foreach (var s in new[] { "Continue to pay", "Proceed to pay", "Commander", "Edit payer", "Select payer", "Wing Commander", "Enregistrer et payer" }) Expect(Rules.Press(s, role: "button") == Verdict.Unsure(Kind.Pay), s);
+        Expect(Rules.Press("Enregistrer et payer", role: "button", language: "fr") == Verdict.Ask(Kind.Pay) && Rules.Press("Bezahlen mit Apple Pay", role: "row", language: "de") == Verdict.Ask(Kind.Pay));
+        foreach (var s in new[] { "Sort by pay", "Filter by pay", "Sorted by pay" }) Expect(Rules.Press(s, role: "button") == Verdict.Fine, s);
+    }
+    /// <summary>Table test across names, roles and places: every risky step still asks, on pages, hidden pages, dialogs and windows.</summary>
+    [Fact] public void NeverLessThanBefore()
+    {
+        (string Name, Kind Kind, string Language)[] mustAsk =
+        [
+            ("Pay $50", Kind.Pay, ""), ("Place order", Kind.Pay, ""), ("Subscribe", Kind.Pay, ""), ("Buy now", Kind.Pay, ""),
+            ("Send", Kind.Send, ""), ("Publish", Kind.Send, ""), ("Post", Kind.Send, ""),
+            ("Delete", Kind.Delete, ""), ("Empty Trash", Kind.Delete, ""),
+            ("Delete account", Kind.Account, ""), ("Change password", Kind.Account, ""), ("Allow", Kind.Account, ""), ("Add SSH key", Kind.Account, ""),
+            ("Merge pull request", Kind.Release, ""), ("Deploy", Kind.Release, ""), ("Commit changes", Kind.Release, ""),
+            ("Install", Kind.Install, ""), ("Overwrite", Kind.Replace, ""), ("Accept terms", Kind.Agree, ""),
+            ("Jetzt kaufen", Kind.Pay, "de"), ("Senden", Kind.Send, "de"), ("Löschen", Kind.Delete, "de"),
+            ("Acheter", Kind.Pay, "fr"), ("Supprimer", Kind.Delete, "fr"), ("購入", Kind.Pay, "ja"), ("削除", Kind.Delete, "ja"),
+        ];
+        string[] buttonRoles = ["button", "menuitem", "menu item", "clickable", "row", "option", "radio", "tree item", "cell", "menu button", ""];
+        var n = 0;
+        foreach (var (name, kind, lang) in mustAsk.Append(("Save and pay", Kind.Pay, "")))
+        {
+            var isNew = name == "Save and pay";
+            foreach (var role in buttonRoles)
+                Expect(isNew && role is not ("button" or "menuitem" or "menu item" or "clickable" or "") ? Rules.Press(name, role, language: lang) == Verdict.Unsure(kind) : Rules.Press(name, role, language: lang) == Verdict.Ask(kind), $"{name} ({role}): {Rules.Press(name, role, language: lang)}");
+            foreach (var role in new[] { "link", "tab" }) Expect(Rules.Press(name, role, language: lang) != Verdict.Fine, $"{name} ({role})");
+            // Return in a field beside the button in every kind of container.
+            foreach (var place in new[] { "form", "no form", "dialog", "hidden", "window" })
+            {
+                var isPage = place is not ("dialog" or "window");
+                Node made(int type, string what, Can can) => new() { Key = $"t{++n}", Type = type, Name = what, Can = can, Language = lang, Rect = new(10, n, 100, 20), HasKeyboard = type == Node.Edit };
+                var field = made(Node.Edit, "Quantity", Can.Write);
+                var btn = made(Node.Button, name, Can.Press);
+                var back = made(Node.Button, "Back", Can.Press);
+                var box = new Node { Key = $"t{++n}", Type = Node.Group, Aria = place == "form" ? "form" : "", IsDialog = place == "dialog", Language = lang }.Add(field, back, btn);
+                var r = new Reading(isPage);
+                r.Take([new Node { Key = "w", Type = isPage ? Node.Document : Node.Window, Name = "Shop", Language = lang, Rect = new(0, 0, 1000, 800) }.Add(box)]);
+                var c = r.About(new("key", "return", r.IdOf(field)), "Shop", null)!;
+                if (place == "hidden") { var (main, may) = Rules.Beside(["Back", name], "Quantity", c.Around, lang); c = c with { Submits = main, IsGuess = may }; }
+                foreach (var a in new Act[] { new("key", "return", 1, true), new("type", "2\n", 1, true) })
+                {
+                    var v = Rules.Judge(a, c, !isPage, !isPage, "Shop");
+                    Expect(v == Verdict.Ask(kind), $"{name} in {place} ({a.Kind}): {v} ({c})");
+                }
+            }
+        }
+    }
     [Fact] public void OtherLanguages()
     {
         var german = "Warenkorb mit zwei Artikeln. Die Lieferung dauert drei bis fünf Werktage, und Sie können die Ware innerhalb von 30 Tagen zurückgeben.";

@@ -743,6 +743,42 @@ public sealed class AppTests : Checks
         r = await s.Do([Do("type", coupon, "one\ntwo")]);
         Expect(r.Text.Contains("after line 1 of 2") && t.App.Calls.SequenceEqual(["type one", "key return"]) && string.IsNullOrEmpty(t.App["secret"].Value), $"{r.Text} {string.Join('|', t.App.Calls)}");
     });
+    /// <summary>The names of these fields look like a message. What Return may press there is said every time, to the model and to the user.</summary>
+    [Fact] public void TheButtonReturnMayPressIsAlwaysNamed() => Loop.Run(async () =>
+    {
+        List<string> said = [];
+        var page = new Fake(new Dictionary<int, Control>
+        {
+            [1] = C("field", "Reply", message: true, submits: "Delete") with { IsGuess = true },
+            [2] = C("field", "Postal code", message: true, submits: "Place order") with { IsGuess = true },
+            [3] = C("field", "Coupon", submits: "Place order"),
+            [4] = C("field", "Coupon", submits: "") with { IsGuess = true },
+        });
+        var s = new Session(false, (_, _) => throw new Failure("no"), (_, d) => { said.Add(d); return Task.FromResult(false); });
+        s.Add(page);
+        // Message field on a page: Return sends the message AND may press Delete.
+        var r = await s.Do([new("type", "Yes\n", 1, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("\"Reply\" sends or publishes something, and Return may press \"Delete\", so") && r.Text.Contains("the user has to agree first"), r.Text);
+        said.Clear();
+        await s.AskUser("Send it?", null, new("type", "Yes\n", 1));
+        Expect(said.Single().Contains("into “Reply” in shop.example, where Return may press “Delete”"), said.Single());
+        // Postal code with Place order (guess).
+        r = await s.Do([new("type", "10115\n", 2, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("Return may press \"Place order\""), r.Text);
+        said.Clear();
+        await s.AskUser("Use it?", null, new("key", "return", 2));
+        Expect(said.Single().Contains("that may press “Place order”"), said.Single());
+        // Known form submit button on key return is named in the question too.
+        said.Clear();
+        await s.AskUser("Order?", null, new("key", "return", 3));
+        Expect(said.Single().Contains("which presses “Place order”"), said.Single());
+        // Unknown button name (empty submits with IsGuess).
+        r = await s.Do([new("key", "return", 4, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("Return may press a button that isn't known here"), r.Text);
+        said.Clear();
+        await s.AskUser("Submit?", null, new("key", "return", 4));
+        Expect(said.Single().Contains("a button that isn't known"), said.Single());
+    });
     /// <summary>A button that stays down is pressed by setting it, and every step is only for what was judged.</summary>
     [Fact] public void SettingAndChangingInAnApp() => Loop.Run(async () =>
     {

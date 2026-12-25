@@ -148,5 +148,16 @@ public sealed class ReadingTests : Checks
                 Expect(c?.Submits == "Publish" && Rules.Judge(new("key", "return", 1), c) == Verdict.Ask(Kind.Send), $"{aria} ({inside.Length}, {inDialog}): {c}");
                 Expect(Rules.Judge(new("type", "hi\n", 1, true), c) == Verdict.Ask(Kind.Send), $"{aria} type ({inDialog}): {c}");
             }
+        // Forms laid out as lists or tables, and a side button like "Add a gift note" or "Save draft" before "Place order" or "Send".
+        foreach (var (aside, main, kind) in new[] { ("Add a gift note", "Place order", Kind.Pay), ("Save draft", "Send", Kind.Send) })
+        {
+            var field = edit("Note");
+            var row1 = new Node { Key = $"k{++count}", Type = Node.ListItem, Rect = new(0, y += 22, 400, 22) }.Add(field, btn(aside));
+            var row2 = new Node { Key = $"k{++count}", Type = Node.ListItem, Rect = new(0, y += 22, 400, 22) }.Add(btn(main));
+            var list = new Node { Key = $"k{++count}", Type = Node.List, Rect = new(0, 0, 400, 100) }.Add(row1, row2);
+            var (r, _) = Read(Doc(Part("form", list)));
+            var c = r.About(new("key", "return", r.IdOf(field)), "", null);
+            Expect(c?.Submits == main && Rules.Judge(new("key", "return", 1), c) == Verdict.Ask(kind), $"{aside} / {main}: {c}");
+        }
     }
 }

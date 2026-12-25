@@ -241,6 +241,13 @@ public static partial class Words
         if (!Rx.Has(now, "^(?!(?:make|change|set|do) (?:it|that|them) (?!later|now|in|on))" + wish)) return null;
         return (t[..m.Index].Trim(' ', ',', '.', ';', ':', '-', '–', '—'), now);
     }
+    /// <summary>Whether they only don't want to see it for the moment: "find me two hotels, don't open anything yet".</summary>
+    public static bool IsOnlyYet(string s)
+    {
+        var clean = Clean(s);
+        var rest = Rx.Replace(clean, @"(?:n['’]t|\b(?:dont|not|never|without|no need))\b[^.,;:!?]*\byet\b", "");
+        return Background(s) == true && rest != clean && Background(rest) != true;
+    }
     /// <summary>Whether the user wants a task's page left behind the button on the pill ("in the background", "don't open it"), or opened (false). Null when they
     /// said neither. By a fixed rule, so that a page never opens against their word: any "not" before "open" counts, and "open it" only as a whole sentence.</summary>
     public static bool? Background(string s)
