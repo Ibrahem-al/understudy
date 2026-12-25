@@ -109,10 +109,11 @@ public class PracticeTests : Real
         // Stopped in the middle of a word.
         Expect(await p.Do("do", "click", "id", name) is null);
         var typing = p.Real.Type(new string('a', 4000));
-        Expect(await Until(async () => (await p.Said()).Contains("a")), p.Why());
+        Expect(await Until(async () => (await p.Real.Focused())?.Value?.Contains('a') == true), p.Why());
         p.Pass.End();
         Expect(await Throws<Failure>(() => typing));
-        var said = await p.Said();
+        var said = "";
+        Expect(await Until(async () => { var now = await p.Said(); var same = now == said && now.Contains("name is a"); said = now; return same; }, 5) && said.Length < 2000, said);
         await Task.Delay(300);
         Expect(await p.Said() == said);
     });
