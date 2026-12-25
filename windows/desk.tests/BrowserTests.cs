@@ -9,7 +9,7 @@ public class BrowserTests : Real
     private static async Task Open(string file, Func<Browsers, Web, BrowserSurface, Pass, Task> use, string path = "/page.html")
     {
         await Site.Run();
-        var b = new Browsers { Only = file };
+        var b = new Browsers { Only = file, Notes = x => Shots.Note($"{file} {x}") };
         if (b.Name != Names[file]) return; // not on this machine
         try
         {
@@ -18,11 +18,11 @@ public class BrowserTests : Real
             await s.Settle();
             // A browser can bring back what it had the last time.
             if ((await b.Tabs()).Where(t => t.Tab != s.Tab).ToList() is { Count: > 0 } old) { await b.Close(old); await s.Settle(); }
-            // The first time on a new machine a browser takes its time.
-            await Until(async () => !(await s.Read()).Text.Contains("(the page is still loading)"), 25);
             var kind = await s.Kind();
             if (path == "/page.html" && kind is PageKind.SignIn) throw new Failure($"{kind}");
             s.Accept("practice.example", false);
+            // The first time on a new machine a browser takes its time.
+            await Until(async () => !(await s.Read()).Text.Contains("(the page is still loading)"), 25);
             await use(b, new Web(s), s, pass);
         }
         // Closed first, because one that was ended brings its tabs back the next time.
@@ -87,13 +87,17 @@ public class BrowserTests : Real
         Expect(await web.Do("do", "goto", "text", "back") is var back && back == null, back);
         await s.Settle();
         Expect((await web.Text()).Contains("Press me"), await web.Text());
-        Expect(await web.Do("do", "goto", "text", "https://practice.example/late") is var gone && gone == null, gone);
-        s.Accept("practice.example", false);
-        await s.Settle();
-        Expect(await web.Says("Late button"), await web.Text());
-        Expect(await web.Do("do", "goto", "text", "https://practice.example/page.html") is var there && there == null, there);
-        s.Accept("practice.example", false);
-        await s.Settle();
+        // To an address, there and back a few times.
+        async Task go(string to, string says)
+        {
+            var no = await web.Do("do", "goto", "text", "https://practice.example" + to);
+            if (no != null) Shots.Screen($"{file}-goto.png", Win.Frame(Win.H(s.Tab.Window)));
+            Expect(no == null, no);
+            s.Accept("practice.example", false);
+            await s.Settle();
+            Expect(await web.Says(says), await web.Text());
+        }
+        for (var k = 0; k < 4; k++) { await go("/late", "Late button"); await go("/page.html", "Press me"); }
         // One that opens a tab of its own: the task goes along.
         Expect(await web.Click("Another page in a new tab", "link") is null);
         await s.Settle();

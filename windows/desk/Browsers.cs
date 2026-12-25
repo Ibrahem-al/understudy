@@ -106,6 +106,8 @@ public sealed class Browsers : IBrowser
     private double asked = double.NegativeInfinity;
     /// <summary>For tests: another one than the user has chosen.</summary>
     internal string? Only { get; init; }
+    /// <summary>For tests: how it went on the way to an address.</summary>
+    internal Action<string>? Notes { get; init; }
     internal string File => Chosen().File;
     /// <summary>The one that the user has chosen in Windows for the web, if it is one of these. Otherwise Edge, which every Windows 11 has.</summary>
     private (Maker Maker, string File) Chosen()
@@ -189,9 +191,10 @@ public sealed class Browsers : IBrowser
                 return true;
             })) return false;
             // The keyboard gets there a little later, and before that this key would press something in the page.
-            for (var end = Awake.Now + 1.5; !await HasKeyboard(f, bar); await Task.Delay(30)) if (Awake.Now > end) return false;
+            for (var end = Awake.Now + 1.5; !await HasKeyboard(f, bar); await Task.Delay(30)) if (Awake.Now > end) { Notes?.Invoke("the bar doesn’t get the keyboard"); return false; }
             await Press(f, "return", pass);
             if (await Left(f, tab, s, 3)) return true;
+            if (Notes is { } say) say($"{k}: still at {(await f.Look(true)).Address}, not at {url}; {(await HasKeyboard(f, bar) ? "the keyboard is in the bar" : "the keyboard is elsewhere")}, {(await IsLoading(tab) ? "loading" : "not loading")}");
             // It is on its way there, or that key got lost.
             if (k > 0 || !await HasKeyboard(f, bar)) return await Left(f, tab, s, 5);
         }

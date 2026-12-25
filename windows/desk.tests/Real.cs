@@ -35,6 +35,8 @@ public abstract class Real : Checks
     /// <summary>On a machine that has just been set up, the Start menu opens by itself, over everything, and on one of GitHub's it doesn't always go when it is told to.</summary>
     protected static async Task NoMenu()
     {
+        // And its question about Linux comes when it likes.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") foreach (var x in Process.GetProcessesByName("wsl")) using (x) try { x.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         for (var k = 0; k < 8 && Win.Program(Win.Pid(Win.Front)) is { } p && Rx.Has(p, "StartMenuExperienceHost|SearchHost|CortanaUI|StartExperiencesApp|ShellExperienceHost"); k++)
         {
             await Send.Press("escape", 0, () => { });

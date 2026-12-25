@@ -214,7 +214,10 @@ function Move-Away([string]$file) {
     if (-not [IO.File]::Exists($file)) { return }
     try { [IO.File]::Delete($file); return } catch { }
     $name = 'understudy-{0}.old' -f [guid]::NewGuid().ToString('N')
-    try { [IO.File]::Move($file, (Join-Path ([IO.Path]::GetTempPath()) $name)) } catch { [IO.File]::Move($file, (Join-Path (Split-Path -LiteralPath $file) $name)) }
+    $away = Join-Path ([IO.Path]::GetTempPath()) $name
+    try { [IO.File]::Move($file, $away) } catch { }
+    # On its way to another drive Windows only copies it, and says nothing when it can't take the old one away. Then it stays in its folder under that name.
+    if ([IO.File]::Exists($file)) { try { [IO.File]::Delete($away) } catch { }; [IO.File]::Move($file, (Join-Path (Split-Path -LiteralPath $file) $name)) }
 }
 function Remove-Folder([string]$folder) { # what has just ended can hold on to a file for a moment
     for ($n = 0; [IO.Directory]::Exists($folder); $n++) {

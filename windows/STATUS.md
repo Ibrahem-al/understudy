@@ -1,13 +1,13 @@
 # Understudy for Windows: where it stands
 
-Not ready to use yet. This file says what is there and how it was tried.
+Everything of version 1 is there, but no person has used it yet. This file says what there is and how it was tried; [README.md](README.md) says what that means for you.
 
 ## 1. Core, with the rules and their tests
 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 227 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 258 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
@@ -17,3 +17,39 @@ Not taken over from the Mac's tests:
 
 Two things are stricter than on the Mac, because Windows says less: a key without a number goes only to what had the keyboard when it was judged, and a tab that comes up right after a step counts as the step's only when it
 leads where the link leads, or when the user has pressed nothing themselves.
+
+## 2. Reading and using windows
+
+There: UI Automation for apps and for pages in Edge, Chrome and Firefox, real input for what has no other way, programs by their names in the Start menu, volume and playing, and hidden pages in a WebView2 of their own.
+
+Tried in GitHub Actions, on Windows Server 2025 (x64) and Windows 11 (ARM), with real windows: a practice app (WPF) and a practice site on the same machine. `look` writes down what UI Automation says about a window; that is
+where the names of the browsers' own buttons and pages come from.
+
+What Windows made different from the Mac:
+
+- Windows refuses to let a program in the background bring a window to the front. Understudy may once it has sent a piece of input itself, so it sends one that does nothing.
+- In Edge and Chrome, rich text fields take a value without telling the page. They are typed into.
+- Firefox calls everything pressable that lies in something pressable, and doesn't say what a closed list offers.
+- A window's place has an edge that one doesn't see. Places are counted from the edge that one does see, as in the picture.
+
+## 3. The pipe, the command, the tools for agents
+
+There: `understudy.exe` (the command, and `understudy mcp`), and the named pipe between it and the app.
+
+Tried with the programs themselves: a line of tasks through the command, a whole session of an agent with a hidden page, and one with the user's screen: asked, allowed, used, taken back with Ctrl+Alt+Esc.
+
+## 4. The box, the pill, the window
+
+There: `UnderstudyApp.exe`, with the sign beside the clock.
+
+Tried: each of them alone in light and dark, with pictures that were looked at; the whole way from Ctrl+Alt+Space to the page in front, with a stand-in for Claude; and that clicks, keys, messages and presses through UI Automation
+that a program sends never say yes.
+
+## 5. setup.ps1
+
+Tried from a fresh copy in a folder with an awkward name: Windows PowerShell 5.1 on x64 and ARM, and PowerShell 7 without a .NET SDK on the machine. Check, install, connect made-up agents, a session, no update while a task is going
+on, update while an agent stays connected, take the agents out again, remove. Nothing is left, and the agents' settings are as they were, to the letter.
+
+## What is missing
+
+Compared with the Mac: talking, logins for hidden pages, apps out of sight, other browsers. What nobody has tried yet is in [README.md](README.md#what-works-and-how-that-was-seen).

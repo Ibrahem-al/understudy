@@ -136,10 +136,10 @@ if (-not $IsBare) { Expect ([Test.Vault]::Write($key, 'a-test')) 'no key could b
 Setup 0 '-Uninstall'; Has '^Removed:'; Has 'your PATH|test|what was built'
 Expect (Test-Path -LiteralPath (Join-Path $data 'tasks.json')) 'their tasks are gone, and nobody said so'
 if (-not $IsBare) { Expect ([Test.Vault]::Has($key)) 'their key is gone, and nobody said so' }
-Setup 0 '-Uninstall', '-Everything'
-if (-not $IsBare) { Has '^  the API key'; Expect (-not [Test.Vault]::Has($key)) 'the key is still there' }
 $agent.StandardInput.Close()
 [void]$agent.WaitForExit(10000)
+Setup 0 '-Uninstall', '-Everything'
+if (-not $IsBare) { Has '^  the API key'; Expect (-not [Test.Vault]::Has($key)) 'the key is still there' }
 foreach ($x in $target, $data, (Join-Path $repo 'windows/publish'), (Join-Path $repo 'windows/.dotnet'), (Join-Path $repo 'windows/core/obj')) { Expect (-not (Test-Path -LiteralPath $x)) "$x is still there: $(Get-ChildItem -LiteralPath $x -Recurse -Name -ErrorAction SilentlyContinue | Select-Object -First 10)" }
 if (-not $IsBare) { Expect (-not (Test-Path -LiteralPath $link) -and (Get-RawPath) -eq $path) "the Start menu or the PATH: $(Get-RawPath) instead of $path" }
 $left = @('.codex', '.cursor', '.gemini', '.agents', '.claude', '.config', 'AppData/Roaming/Code' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE $_) -Force -Recurse -ErrorAction SilentlyContinue } | Where-Object { $_.Name -like '*understudy*' })
