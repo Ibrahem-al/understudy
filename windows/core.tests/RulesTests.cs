@@ -246,6 +246,32 @@ public class RulesTests : Checks
                         var expected = allowedDiff ? Verdict.Unsure(kind) : was1735;
                         Expect(v == expected, $"{name} (two={two}, entered={entered}, {place}): got {v}, expected {expected} (1735c7e={was1735}, c={c})");
                     }
+        // A message field in a dialog or window always asks on Return (never returns early on Unsure from a button beside it).
+        foreach (var btnName in new[] { "Comment", "Reply", "Continue to pay", "Renew" })
+            foreach (var place in new[] { "dialog", "window" })
+                foreach (var entered in new[] { false, true })
+                {
+                    Node made(int type, string what, Can can) => new() { Key = $"msg{++n}", Type = type, Name = what, Can = can, Rect = new(10, n, 100, 20), HasKeyboard = type == Node.Edit };
+                    var field = made(Node.Edit, "Message", Can.Write);
+                    var btn = made(Node.Button, btnName, Can.Press);
+                    var box = new Node { Key = $"msg{++n}", Type = Node.Group, IsDialog = place == "dialog" }.Add(field, btn);
+                    var r = new Reading(false);
+                    r.Take([new Node { Key = "w", Type = Node.Window, Name = "App", Rect = new(0, 0, 1000, 800) }.Add(box)]);
+                    foreach (var a in new Act[] { new("key", "return", r.IdOf(field)), new("type", entered ? "hi\n" : "\n", r.IdOf(field)) })
+                    {
+                        var c = r.About(a, "App", null)!;
+                        var v = Rules.Judge(a, c, app: true, theirs: true, place: "App");
+                        Expect(c.Message && v == Verdict.Ask(Kind.Send), $"{btnName} in {place} ({a.Kind}, entered={entered}): got {v} ({c})");
+                    }
+                }
+        // Even with an explicit Control(message: true) beside an Unsure submit button in an app window or dialog.
+        foreach (var btnName in new[] { "Comment", "Reply", "Continue to pay", "Renew" })
+            foreach (var inDialog in new[] { false, true })
+                foreach (var a in new Act[] { new("key", "return", 1), new("type", "hi\n", 1), new("type", "\n", 1) })
+                {
+                    var c = new Control("field", "Message", message: true, submits: btnName, isInDialog: inDialog);
+                    Expect(Rules.Judge(a, c, app: true, theirs: true, place: "App") == Verdict.Ask(Kind.Send), $"{btnName} dialog={inDialog} {a.Kind}");
+                }
     }
     [Fact] public void OtherLanguages()
     {

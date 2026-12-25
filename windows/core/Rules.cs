@@ -598,12 +598,11 @@ public static partial class Rules
                 if (c.Role == "dialog") return Dialog(c.Name);
                 if (k != "space" && c.Secret) return Verdict.Never("signing in is up to the user");
                 // In an app Return presses the window's own button, whatever else has the keyboard.
-                if (app && k != "space" && Submits(c) is var v && v != Verdict.Fine) return v;
-                if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return Press(c.Name, c.Role, c.Around, c.Language);
-                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return chosen;
+                var submits = app && k != "space" ? Submits(c) : Verdict.Fine;
+                if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return submits.Or(Press(c.Name, c.Role, c.Around, c.Language));
+                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return submits.Or(chosen);
                 if (k == "space") return c.Role is "checkbox" or "switch" or "radio" ? Press(c.Name, c.Role, c.Around, c.Language) : Verdict.Fine;
-                if (c.Message) return Verdict.Ask(Kind.Send);
-                return Submits(c);
+                return c.Message ? submits.Or(Verdict.Ask(Kind.Send)) : Submits(c);
             default: return Verdict.Fine;
         }
     }

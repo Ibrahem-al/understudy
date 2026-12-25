@@ -91,7 +91,7 @@ public sealed class Reading(bool isPage)
     private static string? InApp(Node n) => n.Type switch
     {
         Node.Button when !IsPressed(n) && n.Can.HasFlag(Can.Open) => "menu button",
-        Node.Button or Node.SplitButton => "button", Node.CheckBox => "checkbox", Node.Radio => "radio", Node.ComboBox => IsWritten(n) ? "field" : "select", Node.Edit => "field", Node.Slider => "slider", Node.Link => "link", Node.MenuItem => "menu item",
+        Node.Button or Node.SplitButton => "button", Node.CheckBox => "checkbox", Node.Radio => "radio", Node.ComboBox => "select", Node.Edit => "field", Node.Slider => "slider", Node.Link => "link", Node.MenuItem => "menu item",
         Node.Spinner => "stepper", Node.Tab => "tab", Node.ListItem or Node.DataItem or Node.TreeItem => "row", Node.Window => "window",
         Node.Document => IsWritten(n) ? "field" : null,
         Node.HeaderItem when IsPressed(n) => "button",
@@ -190,9 +190,10 @@ public sealed class Reading(bool isPage)
                 if (kind == "row") { var t = string.Join(" | ", Texts(n).Select(Clean).Where(s => s != "").Distinct()); if (t == "") t = label; line += $" \"{t.Cut(200)}\""; named = t != ""; inside = hasControls ? n.Children.SelectMany(Controls) : []; }
                 else if (named) line += $" \"{label.Cut(90)}\"";
                 if (n.IsOn is { } on && kind != "row") line += on ? " (on)" : " (off)"; else if (kind is "checkbox") line += " (off)";
-                if (kind is "field" or "select") { line += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; inside = kind == "field" ? (n.Type == Node.ComboBox && n.IsOpen == true ? n.Children.Where(c => c.Type != Node.Edit) : []) : n.IsOpen == true ? n.Children : []; }
+                if (kind is "field" or "select") { line += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; if (kind == "field") inside = []; else inside = n.IsOpen == true ? n.Children : []; }
                 else if (kind is "slider" or "stepper") line += $" = {(string.IsNullOrEmpty(n.Value) ? "?" : n.Value)}";
                 else if (kind is not "row" and not "menu item") inside = HasControls(n) ? n.Children : [];
+                if (kind == "select" && n.Type == Node.ComboBox && IsWritten(n)) line += " (takes any text)";
                 if (n.IsPassword) line += " (password)";
                 if (n.IsSelected || kind == "radio" && n.IsOn == null && n.IsSelected) line += " (selected)";
                 if (n.IsOpen is { } open && kind is "row" or "button" or "menu button" && n.IsOpen == true) line += " (open)";
@@ -362,17 +363,6 @@ public sealed class Reading(bool isPage)
     /// <summary>All of its text, up to a length.</summary>
     public static string TextOf(Node n, int most) { var b = new System.Text.StringBuilder(); foreach (var t in Texts(n)) { if (b.Length > most) break; b.Append(t).Append(' '); } return Clean(b.ToString()).Cut(most); }
 
-    /// <summary>The one entry of an editable dropdown with this name, or null.</summary>
-    public Node? Option(Node n, string text)
-    {
-        if (isPage || n.Type != Node.ComboBox || Role(n) != "field") return null;
-        var target = Menus.Bare(text);
-        if (target == "") return null;
-        static IEnumerable<Node> items(IEnumerable<Node> some) => some.SelectMany(r => r.All()).Where(x => x.Type is Node.ListItem or Node.MenuItem);
-        var pool = items([n]).Concat(n.IsOpen == true ? items(roots.Skip(1)) : []).DistinctBy(x => x.Key).Where(o => Menus.Bare(Label(o)) == target).ToList();
-        return pool is [var one] ? one : null;
-    }
-
     /// <summary>What the rules need to know about it.</summary>
     /// <param name="marked">What was on show when the window was last marked, or null.</param>
     public Control? About(Act a, string app, HashSet<string>? marked)
@@ -390,7 +380,6 @@ public sealed class Reading(bool isPage)
         var label = Label(n);
         var dialog = DialogOf(n);
         var isField = role == "field" || n.IsPassword;
-        if (a.Kind == "set" && a.Text is { } pick && Option(n, pick) != null) role = "select";
         var words = string.Join(' ', label, n.Id, n.Help);
         var (around, language) = (isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", LanguageOf(n));
         var (submits, isGuess, isMay) = isField || a.Kind is "type" or "key" ? Submits(n, a, around, language) : default;

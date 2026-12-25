@@ -20,12 +20,15 @@ internal sealed class Thing(string key, int type, string name = "", params Thing
     public bool Claims { get; init; }
     /// <summary>Whether it gets the keyboard when it is asked to take it.</summary>
     public bool TakesFocus { get; init; } = type == Node.Edit;
+    public bool RefusesWrite { get; init; }
     public List<Thing> Inside { get; set; } = [.. inside];
-    public IEnumerable<Thing> All() => Inside.SelectMany(t => t.All()).Prepend(this);
+    /// <summary>Entries that only appear in the tree while the control is open, as in WPF and WinUI dropdowns.</summary>
+    public List<Thing> Options { get; init; } = [];
+    public IEnumerable<Thing> All() => (IsOpen == true ? Inside.Concat(Options) : Inside).SelectMany(t => t.All()).Prepend(this);
     public Node Of(string? keyboard) => new Node
     {
         Key = Key, Type = Type, Name = Name, Value = Value, Aria = Aria, Rect = Rect, Can = Can, IsEnabled = IsEnabled, IsSelected = IsSelected, IsPassword = IsPassword, IsDialog = IsDialog, IsOn = IsOn, IsOpen = IsOpen, HasKeyboard = Key == keyboard || Claims, Handle = this,
-    }.Add([.. Inside.Select(t => t.Of(keyboard))]);
+    }.Add([.. (IsOpen == true ? Inside.Concat(Options) : Inside).Select(t => t.Of(keyboard))]);
 }
 
 /// <summary>A program made of a few named things, which writes down what was done to it. It asks the task's pass right before it is clicked or typed into, as the real one does.</summary>
@@ -70,6 +73,7 @@ internal sealed class PretendApp : IApp
         menus["help"] = [new("about", Node.MenuItem, "About")];
         return this;
     }
+    public Dictionary<string, List<Thing>> Popups => menus;
     private readonly Dictionary<string, List<Thing>> menus = [];
     /// <summary>What a right click opens.</summary>
     public List<Thing> Context { get; init; } = [];
@@ -88,18 +92,24 @@ internal sealed class PretendApp : IApp
         if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Press)) return Task.FromResult(false);
         if (t.IsOn is { } on) t.IsOn = !on;
         if (t.Type == Node.MenuItem) Shut();
-        if (t.Type == Node.ListItem && Windows.SelectMany(w => w.All()).FirstOrDefault(p => p.Type == Node.ComboBox && p.Inside.Contains(t)) is { } box) box.Value = t.Name;
+        if (t.Type == Node.ListItem && Windows.SelectMany(w => w.All()).FirstOrDefault(p => p.Type == Node.ComboBox && (p.Inside.Contains(t) || p.Options.Contains(t) || menus.TryGetValue(p.Key, out var m) && m.Contains(t))) is { } box) box.Value = t.Name;
         Calls.Add($"press {t.Key}");
         return Task.FromResult(true);
     }
     public Task<bool> Select(Node n) => Task.FromResult(false);
     public Task<bool> Open(Node n, bool isOpen)
     {
+        if (n.Handle is Thing { Type: Node.ComboBox } box && box.Can.HasFlag(Can.Open))
+        {
+            box.IsOpen = isOpen;
+            if (menus.TryGetValue(n.Key, out var list)) { if (isOpen) Popup(n.Key, list); else Shut(); }
+            return Task.FromResult(true);
+        }
         if (!menus.TryGetValue(n.Key, out var items)) return Task.FromResult(false);
         if (isOpen) Popup(n.Key, items); else Shut();
         return Task.FromResult(true);
     }
-    public Task<bool> Write(Node n, string text) { if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Write)) return Task.FromResult(false); t.Value = text; Calls.Add($"write {t.Key}"); return Task.FromResult(true); }
+    public Task<bool> Write(Node n, string text) { if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Write) || t.RefusesWrite) return Task.FromResult(false); t.Value = text; Calls.Add($"write {t.Key}"); return Task.FromResult(true); }
     public Task<bool> Focus(Node n) { if (n.Handle is not Thing { TakesFocus: true } t) return Task.FromResult(false); Keyboard = t.Key; return Task.FromResult(true); }
     public Task<bool> Raise(Node window) { Calls.Add($"raise {window.Name}"); return Task.FromResult(true); }
     public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Task.FromResult(true);

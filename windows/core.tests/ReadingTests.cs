@@ -24,7 +24,7 @@ public sealed class ReadingTests : Checks
         var gift = r.Of(1)!.Name;
         r.Take([Doc(secret)]);
         Expect(gift == "Gift" && r.Of(1) == null && r.Of(2)?.Key == "secret");
-        // An open select ComboBox (such as <div role=combobox><input></div>) keeps its inner Edit reachable; only an editable ComboBox ("field") hides its inner Edit.
+        // An open select ComboBox keeps its inner Edit reachable; an editable app ComboBox is a select marked "(takes any text)".
         foreach (var isPage in new[] { false, true })
         {
             var innerEdit = new Node { Key = "cb-edit", Type = Node.Edit, Name = "Filter", Can = Can.Write, Rect = new(10, 40, 120, 18) };
@@ -36,8 +36,9 @@ public sealed class ReadingTests : Checks
             var ra = new Reading(isPage);
             ra.Take([win]);
             var vt = ra.App([win], []).Text;
-            Expect(vt.Contains("select \"Colour\" = \"Blue\"") && vt.Contains("field \"Filter\" = \"\""), $"isPage={isPage}: {vt}");
-            Expect(vt.Contains("field \"Font\" = \"Arial\"") && !vt.Contains("field \"Font\" = \"\"") && vt.Contains("\"Consolas\""), $"isPage={isPage}: {vt}");
+            Expect(vt.Contains("select \"Colour\" = \"Blue\"]") && vt.Contains("field \"Filter\" = \"\""), $"isPage={isPage}: {vt}");
+            if (!isPage) Expect(vt.Contains("select \"Font\" = \"Arial\" (takes any text)]") && vt.Contains("\"Consolas\""), vt);
+            else Expect(vt.Contains("field \"Font\" = \"Arial\"]"), vt);
         }
     }
     /// <summary>Numbers, kinds and states in brackets are ours and not the page's.</summary>

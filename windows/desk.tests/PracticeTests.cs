@@ -23,6 +23,32 @@ public class PracticeTests : Real
         Expect(await p.Says("colour Blue"), p.Why());
         Expect(await p.Do("do", "set", "id", await p.Id("Name", "field"), "text", "Grüße, 你好") is var set && set == null, set);
         Expect(await p.Says("name is Grüße, 你好"), p.Why());
+        // Editable WPF dropdown: marked "(takes any text)", asks before "Delete everything" (closed or open), chooses "50%", and writes free text "Georgia".
+        Expect(text.Contains("select \"Action\" = \"Consolas\" (takes any text)"), text);
+        var says = false;
+        var sess = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(says));
+        sess.Add(p.App);
+        var action = await p.Id("Action", "select");
+        foreach (var harmless in new[] { false, true })
+        {
+            var r = await sess.Do([new("set", "Delete everything", action, harmless)]);
+            Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains("deletes something"), $"closed harmless={harmless}: {r.Text}");
+        }
+        var r50 = await sess.Do([new("set", "50%", action)]);
+        Expect(!r50.Failed, r50.Text);
+        Expect(await p.Says("action chose 50%"), p.Why());
+        var rGeo = await sess.Do([new("set", "Georgia", action)]);
+        Expect(!rGeo.Failed, rGeo.Text);
+        Expect(await p.Says("action text Georgia"), p.Why());
+        Expect(await p.Real.Open((await p.Real.Look()).SelectMany(n => n.All()).First(n => n.Name == "Action" && n.Type == Node.ComboBox), true));
+        var rOpen = await sess.Do([new("set", "Delete everything", action, true)]);
+        Expect(rOpen.Failed && rOpen.Text.Contains("NOT DONE"), rOpen.Text);
+        says = true;
+        var del = new Act("set", "Delete everything", action);
+        Expect((await sess.AskUser("Delete everything?", null, del)).Yes == true);
+        var rDel = await sess.Do([del]);
+        Expect(!rDel.Failed, rDel.Text);
+        Expect(await p.Says("action chose Delete everything"), p.Why());
     });
     [Fact] public void Types() => Go(async () =>
     {

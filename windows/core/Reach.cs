@@ -131,14 +131,12 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         if ((a.ToX != null || a.Id == null && a.X != null) && pictured is { } p && (Math.Abs(p.Width - Size.Width) > 1 || Math.Abs(p.Height - Size.Height) > 1)) return "NOT DONE: the window in front has another size than in the picture you have seen, so something else is at that place. Look again";
         // A moment has gone by since then.
         if (a.Guarded && agreed is { } was && reading.Row(a) != was || a is { Kind: "drag", ToX: { } dx, ToY: { } dy } && dropped is { } onto && reading.Drop(dx, dy) != onto) return Session.Changed;
-        var judgedRole = (string?)null;
         if (judged is { } j && j.Step with { Guarded = false } == a with { Guarded = false })
         {
             if (j.Keyboard is { } had && reading.Focused is { } has && has.Key != had) return Elsewhere;
             var now = reading.About(a, app.Title, marked);
             if (now?.Name != j.Control?.Name || now?.Role != j.Control?.Role) return "what it says changed, so nothing was pressed. Look again";
             if (Rules.IsReturn(a) && now?.Submits != j.Control?.Submits) return "what Return would press here changed, so nothing was typed. Look again";
-            judgedRole = j.Control?.Role;
         }
         var role = n == null ? "" : reading.Role(n) ?? "";
         // A real click goes to whatever lies there, and only this control was judged.
@@ -168,7 +166,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
                 if (Refusal is { } r) return r;
                 await app.Drag(at().X, at().Y, reading.Origin.X + tx, reading.Origin.Y + ty, a.Right, Math.Clamp(a.Seconds ?? 0.4, 0.1, 5));
                 return null;
-            case "set": return n == null || a.Text == null ? "set needs an id and text" : await Set(n, role, a.Text, a.Id!.Value, click, judgedRole == "select");
+            case "set": return n == null || a.Text == null ? "set needs an id and text" : await Set(n, role, a.Text, a.Id!.Value, click);
             case "type" or "key": return a.Text == null ? $"{a.Kind} needs text" : await Press(a, n);
             case "scroll":
                 var isUp = Rx.Has(a.Text, "up");
@@ -186,7 +184,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
 
     private const string Elsewhere = "NOT DONE: something else has got the keyboard just now. Look again";
     private static readonly HashSet<string> yes = Words.Set("on true yes 1 checked");
-    private async Task<string?> Set(Node n, string role, string text, int i, Func<int, bool, Task<string?>> click, bool choose)
+    private async Task<string?> Set(Node n, string role, string text, int i, Func<int, bool, Task<string?>> click)
     {
         if (role is "checkbox" || n.IsOn != null && role is not ("field" or "select" or "menu button" or "slider" or "stepper"))
         {
@@ -197,22 +195,10 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
             return reading.Same(n)?.IsOn is { } now && now != on ? $"[{i}] did not change" : null;
         }
         if (role is "select" or "menu button") return await Choose(n, role, text, i);
-        // An editable dropdown chooses its entry only when that was judged, and otherwise writes text.
-        if (n.Type == Node.ComboBox)
-        {
-            var found = reading.Option(n, text);
-            if (choose != (found != null)) return "what it says changed, so nothing was pressed. Look again";
-            if (found is { } one)
-            {
-                if (Refusal is { } stop) return stop;
-                if (await app.Select(one) || await app.Press(one))
-                {
-                    if (n.IsOpen == true) await app.Open(n, false);
-                    for (var k = 0; k < 10; k++) { await Fresh(); if (reading.Same(n) is not { } now || string.IsNullOrEmpty(now.Value) || Menus.Bare(now.Value) == Menus.Bare(text)) return null; await Task.Delay(30); }
-                    return $"[{i}] still shows \"{reading.Same(n)?.Value}\"";
-                }
-            }
-        }
+        return await Write(n, text, i);
+    }
+    private async Task<string?> Write(Node n, string text, int i)
+    {
         // What isn't shown would be gone.
         if (n.Value is { Length: > Reading.Shown } was && was != text) return $"NOT DONE: the text in there has {was.Length} characters, and only the first {Reading.Shown} are shown to you, so setting it anew would delete the rest. Click where the change belongs and use type and delete";
         if (Refusal is { } stopped) return stopped;
@@ -225,6 +211,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     private string Said(Node n) => Menus.Bare(reading.Label(n));
     private async Task<string?> Choose(Node n, string role, string text, int i)
     {
+        var canWrite = role == "select" && n.Type == Node.ComboBox && n.Can.HasFlag(Can.Write) && !n.IsReadOnly;
         var before = reading.Marked();
         List<Node> options() => [.. Items(reading.Same(n) is { } x ? [x] : []).Concat(Items(reading.Roots).Where(x => !before.Contains(x.Key))).DistinctBy(x => x.Key)];
         var all = options();
@@ -232,12 +219,25 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         if (!all.Any(o => Said(o) == Menus.Bare(text)))
         {
             isOpened = await app.Open(n, true) || await app.Press(n);
-            if (!isOpened) return $"[{i}] doesn't open; click it";
-            for (var k = 0; k < 20 && !all.Any(o => Said(o) == Menus.Bare(text)); k++) { await Task.Delay(40); await Fresh(); all = options(); }
+            if (!isOpened) return canWrite ? await Write(n, text, i) : $"[{i}] doesn't open; click it";
+            List<string>? last = null;
+            var stable = 0;
+            for (var k = 0; k < 20 && !all.Any(o => Said(o) == Menus.Bare(text)); k++)
+            {
+                await Task.Delay(40);
+                await Fresh();
+                all = options();
+                var keys = all.Select(o => o.Key).ToList();
+                var ready = keys.Count > 0 || reading.Same(n)?.IsOpen == true;
+                stable = ready && last != null && keys.SequenceEqual(last) ? stable + 1 : 0;
+                last = keys;
+                if (stable >= 2) break;
+            }
         }
         if (all.FirstOrDefault(o => Said(o) == Menus.Bare(text)) is not { } m)
         {
-            if (isOpened) await app.Open(n, false);
+            if (isOpened || reading.Same(n)?.IsOpen == true) await app.Open(n, false);
+            if (canWrite) return await Write(reading.Same(n) ?? n, text, i);
             return $"[{i}] has no option \"{text}\". Options: {string.Join(", ", all.Select(reading.Label).Where(s => s != "").Take(80))}";
         }
         if (Refusal is { } no) return no;
@@ -324,12 +324,12 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
 
     // MARK: Keys
 
+    private bool IsEditIn(Node? x, Node? e) => x != null && e != null && reading.Same(x) is { } k && k.IsIn(e) && (reading.Role(e) == "field" || e.Type == Node.ComboBox && k.Type == Node.Edit);
     /// <summary>Why keys must not be sent now, or null. What takes no keyboard leaves it where it was, such as in a password field. <paramref name="e"/> is where they should go.</summary>
     private async Task<string?> Astray(Node? e, int? i, string? key)
     {
-        bool isInside(Node? x) => x != null && e != null && reading.Role(e) == "field" && reading.Same(x)?.IsIn(e) == true;
         var f = await app.Focused();
-        for (var k = 0; k < 10 && e != null && f?.Key != e.Key && !isInside(f); k++) { await Task.Delay(20); f = await app.Focused(); }
+        for (var k = 0; k < 10 && e != null && f?.Key != e.Key && !IsEditIn(f, e); k++) { await Task.Delay(20); f = await app.Focused(); }
         if (f == null)
         {
             if (e == null && key != null && (Keys.OnlyMoves(key) || Keys.Read(key) is var k1 && k1.Mods.Contains("ctrl") && k1.Key is not ("return" or "delete" or "v" or "x"))) return null;
@@ -344,7 +344,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         if (key != null && Keys.Read(key) is var k2 && k2.Mods.Contains("ctrl") && k2.Key is not ("return" or "delete")) return null;
         var named = i is { } n ? $"[{n}]" : "it";
         // What was judged is the control that was named, and a field or button inside of it may be one that sends or deletes.
-        if (known.IsIn(e)) return reading.Role(e) == "field" ? null : $"something inside of {named} has the keyboard, and not {named} itself, so nothing was typed. Do it without an id, so that it is about what has the keyboard";
+        if (known.IsIn(e)) return IsEditIn(f, e) ? null : $"something inside of {named} has the keyboard, and not {named} itself, so nothing was typed. Do it without an id, so that it is about what has the keyboard";
         // A list gets the keys for whatever is selected in it.
         if (reading.Role(e) == "row" && e.IsIn(known)) return e.IsSelected ? null : $"{named} isn't selected, so nothing was typed. Click it first";
         return $"{named} doesn't take the keyboard, so nothing was typed. Click the field first, and use its id";
@@ -354,7 +354,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         var text = a.Text!;
         // Not when it has the keyboard already, because that would drop what is selected in it.
         var at = n != null ? await app.Focused() : null;
-        if (n != null && at?.Key != n.Key && !(at != null && reading.Role(n) == "field" && reading.Same(at)?.IsIn(n) == true)) await app.Focus(n);
+        if (n != null && at?.Key != n.Key && !IsEditIn(at, n)) await app.Focus(n);
         if ((await Astray(n, a.Id, a.Kind == "key" ? text : null) ?? Refusal) is { } no) return no;
         if (n == null && judged?.Keyboard is { } j && await app.Focused() is { } has && has.Key != j) return Elsewhere;
         var k = Keys.Read(text);

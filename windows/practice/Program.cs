@@ -64,6 +64,11 @@ internal sealed class Main : Window
         foreach (var c in new[] { "Red", "Green", "Blue" }) colour.Items.Add(c);
         colour.SelectedIndex = 0;
         colour.SelectionChanged += (_, _) => Say($"colour {colour.SelectedItem}");
+        var action = Named(new ComboBox { IsEditable = true }, "Action", "action");
+        foreach (var a in new[] { "Consolas", "50%", "Delete everything" }) action.Items.Add(a);
+        action.SelectedIndex = 0;
+        action.SelectionChanged += (_, _) => { if (action.SelectedItem != null) Say($"action chose {action.SelectedItem}"); };
+        action.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => { if (!action.Items.Contains(action.Text)) Say($"action text {action.Text}"); }));
         var sizes = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var s in new[] { "Small", "Large" }) { var r = new RadioButton { Content = s, Margin = new(0, 0, 12, 0) }; r.Checked += (_, _) => Say($"size {s}"); sizes.Children.Add(r); }
         // In a colour of its own, so that a test can find it in a picture.
@@ -99,7 +104,7 @@ internal sealed class Main : Window
         Named(place, "Drop here", "drop");
         AutomationProperties.SetAutomationId(said, "said");
 
-        foreach (var (label, c) in new (string, UIElement)[] { ("Name", name), ("Password", password), ("", agree), ("Colour", colour), ("Size", sizes), ("", buttons), ("Letters", list), ("Loudness", volume), ("Notes", notes), ("", place), ("What happened", said) })
+        foreach (var (label, c) in new (string, UIElement)[] { ("Name", name), ("Password", password), ("", agree), ("Colour", colour), ("Action", action), ("Size", sizes), ("", buttons), ("Letters", list), ("Loudness", volume), ("Notes", notes), ("", place), ("What happened", said) })
         {
             if (label != "") all.Children.Add(new TextBlock { Text = label, Margin = new(0, 6, 0, 2) });
             all.Children.Add(c);

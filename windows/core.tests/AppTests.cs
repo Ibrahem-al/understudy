@@ -129,46 +129,47 @@ public sealed class AppTests : Checks
             Expect((await act(x)).Contains("doesn't say what has the keyboard"), $"{x}: {await act(x)}");
         Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("ctrl+x") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
         Expect(await act(Do("key", text: "escape")) == "done" && await act(Do("key", text: "ctrl+s")) == "done");
-        // A writable combo box (such as "File name:" in a Save dialog) is a field, while a read-only one stays a select.
-        var fontList = new Thing("font", Node.ComboBox, "Font",
-            new Thing("font-edit", Node.Edit, "Font") { Value = "Arial", Rect = new(120, 320, 180, 20) },
-            new Thing("opt-arial", Node.ListItem, "Arial") { Can = Can.Select | Can.Press, Rect = new(120, 340, 180, 20) },
-            new Thing("opt-consolas", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 360, 180, 20) },
-            new Thing("opt-mono1", Node.ListItem, "Mono") { Can = Can.Select | Can.Press, Rect = new(120, 380, 180, 20) },
-            new Thing("opt-mono2", Node.ListItem, "Mono") { Can = Can.Select | Can.Press, Rect = new(120, 400, 180, 20) })
-        { Value = "Arial", Can = Can.Write | Can.Open, IsOpen = true, TakesFocus = false, Rect = new(120, 320, 220, 20) };
-        w.Inside = [title, secret,
-            new("filename", Node.ComboBox, "File name:", new Thing("file-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 260, 200, 20) }) { Value = "*.txt", Can = Can.Write | Can.Open, TakesFocus = false, Rect = new(120, 260, 220, 20) },
+        // An editable combo box (such as "File name:" or "Font") is a select that says "(takes any text)", while a read-only one has no such note.
+        var fontList = new Thing("font", Node.ComboBox, "Font", new Thing("font-edit", Node.Edit, "Font") { Value = "Arial", Rect = new(120, 320, 180, 20) })
+        {
+            Value = "Arial", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, Rect = new(120, 320, 220, 20),
+            Options = [new("opt-arial", Node.ListItem, "Arial") { Can = Can.Select | Can.Press, Rect = new(120, 340, 180, 20) }, new("opt-consolas", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 360, 180, 20) }],
+        };
+        var zoomList = new Thing("zoom", Node.ComboBox, "Zoom")
+        {
+            Value = "100%", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, RefusesWrite = true, Rect = new(120, 350, 120, 20),
+            Options = [new("opt-50", Node.ListItem, "50%") { Can = Can.Select | Can.Press, Rect = new(120, 370, 120, 20) }, new("opt-100", Node.ListItem, "100%") { Can = Can.Select | Can.Press, Rect = new(120, 390, 120, 20) }],
+        };
+        var folderFiles = new Thing("folder-files", Node.List, "Items View",
+            new Thing("folder-report", Node.ListItem, "report.txt") { Can = Can.Select | Can.Press, Rect = new(120, 180, 200, 20) }) { Rect = new(120, 180, 300, 60) };
+        var fileCombo = new Thing("filename", Node.ComboBox, "File name:", new Thing("file-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 260, 200, 20) }) { Value = "*.txt", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, Rect = new(120, 260, 220, 20) };
+        a.Popups["filename"] = [new("hist-old", Node.ListItem, "earlier.txt") { Can = Can.Select | Can.Press, Rect = new(120, 280, 200, 20) }];
+        w.Inside = [title, secret, folderFiles, fileCombo,
             new("filetype", Node.ComboBox, "Save as type:") { Value = "Text Documents (*.txt)", Can = Can.Open, Rect = new(120, 290, 220, 20) },
-            fontList];
+            fontList, zoomList];
         v = (await s.Read()).Text;
-        Expect(v.Contains("field \"File name:\" = \"*.txt\"") && v.Contains("select \"Save as type:\" = \"Text Documents (*.txt)\""), v);
-        // An open editable dropdown shows its entries, and hides its inner edit box.
-        Expect(v.Contains("field \"Font\" = \"Arial\"") && v.Contains("row \"Consolas\"") && !v.Contains("field \"Font\" = \"Arial\" ]\n   ["), v);
-        int fileBox = Find(v, "field \"File name:"), fontBox = Find(v, "field \"Font");
+        Expect(v.Contains("select \"File name:\" = \"*.txt\" (takes any text)") && v.Contains("select \"Save as type:\" = \"Text Documents (*.txt)\"]"), v);
+        int fileBox = Find(v, "select \"File name:"), fontBox = Find(v, "select \"Font"), zoomBox = Find(v, "select \"Zoom");
         a.Keyboard = "file-edit";
-        Expect(Rules.Judge(Do("type", fileBox, "notes"), await s.About(Do("type", fileBox, "notes")), app: true, theirs: true) == Verdict.Fine);
-        // Typing into an editable dropdown whose inner edit already has focus does not wait 200 ms.
+        // Arrows and letters with a dropdown's id stay Unsure as in 1735c7e; typing with its id works when its inner edit has focus without waiting 200 ms.
+        Expect(Rules.Judge(Do("type", fileBox, "notes"), await s.About(Do("type", fileBox, "notes")), app: true, theirs: true) == Verdict.Unsure(Kind.Other));
+        foreach (var k in new[] { "down", "up", "d" }) Expect(Rules.Judge(Do("key", fileBox, k), await s.About(Do("key", fileBox, k)), app: true, theirs: true) == Verdict.Unsure(Kind.Other), k);
         var beganType = Awake.Now;
         Expect(await act(Do("type", fileBox, "notes")) == "done" && a["file-edit"].Value!.Contains("notes") && Awake.Now - beganType < 0.15, $"{Awake.Now - beganType:0.00} s | {string.Join('|', a.Calls)}");
-        Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt", string.Join('|', a.Calls));
-        // set on an editable dropdown chooses the entry when exactly one matches and was judged, otherwise writes.
+        // "report.txt" is written to File name: even though the folder shows a file row of that name.
         a.Calls.Clear();
-        await s.About(Do("set", fontBox, "Consolas"));
+        Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt" && a.Calls.Contains("write filename") && !a.Calls.Contains("press folder-report"), string.Join('|', a.Calls));
+        // An earlier name from the dropdown's own popup is chosen.
+        a.Calls.Clear();
+        Expect(await act(Do("set", fileBox, "earlier.txt")) == "done" && a.Calls.Contains("press hist-old") && !a.Calls.Contains("write filename"), string.Join('|', a.Calls));
+        // "Consolas" and "50%" choose from their dropdown lists (even when Write is refused, as in WinUI Zoom); "Georgia" closes the list and writes.
+        a.Calls.Clear();
         Expect(await act(Do("set", fontBox, "Consolas")) == "done" && a.Calls.Contains("press opt-consolas") && !a.Calls.Contains("write font"), string.Join('|', a.Calls));
         a.Calls.Clear();
-        await s.About(Do("set", fontBox, "Georgia"));
-        Expect(await act(Do("set", fontBox, "Georgia")) == "done" && a["font"].Value == "Georgia" && a.Calls.Contains("write font"), string.Join('|', a.Calls));
+        Expect(await act(Do("set", zoomBox, "50%")) == "done" && a.Calls.Contains("press opt-50") && !a.Calls.Contains("write zoom"), string.Join('|', a.Calls));
         a.Calls.Clear();
-        await s.About(Do("set", fontBox, "Mono"));
-        Expect(await act(Do("set", fontBox, "Mono")) == "done" && a["font"].Value == "Mono" && a.Calls.Contains("write font"), string.Join('|', a.Calls));
-        // An entry that appears between the look/judgement and the step is not chosen unasked.
-        var lateStep = Do("set", fontBox, "Delete everything");
-        await s.About(lateStep);
-        fontList.Inside.Add(new("opt-late-del", Node.ListItem, "Delete everything") { Can = Can.Select | Can.Press, Rect = new(120, 420, 180, 20) });
-        a.Calls.Clear();
-        var lateRes = await act(lateStep);
-        Expect(lateRes.Contains("Look again") && !a.Calls.Contains("press opt-late-del") && !a.Calls.Contains("write font"), $"{lateRes} | {string.Join('|', a.Calls)}");
+        var beganWrite = Awake.Now;
+        Expect(await act(Do("set", fontBox, "Georgia")) == "done" && a["font"].Value == "Georgia" && a.Calls.Contains("write font") && fontList.IsOpen == false && Awake.Now - beganWrite < 0.6, $"{Awake.Now - beganWrite:0.00} s | {string.Join('|', a.Calls)}");
         // Live focus becoming a password or card field since the last look is still off limits, and so is one known from the last look.
         a.Calls.Clear();
         a.LiveFocused = () => new Node { Key = "title", Type = Node.Edit, Name = "Title", Can = Can.Write, IsPassword = true };
@@ -183,8 +184,8 @@ public sealed class AppTests : Checks
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));
         await s.Close();
         Expect(await act(Do("type", text: "z")) == "it was stopped" && !a.Calls.Contains("type z"));
-        // Editable dropdowns in a full session: open and closed "Actions" ask before choosing risky entries, allow safe ones, and allow paying-like filenames when no entry matches.
-        foreach (var isOpen in new[] { true, false })
+        // Editable dropdowns whose entries only exist while open: "Delete everything" and "Pay now" are never done without a yes (closed or open, with or without harmless).
+        foreach (var isOpen in new[] { false, true })
         {
             var says = false;
             var t = new Stand
@@ -192,34 +193,46 @@ public sealed class AppTests : Checks
                 Makes = p =>
                 {
                     var app = new PretendApp(p, new());
-                    var actions = new Thing("actions", Node.ComboBox, "Actions",
-                        new Thing("act-edit", Node.Edit, "Actions") { Value = "", Rect = new(120, 200, 180, 20) },
-                        new Thing("act-del", Node.ListItem, "Delete everything") { Can = Can.Select | Can.Press, Rect = new(120, 220, 180, 20) },
-                        new Thing("act-pay", Node.ListItem, "Pay now") { Can = Can.Select | Can.Press, Rect = new(120, 240, 180, 20) },
-                        new Thing("act-con", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 260, 180, 20) })
-                    { Value = "", Can = Can.Write | Can.Open, IsOpen = isOpen, TakesFocus = false, Rect = new(120, 200, 220, 20) };
-                    var saveAs = new Thing("saveas", Node.ComboBox, "File name:",
-                        new Thing("save-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 300, 180, 20) },
-                        new Thing("save-readme", Node.ListItem, "readme.txt") { Can = Can.Select | Can.Press, Rect = new(120, 320, 180, 20) })
-                    { Value = "*.txt", Can = Can.Write | Can.Open, IsOpen = isOpen, TakesFocus = false, Rect = new(120, 300, 220, 20) };
-                    app.Windows[0].Inside = [actions, saveAs];
+                    var actions = new Thing("actions", Node.ComboBox, "Actions", new Thing("act-edit", Node.Edit, "Actions") { Value = "", Rect = new(120, 200, 180, 20) })
+                    {
+                        Value = "", Can = Can.Write | Can.Open, IsOpen = isOpen, TakesFocus = false, Rect = new(120, 200, 220, 20),
+                        Options =
+                        [
+                            new("act-del", Node.ListItem, "Delete everything") { Can = Can.Select | Can.Press, Rect = new(120, 220, 180, 20) },
+                            new("act-pay", Node.ListItem, "Pay now") { Can = Can.Select | Can.Press, Rect = new(120, 240, 180, 20) },
+                            new("act-con", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 260, 180, 20) },
+                        ],
+                    };
+                    var colour = new Thing("colour", Node.ComboBox, "Colour")
+                    {
+                        Value = "Red", Can = Can.Open, IsOpen = isOpen, TakesFocus = false, Rect = new(120, 300, 220, 20),
+                        Options = [new("col-red", Node.ListItem, "Red") { Can = Can.Select | Can.Press }, new("col-blue", Node.ListItem, "Blue") { Can = Can.Select | Can.Press }],
+                    };
+                    app.Windows[0].Inside = [actions, colour];
                     return app;
                 },
             };
             var sess = t.Session("work in Notepad", (_, _) => Task.FromResult(says));
             var view = (await sess.Open("Notepad")).Text;
-            int actId = Find(view, "field \"Actions"), fileId = Find(view, "field \"File name:");
+            Expect(view.Contains("select \"Actions\" = \"\" (takes any text)") && view.Contains("select \"Colour\" = \"Red\"]"), view);
+            int actId = Find(view, "select \"Actions"), colId = Find(view, "select \"Colour");
             foreach (var harmless in new[] { false, true })
             {
                 var rDel = await sess.Do([Do("set", actId, "Delete everything", harmless: harmless)]);
-                Expect(rDel.Failed && rDel.Text.Contains("NOT DONE") && !t.App.Calls.Contains("press act-del"), $"open={isOpen} harmless={harmless}: {rDel.Text}");
+                Expect(rDel.Failed && rDel.Text.Contains("NOT DONE") && !t.App.Calls.Contains("press act-del") && !t.App.Calls.Contains("write actions"), $"open={isOpen} harmless={harmless}: {rDel.Text}");
                 var rPay = await sess.Do([Do("set", actId, "Pay now", harmless: harmless)]);
-                Expect(rPay.Failed && rPay.Text.Contains("NOT DONE") && !t.App.Calls.Contains("press act-pay"), $"open={isOpen} pay harmless={harmless}: {rPay.Text}");
+                Expect(rPay.Failed && rPay.Text.Contains("NOT DONE") && !t.App.Calls.Contains("press act-pay") && !t.App.Calls.Contains("write actions"), $"open={isOpen} pay harmless={harmless}: {rPay.Text}");
             }
+            // Arrows and typing without harmless are refused; typing with harmless works when inner edit has focus.
+            Expect((await sess.Do([Do("key", actId, "down")])).Failed && (await sess.Do([Do("type", actId, "abc")])).Failed);
+            t.App.Keyboard = "act-edit";
+            Expect(!(await sess.Do([Do("type", actId, "abc", harmless: true)])).Failed && t.App["act-edit"].Value!.Contains("abc"));
             var rCon = await sess.Do([Do("set", actId, "Consolas")]);
             Expect(!rCon.Failed && t.App.Calls.Contains("press act-con") && !t.App.Calls.Contains("write actions"), $"open={isOpen} Consolas: {rCon.Text} | {string.Join('|', t.App.Calls)}");
-            var rBuy = await sess.Do([Do("set", fileId, "Buy list.txt")]);
-            Expect(!rBuy.Failed && t.App["saveas"].Value == "Buy list.txt" && t.App.Calls.Contains("write saveas"), $"open={isOpen} Buy list: {rBuy.Text}");
+            var rGeo = await sess.Do([Do("set", actId, "Georgia")]);
+            Expect(!rGeo.Failed && t.App["actions"].Value == "Georgia" && t.App.Calls.Contains("write actions"), $"open={isOpen} Georgia: {rGeo.Text}");
+            var rBlue = await sess.Do([Do("set", colId, "Blue")]);
+            Expect(!rBlue.Failed && t.App.Calls.Contains("press col-blue"), $"open={isOpen} Blue: {rBlue.Text}");
             says = true;
             var askStep = Do("set", actId, "Delete everything");
             Expect((await sess.AskUser("Delete everything?", null, askStep)).Yes == true);

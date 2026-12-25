@@ -17,6 +17,9 @@ public class TheirAppsTests : Real
         await Programs.Read();
         Rules.Apps = Programs;
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var existing = Path.Combine(documents, "already-here.txt");
+        Directory.CreateDirectory(documents);
+        File.WriteAllText(existing, "x");
         string[] files() => Directory.Exists(documents) ? Directory.GetFiles(documents) : [];
         var before = files();
         var pass = Begun();
@@ -38,15 +41,29 @@ public class TheirAppsTests : Real
             Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("File name"), 15), $"{r.Text}\n{(await app.Read()).Text}");
             await Keep(app, "notepad-saves");
             var dialogText = (await app.Read()).Text;
-            var fileMatch = Rx.Make(@"\[(\d+) field ""File name:""").Match(dialogText);
+            var fileMatch = Rx.Make(@"\[(\d+) select ""File name:"" = ""[^""]*"" \(takes any text\)\]").Match(dialogText);
             Expect(fileMatch.Success && dialogText.Contains("select \"Save as type:\""), dialogText);
             if (fileMatch.Success)
             {
+                if (!dialogText.Contains("already-here") && Rx.Make(@"\[(\d+) row ""Documents \(pinned\)""\]").Match(dialogText) is { Success: true } docsRow)
+                {
+                    var docsId = int.Parse(docsRow.Groups[1].Value);
+                    await s.Do([new("click", id: docsId)]);
+                    if (!await Until(async () => (await app.Read()).Text.Contains("already-here"), 5)) await s.Do([new("double_click", id: docsId)]);
+                    Expect(await Until(async () => (await app.Read()).Text.Contains("already-here"), 10), (await app.Read()).Text);
+                    dialogText = (await app.Read()).Text;
+                    fileMatch = Rx.Make(@"\[(\d+) select ""File name:"" = ""[^""]*"" \(takes any text\)\]").Match(dialogText);
+                }
                 var fileId = int.Parse(fileMatch.Groups[1].Value);
                 r = await s.Do([new("type", "notes", fileId)]);
+                Expect(r.Failed && r.Text.Contains("NOT DONE"), r.Text);
+                r = await s.Do([new("type", "notes", fileId, true)]);
                 Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("notes")), $"{r.Text}\n{(await app.Read()).Text}");
+                var shown = Rx.Make(@"row ""(already-here(?:\.txt)?)").Match(dialogText) is { Success: true } m ? m.Groups[1].Value : "already-here.txt";
+                r = await s.Do([new("set", shown, fileId)]);
+                Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains($"select \"File name:\" = \"{shown}\" (takes any text)")), $"{shown} | {r.Text}\n{(await app.Read()).Text}");
                 r = await s.Do([new("set", "draft.txt", fileId)]);
-                Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("field \"File name:\" = \"draft.txt\"")), $"{r.Text}\n{(await app.Read()).Text}");
+                Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("select \"File name:\" = \"draft.txt\" (takes any text)")), $"{r.Text}\n{(await app.Read()).Text}");
             }
             var save = await app.About(new("key", "return"));
             // None of the buttons in there needs a yes, and those of its scroll bars aren't among them.
@@ -66,7 +83,7 @@ public class TheirAppsTests : Real
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("hello")), $"{r.Text}\n{(await app.Read()).Text}");
             Expect(files().SequenceEqual(before), string.Join(' ', files().Except(before)));
         }
-        finally { await Keep(app, "notepad"); await s.Close(); End("notepad"); }
+        finally { await Keep(app, "notepad"); await s.Close(); End("notepad"); if (File.Exists(existing)) File.Delete(existing); }
     });
     [Fact] public void GoesThroughAFolder() => Go(async () =>
     {
