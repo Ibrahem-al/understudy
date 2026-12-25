@@ -7,7 +7,7 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 282 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 283 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 

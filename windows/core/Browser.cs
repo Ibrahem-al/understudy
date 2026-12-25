@@ -430,14 +430,18 @@ public sealed class BrowserSurface : ISurface, IBefore
         return hasMoved || Root is not { } r || Part(n, r) is var (all, view) && !all.Any(x => x.Rect.Bottom > view.Bottom + 1) ? null : stuck;
     }
     /// <summary>What lies in the part that is to be scrolled, and where that shows: in the nearest one around this that holds more than it shows, and otherwise on the page.</summary>
-    private static (List<Node> All, Box View) Part(Node? n, Node page)
+    internal static (List<Node> All, Box View) Part(Node? n, Node page)
     {
         static List<Node> of(Node x) => [.. x.All().Where(l => l.Children.Count == 0 && !l.Rect.IsEmpty)];
         // A sign can reach a little out of its button.
         const double little = 24;
         for (var (p, k) = (n, 0); p != null && p.Key != page.Key && k < 12; (p, k) = (p.Parent, k + 1))
             if (p.Rect.Height > 2 * little && of(p) is var own && own.Any(l => l.Rect.Bottom > p.Rect.Bottom + little || l.Rect.Y < p.Rect.Y - little)) return (own, p.Rect);
-        return (of(page), page.Rect);
+        // What sticks out of a list on the page moves with that list, and the page is meant.
+        static bool isInList(Node l, Node page) { for (var p = l.Parent; p != null && p.Key != page.Key; p = p.Parent) if (p.Rect.Height > 2 * little && (l.Rect.Bottom > p.Rect.Bottom + little || l.Rect.Y < p.Rect.Y - little)) return true; return false; }
+        var all = of(page);
+        var some = all.Where(l => !isInList(l, page)).ToList();
+        return (some.Any(l => l.Rect.Bottom > page.Rect.Bottom + 1 || l.Rect.Y < page.Rect.Y - 1) ? some : all, page.Rect);
     }
     /// <summary>Scrolls, and looks whether anything has moved. Not every browser does it when it is asked to, and Firefox can't be asked. All of them bring a thing into view, so then it is one that lies about a page further on.</summary>
     private async Task<bool> Move(Node? n, bool isUp, bool toEnd)

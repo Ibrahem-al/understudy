@@ -225,6 +225,7 @@ public sealed class Browsers : IBrowser
     }
     public async Task<bool> IsLoading(TabId tab) { try { return In(tab) is { } f && await f.IsLoading(); } catch (Exception e) when (e is Eyes.Gone or Busy) { return false; } }
     internal async Task<string> Signs(TabId tab) => In(tab) is { } f ? await f.Signs() : "no such tab";
+    internal async Task<string> Around(TabId tab, string name) => In(tab) is { } f ? await f.Around(name) : "no such tab";
     IReach IBrowser.Page(TabId tab, Pass pass) => In(tab) is { } f ? new PageReach(f, tab, pass) : throw new Failure(BrowserSurface.Gone);
 }
 
@@ -354,6 +355,7 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
         string one(string what, IUIAutomationElement? e) => $"{what}: " + (e == null ? "none" : string.Join(" | ", all.Select(p => { try { return $"{e.GetCurrentPropertyValue(p)}"; } catch (Exception x) { return $"0x{x.HResult:X}"; } })));
         return await read.Do(() => string.Join('\n', [one("page", s.Page), one("button", s.Reload), .. s.Tabs.Where(t => t.IsShown).Select(t => one("tab", t.E))]));
     }
+    internal async Task<string> Around(string name) { var s = await Look(true); return s.Page is { } p ? await read.Do(() => read.Way(p, name)) : "no page"; }
     public async Task<bool> IsLoading()
     {
         var s = await Look();

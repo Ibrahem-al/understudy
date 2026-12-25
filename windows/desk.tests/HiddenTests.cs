@@ -80,7 +80,8 @@ public class HiddenTests : Real
         var folder = Home.Path("web");
         string[] left() => Directory.Exists(folder) ? Directory.GetDirectories(folder, "page-*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }) : [];
         var (p, _) = await Open("/page.html");
-        try { Shots.Note($"a hidden page keeps its things in: {string.Join(' ', left().Select(d => Path.GetRelativePath(folder, d)))}"); }
+        // Which folders there are while a page is open.
+        try { Shots.Note($"a hidden page keeps its things in: {string.Join(' ', left().Select(d => Path.GetRelativePath(folder, d)))}; there are: {string.Join(' ', Directory.GetDirectories(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }).Select(d => Path.GetRelativePath(folder, d)))}"); }
         finally { await p.Close(); }
         Expect(await Until(() => Task.FromResult(left().Length == 0), 20), string.Join(' ', left()));
         var old = Path.Combine(Path.GetTempPath(), $"us-web-{Guid.NewGuid():N}");

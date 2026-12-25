@@ -55,7 +55,7 @@ And on Windows as such:
 
 The rules are the ones in [docs/SAFETY.md](../docs/SAFETY.md), in [core](core) (`Rules.cs`, `Meant.cs`, `Words.cs`, `Session.cs`), and the Mac app's tests for them run here too. This part is special to Windows:
 
-**An answer counts only from your own hand.** Any program may send clicks and keys on Windows. So for every "Allow" and for Enter in the box, Windows has to say that this very message came from a device (`GetCurrentInputMessageSource`). For the mouse and the keyboard there is a second check: a hook must just have seen that press without the mark of a program on it. Fingers and pens don't come by that hook, and it needs a moment until it listens; then the first check is the only one. The button also offers nothing to press to other programs, waits a moment before it works, and waits again when it has moved or when its window has come to the front. What this can't tell apart from you: a driver, a device that pretends to be a keyboard, and somebody who uses this PC over a remote connection. What it wrongly keeps out: the on-screen keyboard, and keys or clicks remade by AutoHotkey, PowerToys and the like. Then answer with the real mouse or keyboard.
+**An answer counts only from your own hand.** Any program may send clicks and keys on Windows. So for every "Allow" and for Enter in the box, Windows has to say that this very message came from a device (`GetCurrentInputMessageSource`). For the mouse and the keyboard there is a second check: a hook must just have seen that press without the mark of a program on it. Fingers and pens don't come by that hook, and it needs a moment until it listens; then the first check is the only one. A finger that a program makes up is refused by it; with a made-up pen nobody has tried. The button also offers nothing to press to other programs, waits a moment before it works, and waits again when it has moved or when its window has come to the front. What this can't tell apart from you: a driver, a device that pretends to be a keyboard, and somebody who uses this PC over a remote connection. What it wrongly keeps out: the on-screen keyboard, and keys or clicks remade by AutoHotkey, PowerToys and the like. Then answer with the real mouse or keyboard.
 
 **The connection for agents** is a named pipe that only your own user account can open, not over the network and not from a sandbox. Each side looks which program is at the other end. A program that already runs as you can still start `understudy.exe` itself, and Windows offers nothing against that. So nothing that comes in there can say yes, answer a question or change a setting.
 
@@ -69,11 +69,12 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 282 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 283 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
-| Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, follow links, files to save, questions of a page, private windows |
+| Clicks by a place in a picture | a window 1,800 pixels wide on a display of 1920 x 1080, with everything drawn at 100 % and at 150 %, and with an app that knows nothing of that and is made larger by Windows |
+| Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, scroll, follow links, files to save, questions of a page, private windows |
 | Hidden pages | the same site in WebView2: never on the screen, never in front |
-| "Allow" only from a hand | clicks, keys and messages that a program sends, and buttons pressed through UI Automation. All refused |
+| "Allow" only from a hand | clicks, keys, messages and a finger that a program sends (the finger only on x64), and buttons pressed through UI Automation. All refused |
 | The box, the pill and the window | the real app: opened with its keys, a task typed and done in the browser, an agent's session. Pictures in light and dark |
 | `setup.ps1` | from a fresh copy in a folder with spaces, an apostrophe, brackets and other letters in its name; with Windows PowerShell 5.1 and with PowerShell 7, with and without .NET on the machine: check, install, connect made-up agents, update while an agent is connected, remove. Nothing is left, except the old command in the folder for temporary files as long as an agent that is open still uses it: the setup says so, and takes it away the next time |
 
@@ -81,8 +82,8 @@ Not tried yet, so don't rely on it:
 
 - With the real Claude, a real key and real sites. The loop runs against a stand-in for the API.
 - In a window that runs as administrator while your other programs don't. The machines at GitHub know only one kind of rights.
-- By a person: a real press on "Allow" (a test can only show that others are refused), Narrator, touch and pen.
-- Several displays, displays with different scales, the see-through materials and round corners (Windows leaves both out on virtual machines).
+- By a person: a real press on "Allow" (a test can only show that others are refused), Narrator, a real finger or pen.
+- Several displays, also with different scales, the see-through materials and round corners (Windows leaves both out on virtual machines).
 - With real settings of real agents, and with sound that is really playing.
 - Browsers in other languages than English, and other keyboard layouts.
 

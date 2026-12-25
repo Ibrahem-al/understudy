@@ -15,7 +15,7 @@ internal sealed class Eyes
     private readonly string name;
     private BlockingCollection<Action> line = null!;
     private IUIAutomation ui = null!;
-    private IUIAutomationCacheRequest all = null!, alone = null!, bare = null!;
+    private IUIAutomationCacheRequest raw = null!, all = null!, alone = null!, bare = null!;
 
     public Eyes(string name) { this.name = name; Start(); }
     private void Start()
@@ -40,15 +40,15 @@ internal sealed class Eyes
     {
         var u = (IUIAutomation)new CUIAutomation8();
         if (u is IUIAutomation2 two) { two.ConnectionTimeout = 2000; two.TransactionTimeout = 8000; }
-        IUIAutomationCacheRequest request(TreeScope scope, IEnumerable<Id> ids)
+        IUIAutomationCacheRequest request(TreeScope scope, IEnumerable<Id> ids, bool isRaw = false)
         {
             var r = u.CreateCacheRequest();
             foreach (var i in ids) r.AddProperty(i);
             r.TreeScope = scope;
-            r.TreeFilter = u.ControlViewCondition;
+            r.TreeFilter = isRaw ? u.RawViewCondition : u.ControlViewCondition;
             return r;
         }
-        (ui, all, alone, bare) = (u, request(TreeScope.TreeScope_Subtree, wanted), request(TreeScope.TreeScope_Element, wanted), request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, few));
+        (ui, raw, all, alone, bare) = (u, request(TreeScope.TreeScope_Element, few, true), request(TreeScope.TreeScope_Subtree, wanted), request(TreeScope.TreeScope_Element, wanted), request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, few));
     }
     private bool isClosed;
     /// <summary>What is being done there is still finished, and then the thread ends.</summary>
@@ -120,6 +120,18 @@ internal sealed class Eyes
     internal IUIAutomationElement? Focused() { try { return ui.GetFocusedElementBuildCache(alone); } catch (COMException) { return null; } }
     internal IUIAutomationElement? At(int x, int y) { try { return ui.ElementFromPointBuildCache(new System.Drawing.Point(x, y), alone); } catch (COMException) { return null; } }
     internal IUIAutomationElement? Parent(IUIAutomationElement e) { try { return ui.ControlViewWalker.GetParentElementBuildCache(e, alone); } catch (COMException) { return null; } }
+
+    /// <summary>The same, also when that is only a box that screen readers pass over. In Edge and Chrome a list that scrolls often is one.</summary>
+    internal IUIAutomationElement? Around(IUIAutomationElement e) { try { return ui.RawViewWalker.GetParentElementBuildCache(e, raw); } catch (COMException) { return null; } }
+
+    /// <summary>For a test: what lies around a thing with this name, and which of it can be scrolled.</summary>
+    internal string Way(IUIAutomationElement page, string name)
+    {
+        List<string> all = [];
+        for (var (e, k) = (page.FindFirst(TreeScope.TreeScope_Descendants, ui.CreatePropertyCondition(Id.UIA_NamePropertyId, name)), 0); e != null && k < 12; (e, k) = (Around(e), k + 1))
+            all.Add($"{e.CurrentControlType} {e.CurrentClassName} “{e.CurrentName}”{(Reach.Has<IUIAutomationScrollPattern>(e, UIA_PATTERN_ID.UIA_ScrollPatternId) is { } p ? $" scrolls {p.CurrentVerticallyScrollable} {p.CurrentVerticalScrollPercent}" : "")}");
+        return string.Join('\n', all);
+    }
 
     private const int most = 30_000;
     /// <summary>As the rest of the program knows it, with everything that came along.</summary>

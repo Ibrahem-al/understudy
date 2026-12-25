@@ -103,7 +103,7 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
             return await act.Do(() =>
             {
                 if (pass.Refusal is { } no) throw new Failure(no);
-                for (var e = from; e != null; e = read.Parent(e))
+                for (var e = from; e != null; e = read.Around(e))
                 {
                     if (Has<IUIAutomationScrollPattern>(e, P.UIA_ScrollPatternId) is { } p && p.CurrentVerticallyScrollable)
                     {

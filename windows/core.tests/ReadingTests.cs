@@ -82,4 +82,20 @@ public sealed class ReadingTests : Checks
             Expect(!t.Contains("4111") && !t.Contains("433") && t.Split("= \"•••\"").Length == 3 && t.Contains("\"Empty card number\" = \"\"") && t.Contains("\"Town\" = \"Lisbon 1000\"") && t.Contains("= \"It is on the letter\""), t);
         }
     }
+    /// <summary>Without a number the page is meant, and what is hidden in a list on it doesn't move the page.</summary>
+    [Fact] public void WhatIsScrolled()
+    {
+        static Node at(string name, double top) => new() { Key = name, Type = Node.Text, Name = name, Rect = new(10, top, 100, 20) };
+        var rows = Enumerable.Range(1, 40).Select(i => at($"row {i}", 100 + 30 * i)).ToArray();
+        var list = new Node { Key = "list", Type = Node.Group, Rect = new(0, 120, 300, 180) }.Add(rows);
+        var page = Doc([list, .. Enumerable.Range(1, 60).Select(i => at($"entry {i}", 320 + 30 * i))]);
+        static bool isRow(Node n) => n.Name.StartsWith("row");
+        var (all, view) = BrowserSurface.Part(null, page);
+        Expect(view == page.Rect && all.Any(n => n.Name == "entry 60") && !all.Any(n => isRow(n) && n.Rect.Bottom > list.Rect.Bottom + 24));
+        (all, view) = BrowserSurface.Part(rows[1], page);
+        Expect(view == list.Rect && all.Count == 40 && all.All(isRow));
+        // A page that is one box with everything in it, larger than the box says.
+        page = Doc(new Node { Key = "box", Type = Node.Group, Rect = new(0, 0, 1000, 800) }.Add([.. Enumerable.Range(1, 60).Select(i => at($"entry {i}", 30 * i))]));
+        Expect(BrowserSurface.Part(null, page) is { All.Count: 60 } whole && whole.View == page.Rect);
+    }
 }

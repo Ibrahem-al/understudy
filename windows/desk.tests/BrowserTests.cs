@@ -179,14 +179,15 @@ public class BrowserTests : Real
         // With the number of something in the list it is the list that moves.
         var row = await web.Id("Row 1", "button");
         var list = await to("down", row);
-        Expect(list is { Page: 0, List: > 50 }, $"{list}");
+        Expect(list is { Page: 0, List: > 50 }, $"{list}\n{await b.Around(s.Tab, "Row 1")}");
         var end = await to("end");
         Expect(end.Page > 3000 && await web.Says("The end of the page"), $"{end}");
         // At the end nothing moves any more, neither the page nor what the browser has around it.
         var (tabs, front) = (await b.Tabs(), Win.Title(Win.Front));
         var no = await web.Do("do", "scroll", "text", "down");
         Expect(no?.Contains("any further") == true && await at() == end, no);
-        Expect((await b.Tabs()).SequenceEqual(tabs) && Win.Title(Win.Front) == front);
+        Expect((await b.Tabs()).SequenceEqual(tabs), $"{string.Join(", ", tabs)}, and now {string.Join(", ", await b.Tabs())}");
+        Expect(b.IsInFront, $"“{front}”, and now “{Win.Title(Win.Front)}”");
         // Edge and Chrome do it when they are asked to, without bringing something into view.
         await to("up");
         var before = await at();

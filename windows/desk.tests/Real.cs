@@ -71,7 +71,8 @@ internal sealed class Practice : IAsyncDisposable
             var i = new ProcessStartInfo(exe) { UseShellExecute = false };
             i.Environment["__COMPAT_LAYER"] = "DPIUNAWARE";
             using var its = Process.Start(i)!;
-            await Task.Run(() => its.WaitForInputIdle(15_000));
+            // Until its window is there, or a second one would be started.
+            for (var end = Awake.Now + 15; Awake.Now < end && !Win.All().Any(h => Win.Pid(h) == its.Id && Win.IsProper(h)); await Task.Delay(50)) { }
         }
         var p = new Practice { Pass = pass ?? new Pass() };
         if (pass == null) { p.Pass.Begin(); p.Pass.Hands(true); }
