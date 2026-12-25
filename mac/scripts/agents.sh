@@ -149,7 +149,7 @@ edit() { # put or remove. Codex's file is TOML: there a table of its own stands 
         else
             awk '{
                 s = $0; sub(/\r$/, "", s)
-                if (depth == 0 && s ~ /^[ \t]*\[\[?[^]]+\]?\][ \t]*(#.*)?$/) {
+                if (depth == 0 && s ~ /^[ \t]*\[/) {
                     was = skip
                     skip = (s ~ /^[ \t]*\[mcp_servers\.(understudy|"understudy"|'"'"'understudy'"'"')(\]|\.)/)
                     if (skip && !was) { sub(/[^\n]*\n$/, "", empty); trail = "" }
@@ -164,6 +164,7 @@ edit() { # put or remove. Codex's file is TOML: there a table of its own stands 
                 if (skip) {
                     if (depth == 0 && s ~ /^[ \t]*(#.*)?$/) { trail = trail $0 "\n"; next }
                     trail = ""
+                    if (s ~ /"""|'"'"''"'"''"'"'/) exit 1 # a long text: where it ends is not looked for
                     dq = 0; sq = 0
                     for (i = 1; i <= length(s); i++) {
                         c = substr(s, i, 1)
@@ -188,7 +189,7 @@ edit() { # put or remove. Codex's file is TOML: there a table of its own stands 
                     if (!printed) sub(/^([ \t]*\r?\n)+/, "", trail)
                     printf "%s", trail
                 }
-            }' "$before" > "$new"
+            }' "$before" > "$new" || { echo "$FILE has a long text in this entry, so it was left alone"; ok=1; }
         fi
     elif [[ "$1" == put ]]; then json put "${before:-$FILE}" "${KEYS[@]}" "$ENTRY" > "$new" || ok=1
     else json remove "${before:-$FILE}" "${KEYS[@]}" > "$new" || ok=1; fi

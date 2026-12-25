@@ -109,7 +109,7 @@ function remove(text, keys) {
     const afterComma = m.comma === undefined ? m.to : m.comma + 1
     const lineEnd = (() => { const i = text.indexOf("\n", afterComma); return i < 0 ? text.length : i })()
     const restOfLine = text.slice(afterComma, lineEnd)
-    const hasCodeOnLine = !/^[ \t\r]*(\/\/.*)?$/.test(restOfLine)
+    const hasCodeOnLine = !/^[ \t\r]*(\/\/[^\n]*)?$/.test(restOfLine)
     let from = m.from
     if (own !== null && !hasCodeOnLine) { const nl = m.from - own.length - 1; from = nl > 0 && text[nl - 1] === "\r" ? nl - 1 : nl }
     let out

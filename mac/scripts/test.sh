@@ -158,6 +158,15 @@ EOF
     grep -q '# keep codex comment' "$UH/.codex/config.toml" && grep -q '\[mcp_servers\.other\]' "$UH/.codex/config.toml" || fail "Codex comment or next table lost after array with ["
     ! grep -q 'understudy' "$UH/.codex/config.toml" && ! grep -q '\["mcp"\]' "$UH/.codex/config.toml" || fail "Codex multiline array entry not fully removed"
 
+    printf '[mcp_servers.understudy]\ncommand = "%s"\nargs = ["mcp"]\n\n[projects."/work/app/[slug]"] # a name with brackets\ntrust_level = "trusted"\n' "$P" > "$UH/.codex/config.toml"
+    "${uenv[@]}" "$MAC/setup.sh" agents --remove > "$U/out"
+    [[ "$(cat "$UH/.codex/config.toml")" == '[projects."/work/app/[slug]"] # a name with brackets'$'\n''trust_level = "trusted"' ]] || fail "table with ] in its name lost on Codex removal"
+
+    printf '[mcp_servers.understudy]\ncommand = "%s"\nnote = """\n[ x\n"""\n\n[mcp_servers.other]\ncommand = "y"\n' "$P" > "$UH/.codex/config.toml"
+    cp "$UH/.codex/config.toml" "$U/long.toml"
+    "${uenv[@]}" "$MAC/setup.sh" agents --remove > "$U/out" 2>&1 || true
+    cmp -s "$U/long.toml" "$UH/.codex/config.toml" || fail "a Codex entry with a long text wasn't left alone"
+
     # Codex remove when our entry was all there was: file we created goes, pre-existing empty file or timestamped backup stays empty.
     rm -f "$UH/.codex/config.toml"*
     "${uenv[@]}" "$MAC/setup.sh" agents > "$U/out"

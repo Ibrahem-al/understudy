@@ -150,8 +150,8 @@ jobs:
           set -euo pipefail
           VOICE="/Applications/Understudy.app/Contents/Helpers/Voice.app/Contents/MacOS/TalkBack"
           h1="$(codesign -dvvv /Applications/Understudy.app/Contents/Helpers/Voice.app 2>&1 | sed -n 's/^CDHash=//p')"
-          printf 'sk-%s-test-voice-key-build-1' ant | "$VOICE" --set-key
-          "$VOICE" --status | tee /tmp/v1.status
+          printf 'sk-%s-test-voice-key-build-1' ant | perl -e 'alarm 15; exec @ARGV' "$VOICE" --set-key
+          perl -e 'alarm 15; exec @ARGV' "$VOICE" --status | tee /tmp/v1.status
           grep -q 'saved key: readable' /tmp/v1.status
           # Change the voice binary so the rebuilt bundle has a new CDHash with the same self-made certificate.
           trap 'git checkout -- mac/voice/Sources/TalkBack/Voice.swift' EXIT
@@ -161,14 +161,15 @@ jobs:
           h2="$(codesign -dvvv /Applications/Understudy.app/Contents/Helpers/Voice.app 2>&1 | sed -n 's/^CDHash=//p')"
           echo "Voice.app CDHash: $h1 -> $h2"
           test -n "$h1" && test -n "$h2" && test "$h1" != "$h2"
-          "$VOICE" --status | tee /tmp/v2-before.status
+          perl -e 'alarm 15; exec @ARGV' "$VOICE" --status | tee /tmp/v2-before.status
           grep -q 'saved key: not without a question (' /tmp/v2-before.status
-          printf 'sk-%s-test-voice-key-build-2' ant | "$VOICE" --set-key
-          "$VOICE" --status | tee /tmp/v2-after.status
+          printf 'sk-%s-test-voice-key-build-2' ant | perl -e 'alarm 15; exec @ARGV' "$VOICE" --set-key
+          perl -e 'alarm 15; exec @ARGV' "$VOICE" --status | tee /tmp/v2-after.status
           grep -q 'saved key: readable' /tmp/v2-after.status
 
       - name: Uninstall everything and verify nothing is left
         run: |
+          set -o pipefail
           mac/setup.sh uninstall --everything </dev/null | tee /tmp/uninstall.out
           grep -q 'the API key in your Keychain (dev.understudy.voice)' /tmp/uninstall.out
           if security find-generic-password -s dev.understudy.voice >/dev/null 2>&1; then
