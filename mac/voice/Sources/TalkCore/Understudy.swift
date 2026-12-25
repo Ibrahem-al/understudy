@@ -199,6 +199,12 @@ public enum Understudy {
         guard s.count > most else { return s }
         let part = s.prefix(most); return (part.lastIndex { ".!?\n".contains($0) }.map { String(part[...$0]) } ?? part + "…") + " There's more on the screen."
     }
+    /// What came back, ready to be spoken. If it's too long, the question at its end still comes.
+    private static func told(_ answer: String) -> String {
+        let all = sentence(answer), part = short(all, 900)
+        guard part != all, let q = KeepListening.closingQuestion(answer), q.count <= 300, !part.contains(q) else { return part }
+        return part + " " + q
+    }
     private static func sentence(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines); guard let last = t.last else { return "" }
         return t.prefix(1).uppercased() + t.dropFirst() + (last.isPunctuation && !"”\")".contains(last) || t.dropLast().last.map { ".?!".contains($0) } == true && "”\")".contains(last) ? "" : ".")
@@ -258,17 +264,37 @@ public enum Understudy {
             case .help: return about + "I need you to do one step yourself. It's waiting on the screen."
             case .screen: return about + "I can't do this one in the background, so I'd need your screen for a moment. You can allow it on the screen."
             }
-        case .done(_, "done", _, _, .opened): return about + "It's open."
+        case .done(_, "done", _, let answer, .opened):
+            let rest = told(answer)
+            return about + (rest.isEmpty ? "It's open." : rest)
         case .done(_, "done", _, _, .background): return about + "That's done. It's waiting on the screen."
         case .done(_, let state, _, let answer, _):
             // "That isn't done. It didn't work: …" says it twice.
-            let why = "It didn't work: ", rest = short(sentence(state != "done" && answer.hasPrefix(why) ? answer.dropFirst(why.count).prefix(1).uppercased() + answer.dropFirst(why.count + 1) : answer), 900)
+            let why = "It didn't work: ", isOurs = state != "done" && answer.hasPrefix(why)
+            let raw = isOurs ? String(answer.dropFirst(why.count)) : answer
+            let cleaned = isOurs || answer == "Stopped by the user." ? Self.toYou(raw) : raw
+            let rest = told(cleaned)
             switch state {
             case "done": return about + (rest.isEmpty ? "That's done." : rest)
-            case "stopped": return about + "That was stopped. " + (["Stopped.", "Stopped"].contains(rest) ? "" : rest)
-            default: return about + "That isn't done. " + rest
+            case "stopped": return about + "That was stopped." + (["", "Stopped.", "Stopped"].contains(rest) ? "" : " " + rest)
+            default:
+                if KeepListening.closingQuestion(raw) != nil { return about + rest }
+                return about + (rest.isEmpty ? "That isn't done." : "That isn't done. " + rest)
             }
         }
+    }
+
+    /// Replaces "the user" / "the user's" with "you" / "your" in our own fixed error texts (never in model-written answers).
+    private static func toYou(_ text: String) -> String {
+        var t = text
+        t = t.replacing(#/(?i)\bthe user['’]s\b/#, with: "your")
+        t = t.replacing(#/(?i)\bthe user doesn['’]t\b/#, with: "you don't")
+        t = t.replacing(#/(?i)\bthe user hasn['’]t\b/#, with: "you haven't")
+        t = t.replacing(#/(?i)\bthe user is\b/#, with: "you are")
+        t = t.replacing(#/(?i)\bthe user has\b/#, with: "you have")
+        t = t.replacing(#/(?i)\bthe user does\b/#, with: "you do")
+        t = t.replacing(#/(?i)\bthe user\b/#, with: "you")
+        return t
     }
 
     /// The same in a few words, for when it has been cut off twice: what is there, and that all of it is on the screen.
@@ -279,6 +305,8 @@ public enum Understudy {
         case .question(_, _, .signin, _, _): about + "Please sign in, on the screen."
         case .question(_, _, .approve, _, _): about + "I need your okay, on the screen."
         case .question: about + "I need you for a moment, on the screen."
+        case .done(_, let state, _, let answer, _) where state != "stopped" && KeepListening.closingQuestion(answer) != nil: about + "There's a question on the screen."
+        case .done(_, "done", _, _, .opened): about + "It's open."
         case .done(_, "done", _, _, _): about + "That's done. It's on the screen."
         case .done(_, "stopped", _, _, _): about + "That was stopped."
         case .done: about + "That isn't done. It says why on the screen."
@@ -446,6 +474,17 @@ public enum Understudy {
     }
     /// They go on with one more thing: "…and also look up the weather".
     public static func goesOn(_ line: String) -> Bool { plain(line).firstMatch(of: #/^((oh|okay|ok|yeah|um|uh),? )?(and|also|plus)\b/#) != nil }
+
+    /// The second thing of one sentence is about what the first one brings up: "bring back the tab I just closed and print it", "next tab, and bookmark it". It has to wait for that,
+    /// or it would take the page they had in front of them when they spoke. "Open YouTube and close this tab" is about that page.
+    public static func isAboutWhatComes(_ second: String, after first: String) -> Bool {
+        let first = plain(first), second = plain(second).replacing(#/^((and|then|also|please|now),? )+/#, with: "").replacing(#/(,? (please|too|as well|then))?[.!?]*$/#, with: "")
+        guard second.firstMatch(of: #/\b(this|these|current|here)\b/#) == nil else { return false }
+        // Paper can't be taken back, so that never goes by the page they had unless they say "this".
+        if second.firstMatch(of: #/^print\b/#) != nil { return true }
+        let brings = first.firstMatch(of: #/\b(reopen|re-open|restore|undo)\b|\bbring\b.*\bback\b|\b(next|previous|last|other|first|second|third)\b.*\btab\b|^(please )?(go|switch|jump|open|show|take me|bring up|pull up)\b/#) != nil
+        return brings && second.firstMatch(of: #/\bit\b|\b(that|them)$|\b(that|the|the (new|next|previous|reopened|restored)) (tab|page|site|website|one)\b|^(bookmark|save|add|put|reload|refresh|mute|share|zoom|make|translate|summarize)\b.*\b(tab|page|reading list|bookmarks|full ?screen)\b|^bookmark\b|^zoom\b/#) != nil
+    }
     private static func plain(_ s: String) -> String { s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Could they want to see the page of a task that is over?
     public static func mayMeanAPage(_ text: String) -> Bool { SpokenText.words(text).contains { ["open", "show", "see", "pull", "bring", "page", "screen", "browser"].contains($0) } }

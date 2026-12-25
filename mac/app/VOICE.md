@@ -137,7 +137,10 @@ messages, with the two new questions as `help` and a text that can be read out.
   - `signin`: the user has to sign in on the page in front of them. `text` is the site. "It's your turn: sign in, I'll go on once you're in." Nobody ever asks for a password, or reads one.
   - `switch`: something is switched off on this Mac. `text` is its name as macOS or Safari writes it, `detail` where it is. When they say "open it", send `{"id":11,"do":"settings","q":7}`; the reply is `{"id":11,"ok":true}`. It opens the page
     and changes nothing. An `error` means that the page didn't come up. `answered` also comes when the task is stopped or gives up waiting.
-- "Close all tabs", "next tab", "pause" and the like take no model and are over in about a second. The answer tells how many tabs were closed, and never which.
+- **`maybe`** in `can`: `{"id":9,"do":"maybe","goal":"Look up the train prices to Lyon."}` says what the user has probably said, before it's certain that they have finished. The reply is `{"id":9,"ok":true}`. Our model begins to think about the first
+  step; nothing is opened, typed or sent to any site, and it is no task. A `task` with exactly the same `goal` takes it over. Another `maybe`, a `task` with another goal, `"goal":""` or 3 seconds drop it. At most three until a task comes, of whichever kind; what they cost counts.
+- **`start`** in `can`: a `task` may bring what it begins with, `"search":"train Paris Lyon price"` (at most 300 letters) or `"start_url":"https://…"`. That opens in front of the user at once, with the same checks as any page, and the results of a search are read in the same step. Only what the user's own words say, never something from a page or an answer. It counts only for a task in front of them, and not once they have said something else. It goes before a `maybe`, whose guess is dropped then.
+- "Close all tabs", "next tab", "pause", "print this page", "zoom in" and the like take no model and are over in about a second. The answer tells how many tabs were closed, and never which.
 
 ## The microphone goes off after a task, and what else is new
 
@@ -149,7 +152,7 @@ Each side names what it knows in `can`: the voice in its `hello`, Understudy in 
 - **`spent`** (Understudy): `{"id":12,"do":"spent","dollars":0.0004321}` for each request of the voice's own to Claude; the reply is `{"id":12,"ok":true}`. It counts for the limits a day and a month. From 0 to 1, anything else is an error.
 - **`recent`** in the reply to `hello`, from version 5 on: up to ten of the user's own latest tasks, the newest first, in the user's words with what they added, 300 characters each. Only for names that are heard wrong. Nothing of an agent's is in it, and it is no order to do anything.
 - **`problem`** in `call` with any state: why there is no answer right now, such as no connection. The box shows it until a state comes without it.
-- **Several tasks in one go:** one `task` each, in the order they were said, from the second on with `"with"`: the number of the one before. They belong to one request: the first one is in front, and the others work behind it. "This page" means for all of them what the user had in front of them when they said it.
+- **Several tasks in one go:** one `task` each, in the order they were said, from the second on with `"with"`: the number of the one before. They belong to one request: the first one is in front, and the others work behind it. "This page" means for all of them what the user had in front of them when they said it. When a later one is about what an earlier one brings up ("bring back the tab I just closed and print it", "next tab, and bookmark it"), give it `"after"` instead: then "it" is what is in front by then.
 - **`"opened": true`** in `done` only for what the user has in front of them at that moment. One that ended behind something else has no `opened`: it is ready, and a button at the notch brings it up.
 
 ## Trying it

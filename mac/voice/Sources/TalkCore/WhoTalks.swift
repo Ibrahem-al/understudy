@@ -60,11 +60,14 @@ public struct WhoTalks: Sendable {
     /// Someone is talking right at the point judged last. Since when?
     public var talkingSince: Int? { stretches.filter { $0.end >= judged - 20 }.map(\.start).min() }
     public var lastVoice: Int? { stretches.map(\.end).max() }
-    /// Since then others have been talking for a second or more, or a video, and this voice hasn't said a thing.
-    public func onlyOthers(than voice: Int, since t: Int) -> Bool {
+    /// Since then others have been talking for a second or more, or a video, and none of these voices have said a thing.
+    public func onlyOthers(than voices: Set<Int>, since t: Int) -> Bool {
+        guard !voices.isEmpty else { return false }
         func time(_ s: [Stretch]) -> Int { s.reduce(0) { $0 + max(0, $1.end - max($1.start, t)) } }
-        return time(stretches.filter { $0.voice == voice }) < 150 && time(stretches.filter { $0.voice != voice }) >= 1_000
+        return time(stretches.filter { voices.contains($0.voice) }) < 150 && time(stretches.filter { !voices.contains($0.voice) }) >= 1_000
     }
+    /// Since then others have been talking for a second or more, or a video, and this voice hasn't said a thing.
+    public func onlyOthers(than voice: Int, since t: Int) -> Bool { onlyOthers(than: [voice], since: t) }
 
     /// What everybody said, one entry per person and turn, by start time. Short breaks inside a sentence don't end a turn, but a long one is
     /// cut at a pause every 12 s or so, so that it can be read while they still talk. Only what is near the end can still change.

@@ -23,6 +23,11 @@ public enum Addressed {
         return text.contains(#/(?i),\s*(talk\s?-?\s?ba(ck|ch|g|ct)|under\s?-?\s?study)\s*[.?!]*$/#.wordBoundaryKind(.simple))
     }
 
+    /// Nothing but a greeting. Videos begin with one, so it makes nobody one of those who talk with it.
+    public static func isGreeting(_ text: String) -> Bool {
+        SpokenText.words(text).joined(separator: " ").contains(#/^((oh|and|well|so|you|everyone|everybody|guys|folks|all|there|again|friends) )*(hey|hi|hello|hiya|yo|welcome( back)?|good (morning|afternoon|evening)|what's up)( (hey|hi|hello|welcome|back|what's up|everyone|everybody|guys|folks|all|there|again|friends))*( to (the|my|our|this|another) \w+)?$/#)
+    }
+
     /// Right after the agent spoke: only makes sense as going on with what it said. "What about whales?", "And in Korean?", "Another one, please."
     public static func goesOn(_ text: String) -> Bool {
         let t = SpokenText.words(text).joined(separator: " ")

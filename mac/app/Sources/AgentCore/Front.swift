@@ -7,12 +7,13 @@ import AppKit
 @MainActor
 package final class Front {
     package let safari: SafariBridge
-    private let media: (Media) async throws -> String, isTheirTurn: (_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool, proves: (_ site: String, _ isThrough: @escaping @MainActor () async -> Bool) async throws -> Bool, sure: (_ question: String, _ detail: String) async throws -> Bool, free: () async throws -> Void
+    private let media: (Media) async throws -> String, isTheirTurn: (_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool, proves: (_ site: String, _ isThrough: @escaping @MainActor () async -> Bool) async throws -> Bool
+    let sure: (_ question: String, _ detail: String) async throws -> Bool, free: () async throws -> Void
     /// Whether it was tried on this Mac's Safari that a private window can be told by its name. It can't so far, so the model gets no list, and new pages open in a
     /// window of their own.
     private let knowsPrivate: Bool
     private var hasClosed = false
-    private let apps: Apps
+    let apps: Apps
     /// Whether tasks may read and press in the user's own apps.
     let hasApps: Bool
     /// What the user's hand stops for a moment.
@@ -77,7 +78,7 @@ package final class Front {
     // MARK: Among the other tasks
 
     /// Brings something to the front while no other task does, or clicks there.
-    private func alone<T>(_ f: () async throws -> T) async throws -> T {
+    func alone<T>(_ f: () async throws -> T) async throws -> T {
         guard let d = scene?.desk else { return try await f() }
         // "Show it first" can come in the middle of a step of its own, or a step can begin meanwhile. That one keeps them.
         let had = d.hasHands(id)
@@ -195,7 +196,7 @@ package final class Front {
         case .front(let u): return try await own(page(u))
         case .tab(let o): return try await own(page(o))
         case .mine(let p, let files):
-            while !apps.isAllowed() { guard try await isAllowed({ [apps] in apps.isAllowed() }) else { throw Failure("“\(Switch.accessibility.name)” isn’t switched on yet") } }
+            try await needAccess()
             // Two tasks in one app would type into each other's work.
             if let scene { try await idling { try await scene.desk.take("app " + p, for: id) } }
             // Once more, because something else could have been put there while the user was asked.
@@ -214,6 +215,8 @@ package final class Front {
         default: return nil
         }
     }
+    /// Waits until macOS lets us read and press in other apps.
+    func needAccess() async throws { while !apps.isAllowed() { guard try await isAllowed({ [apps] in apps.isAllowed() }) else { throw Failure("“\(Switch.accessibility.name)” isn’t switched on yet") } } }
     /// From now on the tab is this task's.
     private func own(_ w: SafariSurface) async throws -> SafariSurface { try await scene?.desk.take(w.key, for: id); return w }
 
@@ -273,7 +276,7 @@ package final class Front {
         guard !some.isEmpty else { throw Failure("no open tab has \(Words.quote(words)) in its title or address") }
         return some
     }
-    private func shown() async throws -> OpenTab {
+    func shown() async throws -> OpenTab {
         let all = try await safari.tabs()
         if let t = await here?.value {
             let same = all.filter { $0.tab.window == t.tab.window && $0.address == t.address }
@@ -282,6 +285,8 @@ package final class Front {
         guard let t = all.first(where: \.isShown) else { throw Failure("Safari has no open tab") }
         return t
     }
+    /// Another tab has come to the front because they asked for it, so that is "this" from now on.
+    func forgetThis() { here = nil }
     /// Before the user's eyes, and really there. `always`: they have asked to see it, and otherwise it is only what the task works with.
     func bring(_ t: OpenTab, always: Bool = true) async throws {
         here = nil
@@ -316,12 +321,16 @@ package final class Front {
                 let said = Words.closings(goal)
                 guard !words.isEmpty else {
                     let t = try await shown()
-                    if !said.contains(.thisTab) || hasClosed, try await !sure("Close the tab in front of you?", "closes one tab in Safari") { throw Failure("the user doesn't want that") }
+                    // Also in other words, such as "I'm done with this, close it": it is one tab, and it can be opened again. Only where they have named another one it is asked.
+                    let isSaid = said.contains(.thisTab) || said.isEmpty && Words.wantsClosed(goal)
+                    if !isSaid || hasClosed, try await !sure("Close the tab in front of you?", "closes one tab in Safari") { throw Failure("the user doesn't want that") }
                     hasClosed = true
                     return .init(text: Self.told(try await close([t]), of: 1))
                 }
                 let some = try await matching(words, goal), n = some.count
-                if !Words.isNamed(words, in: said, tab: true, count: n), try await !sure("Close \(n == 1 ? "the tab" : "the \(n) tabs") with \(Words.quote(words)) in the title or address?", "closes \(n == 1 ? "it" : "them") in Safari") { throw Failure("the user doesn't want that") }
+                let isNamed = Words.isNamed(words, in: said, tab: true, count: n), isOne = !isNamed && n == 1 && !hasClosed && said.isEmpty && Words.wantsClosed(goal)
+                if isOne { hasClosed = true }
+                if !isNamed, !isOne, try await !sure("Close \(n == 1 ? "the tab" : "the \(n) tabs") with \(Words.quote(words)) in the title or address?", "closes \(n == 1 ? "it" : "them") in Safari") { throw Failure("the user doesn't want that") }
                 return .init(text: Self.told(try await close(some), of: n) + " Those with \(Words.quote(words)) in their title or address.")
             case .closeOthers:
                 guard Words.mentionsClosing(goal) else { throw Failure("the user hasn't said that tabs should close") }
@@ -392,10 +401,21 @@ package final class Front {
         return (isPersonal ? "" : Words.quote(Words.unmarked(String(t.title.prefix(90)))) + ", ") + host + (t.isShown ? " (on show in its window)" : "")
     }
 
+    /// The answer when a sentence isn't about Safari after all.
+    package static let elsewhere = "elsewhere"
     /// Without a model. `started` is called for all but sound, which needs no turn at the screen.
     package func quick(_ q: Words.Quick, goal: String, started: () async throws -> Void) async throws -> (done: Bool, text: String) {
         if case .media(let m) = q { return (true, try await media(m)) }
         if case .knob(let k) = q { let r = knobs.turn(k); return (r.isDone, r.text) }
+        if case .safari(let c) = q {
+            // "Zoom in" and "print this" may just as well be about the app they have in front of them.
+            guard c.isAboutSafari || safari.isInFront else { return (false, Self.elsewhere) }
+            // And on a map it is the map that should come closer.
+            if [.zoomIn, .zoomOut].contains(c), Self.isMap((try? await shown())?.address ?? "") { return (false, Self.elsewhere) }
+            try await started()
+            let r = try await safari(c, goal: goal)
+            return (!r.failed, r.failed ? Words.toThem(r.text).replacingOccurrences(of: "Not done: ", with: "It didn’t work: ") : r.text)
+        }
         // The one that is in front while they say it, whatever another task puts there before this one gets its turn.
         let one = [.closeTab, .closeOthers].contains(q) ? try await shown() : nil
         // Tabs move while this waits. Safari closes only those that are still where they are on this list.
@@ -448,6 +468,8 @@ package final class Front {
         var open: (String) async throws -> Void = { _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: $0), configuration: .init()) }
         package var settings: (URL) -> Bool = { NSWorkspace.shared.open($0) }
         package var isAllowed: () -> Bool = { Access.isAllowed }
+        /// Safari's menu bar and windows. nil when it isn't open.
+        var menus: () -> Eyes? = { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first { !$0.isTerminated }.map { OwnEyes($0.processIdentifier) } }
         package var inFront: () -> String? = { NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0.bundleURL }.flatMap { Rules.real($0.path) } }
         /// The program in front, this one too.
         var who: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }

@@ -151,7 +151,7 @@ import TalkCore
 }
 
 @MainActor final class SettingsPanel: NSPanel {
-    private let ask = NSButton(checkboxWithTitle: "Ask Claude Haiku the harder questions", target: nil, action: nil), key = NSSecureTextField(), voice = NSPopUpButton(), quiet = NSButton(checkboxWithTitle: "In a group, answer only when spoken to", target: nil, action: nil), closer = NSButton(checkboxWithTitle: "Let Claude Haiku tell who is spoken to", target: nil, action: nil), closerNote = NSTextField(wrappingLabelWithString: "In a group, questions, requests and what is said after its answers then go to Anthropic as text, with the few lines before them, even if they were meant for somebody else."), tasks = NSButton(checkboxWithTitle: "Hand spoken tasks to Understudy", target: nil, action: nil), record = NSButton(checkboxWithTitle: "Save a transcript of each call on this Mac", target: nil, action: nil), recordNote = NSTextField(wrappingLabelWithString: "Text only, no sound. It holds what everyone near the microphone said, so tell them.")
+    private let ask = NSButton(checkboxWithTitle: "Ask Claude Haiku the harder questions", target: nil, action: nil), key = NSSecureTextField(), voice = NSPopUpButton(), listens = NSPopUpButton(), quiet = NSButton(checkboxWithTitle: "In a group, answer only when spoken to", target: nil, action: nil), closer = NSButton(checkboxWithTitle: "Let Claude Haiku tell who is spoken to", target: nil, action: nil), closerNote = NSTextField(wrappingLabelWithString: "In a group, questions, requests and what is said after its answers then go to Anthropic as text, with the few lines before them, even if they were meant for somebody else."), tasks = NSButton(checkboxWithTitle: "Hand spoken tasks to Understudy", target: nil, action: nil), record = NSButton(checkboxWithTitle: "Save a transcript of each call on this Mac", target: nil, action: nil), recordNote = NSTextField(wrappingLabelWithString: "Text only, no sound. It holds what everyone near the microphone said, so tell them.")
     private let tape = NSButton(checkboxWithTitle: "Save the sound of each call too", target: nil, action: nil), tapeNote = NSTextField(wrappingLabelWithString: "To find out why something was misheard. Ask everyone in the room first. The sound stays on this Mac, beside the transcripts."), trash = NSButton(title: "", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private let changed: () -> Void
@@ -171,10 +171,13 @@ import TalkCore
         note.stringValue = "When it's on, the words of a harder question and the recent conversation go to Anthropic. Your voice never does. Most small talk stays on this Mac. Switch it off and everything runs on this Mac, with weaker answers."
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         let names = Self.voices(); voice.addItems(withTitles: names); voice.selectItem(withTitle: Settings.voice)
+        let choices = KeepListening.choices
+        listens.addItems(withTitles: choices.map { $0 < 60 ? "\($0) seconds" : $0 == 60 ? "1 minute" : "\($0 / 60) minutes" })
+        listens.selectItem(at: choices.firstIndex(of: Int(Settings.listensFor)) ?? 1)
         let done = NSButton(title: "Done", target: self, action: #selector(save)); done.keyEquivalent = "\r"
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(dismiss)); cancel.keyEquivalent = "\u{1b}"
-        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Voice"), voice]), buttons = NSStackView(views: [cancel, done])
-        let s = NSStackView(views: [voiceRow, ask, key, note, quiet, closer, closerNote, tasks, record, recordNote, tape, tapeNote, trash, buttons]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 12; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 18, right: 20)
+        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Voice"), voice]), listensRow = NSStackView(views: [NSTextField(labelWithString: "Keeps listening after a task"), listens]), buttons = NSStackView(views: [cancel, done])
+        let s = NSStackView(views: [voiceRow, listensRow, ask, key, note, quiet, closer, closerNote, tasks, record, recordNote, tape, tapeNote, trash, buttons]); s.orientation = .vertical; s.alignment = .leading; s.spacing = 12; s.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 18, right: 20)
         s.translatesAutoresizingMaskIntoConstraints = false; contentView = NSView(); contentView!.addSubview(s)
         NSLayoutConstraint.activate([
             s.topAnchor.constraint(equalTo: contentView!.topAnchor), s.bottomAnchor.constraint(equalTo: contentView!.bottomAnchor), s.leadingAnchor.constraint(equalTo: contentView!.leadingAnchor), s.trailingAnchor.constraint(equalTo: contentView!.trailingAnchor),
@@ -191,6 +194,7 @@ import TalkCore
         if !key.stringValue.isEmpty, !KeyStore.save(key.stringValue) { note.stringValue = "The key couldn't be saved in the keychain."; note.textColor = .systemOrange; return }
         Settings.askHaiku = ask.state == .on; Settings.onlyWhenSpokenTo = quiet.state == .on; Settings.closerLook = closer.state == .on; Settings.spokenTasks = tasks.state == .on; Settings.saveTranscripts = record.state == .on; Settings.saveSound = tape.state == .on
         if let v = voice.titleOfSelectedItem { Settings.voice = v }
+        if KeepListening.choices.indices.contains(listens.indexOfSelectedItem) { Settings.listensFor = Double(KeepListening.choices[listens.indexOfSelectedItem]) }
         dismiss(); changed()
     }
     private func count() { let n = CallSound.saved().count; trash.title = n == 0 ? "No saved sound" : "Move the sound of \(n) call\(n == 1 ? "" : "s") to the Trash"; trash.isEnabled = n > 0 }

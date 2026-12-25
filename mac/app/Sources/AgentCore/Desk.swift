@@ -38,10 +38,12 @@ package struct Job: Codable, Identifiable, Sendable {
     package var cut: Bool?
     /// The task that this one goes on with.
     package var follows: Int?
+    /// The sites and apps it has read, and of these the ones where that was the user's alone. A task that goes on with it begins with them.
+    package var seen: [String]?, read: [String]?
     /// What it does right now, and why it waits. In our own words, never a page's.
     package var doing = "", why = ""
 
-    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place, cut, follows }
+    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place, cut, follows, seen, read }
     init(id: Int, goal: String, from: String, byUser: Bool) { (self.id, self.goal, self.from, self.byUser) = (id, goal, from, byUser) }
     /// What it is called where it shows: a change is part of what was asked for.
     package var title: String { ([goal] + (added ?? [])).joined(separator: " · ") }
@@ -114,8 +116,8 @@ package struct Turn: Identifiable, Sendable {
 /// The queue: which tasks run, what the user is asked, and whose turn it is at the screen.
 @MainActor
 package final class Desk {
-    package struct Finish { package var state: Job.State, answer: String, page: String?, isOpen = false, isCut = false, dollars = 0.0, steps = 0, log: [String] = []
-        package init(state: Job.State, answer: String, page: String? = nil, isOpen: Bool = false, isCut: Bool = false, dollars: Double = 0, steps: Int = 0, log: [String] = []) { (self.state, self.answer, self.page, self.isOpen, self.isCut, self.dollars, self.steps, self.log) = (state, answer, page, isOpen, isCut, dollars, steps, log) }
+    package struct Finish { package var state: Job.State, answer: String, page: String?, isOpen = false, isCut = false, dollars = 0.0, steps = 0, log: [String] = [], seen: [String]?, read: [String]?
+        package init(state: Job.State, answer: String, page: String? = nil, isOpen: Bool = false, isCut: Bool = false, dollars: Double = 0, steps: Int = 0, log: [String] = [], seen: [String]? = nil, read: [String]? = nil) { (self.state, self.answer, self.page, self.isOpen, self.isCut, self.dollars, self.steps, self.log, self.seen, self.read) = (state, answer, page, isOpen, isCut, dollars, steps, log, seen, read) }
     }
     package typealias Asking = @MainActor (Question.Kind, _ question: String, _ detail: String) async throws -> Bool
     package typealias Worker = @MainActor (Job, @escaping Asking) async -> Finish
@@ -403,6 +405,7 @@ package final class Desk {
             ($0.doing, $0.why) = ("", "")
             if !$0.state.over { ($0.state, $0.answer) = (f.state, f.answer + (late ? " What you added at the end came too late for this." : "")) }
             ($0.page, $0.opened, $0.dollars, $0.steps, $0.log) = (f.page, f.isOpen ? true : nil, f.dollars, f.steps, f.log)
+            ($0.seen, $0.read) = (f.seen, f.read)
             if f.isCut, $0.state == .failed { $0.cut = true }
             $0.ended = Date()
         }

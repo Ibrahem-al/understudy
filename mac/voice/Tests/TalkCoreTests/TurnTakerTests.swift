@@ -183,6 +183,10 @@ private struct Room {
         #expect(!Echo.isOwn("the evening train", spoken: asks, asking: true)); #expect(Echo.isOwn("the evening train", spoken: asks, asking: false))
         #expect(Echo.isOwn("or the evening train to Marseille", spoken: asks, asking: true))
         #expect(!Echo.isOwn("Stop it.", spoken: "I can't hold it, I can only stop it.", asking: false))
+        // A piece of its own question is no answer to it. A name it has just said is.
+        let which = "There are two people called Sam: Sam Baker and Sam Bell. Which one should I write to?"
+        for t in ["should I write", "Which one", "one should I"] { #expect(Echo.isOwn(t, spoken: which, asking: true), "\(t)") }
+        for t in ["Sam Bell", "Sam Baker", "Sam Bell.", "the second one", "should you", "Bell"] { #expect(!Echo.isOwn(t, spoken: which, asking: true), "\(t)") }
     }
 
     @Test func stopWords() { #expect(StopWord.matches("Stop.")); #expect(StopWord.matches("Hold on")); #expect(!StopWord.matches("Stop, what is 2+2?")) }
@@ -286,5 +290,14 @@ private struct Room {
         for _ in 0..<75 { let on = v.isVoice(zip(Self.voice(0.1), fan.frame(0.008)).map { $0 + $1 }[...]); #expect(on) }
         for _ in 0..<6_000 { voiced += v.isVoice(fan.frame(0.008)[...]) ? 1 : 0 }
         #expect(voiced <= 60)
+    }
+
+    /// A video cuts in while a result is told: that is no interruption, and whoever speaks up after it still is one.
+    @Test func aVideoDoesNotCutItOffButAPersonDoes() {
+        var t = TurnTaker(); t.crowd = true; t.agentSpeaking = true; var at = 0.0
+        func talk(_ seconds: Double) { for _ in 0..<Int(seconds / 0.02) { at += 0.02; _ = t.frame(voice: true, at: at) } }
+        talk(0.6); #expect(t.heard("the old town was built", at: at) == [.interrupt])
+        t.goesOn(); #expect(t.agentSpeaking)
+        talk(0.4); #expect(t.heard("the old town was built on the hill no wait", at: at) == [.interrupt])
     }
 }

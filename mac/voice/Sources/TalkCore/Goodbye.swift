@@ -3,14 +3,29 @@ import Foundation
 /// Ending the call by voice. Only the plain ways to say it are decided here; for the others Haiku has a tool.
 public enum Goodbye {
     /// `bye`: also a mere "bye" or "good night", which people in a room say to each other too.
-    public static func matches(_ text: String, bye: Bool = true) -> Bool {
+    /// `afterTask`: a task was given or a result was told and no question is open, so wrap-up phrases said alone also end it.
+    public static func matches(_ text: String, bye: Bool = true, afterTask: Bool = false) -> Bool {
         guard !text.contains("\n") else { return false }
         var said = SpokenText.words(text).joined(separator: " ")
         // "How do you say goodbye in Spanish?" has words around it that aren't in either of these.
         said = said.replacing(#/^((hey|hi|okay|ok|alright|all right|well|so|and|oh|no|yeah|yes|great|cool|perfect|nice|now|then|just|please|thanks( a lot| so much)?|thank you( so much| very much)?|that's (it|all|everything|enough)( for (now|today))?|that is all|i'm (done|good|finished)( here| now| for now| for today)?|we're done( here)?|you can|you may|can you|could you|would you|will you|can we|let's|i want( you)? to|i'd like( you)? to|go ahead and|under ?study|talk ?back) )+/#, with: "")
         said = said.replacing(#/( (please|now|then|for now|for today|for me|thanks|thank you|okay|bye|goodbye|good ?night|under ?study|talk ?back))+$/#, with: "")
         if said.wholeMatch(of: #/(end|stop|finish|quit) (this|the|our) (call|chat|conversation|voice chat|voice call|session)|hang up( the (phone|call))?|(turn|switch) off (the |your |my )?(microphone|mic)|(turn|switch) (the |your |my )?(microphone|mic) off|stop listening( to me| to us)?/#) != nil { return true }
-        return bye && said.wholeMatch(of: #/(good ?bye|bye)( ?bye)*|(see you|talk to you|speak to you)( later| soon| tomorrow| then)|good ?night/#) != nil
+        if bye, said.wholeMatch(of: #/(good ?bye|bye)( ?bye)*|(see you|talk to you|speak to you)( later| soon| tomorrow| then)|good ?night/#) != nil { return true }
+        return afterTask && isAllDone(text)
+    }
+    /// Short wrap-up phrases said alone after a task was given or a result was told (and no question is open).
+    public static func isAllDone(_ text: String) -> Bool {
+        guard !text.contains("\n") else { return false }
+        var said = SpokenText.words(text).joined(separator: " ")
+        said = said.replacing(#/^((hey|hi|okay|ok|alright|all right|well|so|oh|yeah|yes|great|cool|perfect|nice|awesome|under ?study|talk ?back) )+/#, with: "")
+        said = said.replacing(#/( (okay|ok|please|now|for now|for today|under ?study|talk ?back))+$/#, with: "")
+        if said.wholeMatch(of: #/(no |nope )?(thanks( a lot| so much)?|thank you( so much| very much)?)/#) != nil {
+            return said.hasPrefix("no ") || said.hasPrefix("nope ")
+        }
+        said = said.replacing(#/^((thanks( a lot| so much)?|thank you( so much| very much)?) )+/#, with: "")
+        said = said.replacing(#/( (thanks( a lot| so much)?|thank you( so much| very much)?|for now|for today|okay|ok|please|now|under ?study|talk ?back))+$/#, with: "")
+        return said.wholeMatch(of: #/(no |nope )?((that's|that is) (all|it|everything)|nothing else|(i'm|i am|we're|we are) good)|all good/#) != nil
     }
     /// The reply says that it is ending the call. Then it has to end.
     public static func promises(_ reply: String) -> Bool {

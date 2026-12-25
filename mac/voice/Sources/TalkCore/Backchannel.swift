@@ -21,8 +21,15 @@ public enum Echo {
     /// `asking`: it has just asked something, and they may answer already. "The morning train" is an answer then, and only a longer piece is an echo.
     /// "Stop it" is always taken for the person's: at worst it goes quiet too early.
     public static func isOwn(_ heard: String, spoken: String, asking: Bool) -> Bool {
-        !StopWord.matches(heard) && (!asking || SpokenText.words(heard).count >= 4) && matches(heard, spoken: spoken)
+        !StopWord.matches(heard) && (asking && SpokenText.words(heard).count < 4 ? asksItself(heard, spoken: spoken) : matches(heard, spoken: spoken))
     }
+    /// A short piece of its own question, word for word, with something in it that only the one who asks says: "should I book". "Sam Bell" can be the answer, although it has just said that name.
+    private static func asksItself(_ heard: String, spoken: String) -> Bool {
+        let h = SpokenText.words(heard), s = SpokenText.words(spoken)
+        guard h.count >= 2, s.count >= h.count, h.contains(where: asking.contains) else { return false }
+        return (0...(s.count - h.count)).contains { Array(s[$0..<($0 + h.count)]) == h }
+    }
+    private static let asking: Set<String> = ["i", "you", "should", "shall", "which", "what", "who", "whose", "when", "where", "how", "do", "does", "did", "would", "could", "can", "want", "mean"]
     public static func matches(_ heard: String, spoken: String) -> Bool {
         let h = SpokenText.words(heard), s = SpokenText.words(spoken)
         guard h.count >= 2, s.count >= h.count else { return false }

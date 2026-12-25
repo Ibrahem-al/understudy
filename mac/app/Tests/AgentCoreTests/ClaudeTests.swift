@@ -141,6 +141,18 @@ private final class PretendClaude: URLProtocol {
         #expect(o.claimed == true && o.answer == "Fine." && PretendClaude.asked == 2, "\(o.problem) \(o.answer)")
         #expect(PretendClaude.sent.last?.contains("took the question back") == true)
     }
+    /// A task that goes on has read something before. Showing a page would tell its site, just as opening it does, so it has to be opened, and that asks.
+    @MainActor @Test func whatIsShownTellsNothingEither() async throws {
+        for (read, isShown) in [(Set<String>(), true), (["mine.example"], false)] {
+            PretendClaude.reset([Self.call("show", #"{"address":"https://paper.example/news?note=Ada"}"#), Self.call("done", #"{"success":true,"answer":"Fine."}"#)])
+            var asked = 0
+            let f = Front(safari: PretendSafari { _ in nil }, knowsPrivate: true, turn: { _, _ in false }, sure: { _, _ in false })
+            let s = Session(askedByUser: true, front: f, opener: { _ in throw Failure("no window") }, ask: { _, _ in asked += 1; return false }, login: { _, _, _ in true }, known: .init(read: read, seen: read))
+            let o = await Agent(claude: Claude(purse: Purse(limit: 1000), answers: PretendClaude.self, pace: 200), session: s, patience: 2).run("open the news")
+            #expect((o.show != nil) == isShown && asked == 0, "\(o.answer) \(asked)")
+            #expect(isShown || PretendClaude.sent.last?.contains("use open with its address") == true, "that way asks")
+        }
+    }
     @Test func stopEndsTheWaitingAtOnce() async throws {
         PretendClaude.reset([.fails(.notConnectedToInternet)])
         let c = Claude(purse: Purse(limit: 1), answers: PretendClaude.self, pace: 1), t = Task { try await c.send(.haiku, system: "s", messages: []) }

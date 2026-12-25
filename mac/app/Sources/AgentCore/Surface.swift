@@ -16,7 +16,8 @@ package struct Action {
     package init(_ d: [String: Any]) {
         func number(_ k: String) -> Double? { ((d[k] as? NSNumber)?.doubleValue ?? (d[k] as? String).flatMap(Double.init)).flatMap { $0.isFinite && abs($0) < 1e9 ? $0 : nil } }
         kind = d["do"] as? String ?? ""
-        id = number("id").flatMap { Int(exactly: $0) }
+        // Ids begin at 1, and a 0 is meant as none, where a step can do without.
+        id = number("id").flatMap { Int(exactly: $0) }.flatMap { $0 == 0 && ["scroll", "find", "wait", "goto", "key", "type"].contains(d["do"] as? String ?? "") ? nil : $0 }
         text = d["text"] as? String ?? (d["text"] as? NSNumber)?.stringValue
         (x, y) = (number("x"), number("y"))
         (toX, toY, right, seconds) = (number("to_x"), number("to_y"), d["button"] as? String == "right", number("seconds"))
@@ -45,6 +46,7 @@ package struct Control: Equatable {
 
 package struct Item { package let id: Int, rect: CGRect, named: Bool }
 package struct View { package var lines: [String] = [], items: [Item] = []
+    package init(lines: [String] = [], items: [Item] = []) { (self.lines, self.items) = (lines, items) }
     /// How much there is to read, besides the address.
     var letters: Int { lines.dropFirst().reduce(0) { $0 + $1.count } }
 }

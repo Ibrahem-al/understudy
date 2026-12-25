@@ -161,7 +161,7 @@ private final class FirstWishes: Sendable {
     private let ears = Ears(), brain = Brain(), mouth: Mouth, transcript: CallTranscript, recording: CallSound?
     let conversation: Conversation
     private let spent: @Sendable (Double) -> Void
-    private let mic: AsyncStream<[Float]>.Continuation, pump: Task<Void, Never>
+    private let mic: AsyncStream<[Float]>.Continuation, pump: Task<Void, Never>, others: Task<Void, Never>
     /// Whether the microphone is wanted on or off: one change after the other, however fast they come. `typing`: they have begun to type, so the conversation has to stop listening first.
     private enum Wish { case on, off, typing }
     private let wishes: AsyncStream<Wish>.Continuation, switching: Task<Void, Never>
@@ -218,6 +218,14 @@ private final class FirstWishes: Sendable {
         do { try await mouth.use(voice: Settings.voice); try await hearing.value } catch { _ = await hearing.result; await ears.stop(); throw error }
         await c.start()
         if first.ready() { await c.typing() }
+        // One that begins now switches this microphone off. With one that was there before, like a call they are in, it goes off soon after a task.
+        others = Task.detached(priority: .utility) {
+            var before = OtherMicrophones.inUse(); await c.others(listen: !before.isEmpty)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(0.7)); let now = OtherMicrophones.inUse(); if now == before { continue }
+                await c.others(listen: !now.isEmpty); if !now.isSubset(of: before) { await c.talkingElsewhere() }; before = now
+            }
+        }
         pump = Task.detached(priority: .userInitiated) { [ears] in
             var n = 0, peak: Float = 0, at = 0, begun = false
             for await var s in stream {
@@ -250,7 +258,7 @@ private final class FirstWishes: Sendable {
     func typing() { wishes.yield(.typing) }
 
     func end() async {
-        sound.stop(); wishes.finish(); await conversation.quit()
+        others.cancel(); sound.stop(); wishes.finish(); await conversation.quit()
         // What the microphone has picked up so far still counts.
         mic.finish(); await pump.value
         await conversation.stop(); transcript.end(); recording?.end(); await ears.stop()

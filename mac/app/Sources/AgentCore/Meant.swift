@@ -39,6 +39,20 @@ package enum Meant {
         }
         return yes
     }
+    /// Whether they ask for a command with these words, and haven't taken it back. It takes a "no" right before them: "don't print it" is one, and "I don't want to lose this page, bookmark it" or
+    /// "I can't read this" is none.
+    static func asks(for words: String, in wish: String) -> Bool {
+        let no = #"(?:(?<!\b(?:ca|wo))n't|\b(?:dont|do not|not|never|without(?! (?:the )?ads)|skip|forget|nvm+|never mind|no need to|stop|instead of|rather than))(?: (?!but\b|just\b|and\b)[^\s.,;:!?]+){0,4}? (?:"# + words + ")"
+        var yes = false
+        for l in wish.split(separator: "\n").map({ $0.replacingOccurrences(of: "Later the user added:", with: "") }) {
+            var line = l
+            // "Print this, actually nvm save it as a pdf"
+            if let (before, now) = Words.instead(l, or: "save|export|bookmark|zoom|reload|refresh|reopen|add|put|reset|exit|leave|convert|enlarge|use") { if before.isEmpty { yes = false }; line = now }
+            let all = plain(line), left = all.replacingOccurrences(of: no, with: " , ", options: [.regularExpression, .caseInsensitive])
+            if has(left, words) { yes = true } else if left != all { yes = false }
+        }
+        return yes
+    }
     /// The same for a place that they have named. "Don't sign out of GitHub" doesn't take GitHub back.
     private static func named(_ wish: String, _ says: (String) -> Bool) -> Bool {
         stands(wish, isNo: { says($0) && has($0, #"\b(look|read|open|use|using|check|search|see|go|going|visit|mind|bother|need|want|show|try|forget|skip|ignore|without|except|besides|nvm+)\b|\b(leave|stay|keep) (out|away)\b|\b(alone|out)$|^(instead of|rather than) |^(n't|dont|do not|not|never) (even )?(in|into|of|from|on|at|to|with|my|the) |^not( \S+){1,2} *$"#) }, says)

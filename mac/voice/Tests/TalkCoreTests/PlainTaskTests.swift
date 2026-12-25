@@ -35,4 +35,8 @@ import Testing
     @Test func getsReadyWithoutSayingSo() {
         #expect(String(decoding: Understudy.write(.maybe("Look up the train prices to Lyon."), 9), as: UTF8.self) == "{\"do\":\"maybe\",\"goal\":\"Look up the train prices to Lyon.\",\"id\":9}\n")
     }
+    @Test func namesStayWhole() {
+        #expect(PlainTask("Play Sam B's newest video.")?.goal == "Play Sam B's newest video.")
+        #expect(PlainTask("Look up Sam 2 on Wikipedia.")?.goal == "Look up Sam 2 on Wikipedia.")
+    }
 }

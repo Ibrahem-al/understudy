@@ -42,4 +42,10 @@ import Testing
         var w = WhoTalks(); w.update(judged: 9_000, lastMinute: [.init(0, 4_000, 0), .init(1_000, 1_500, 1), .init(3_000, 3_200, 1), .init(6_000, 7_000, 1)])
         #expect(w.alone(0, from: 0, to: 5_000) == [0..<900, 1_600..<2_900, 3_300..<4_000])
     }
+
+    /// Videos begin with one, and it makes nobody one of those who talk with it.
+    @Test func knowsAMereGreeting() {
+        for t in ["Welcome back.", "Hey guys, welcome back!", "Hello everyone", "Good morning", "Hi there", "Hey, what's up guys", "Welcome to the show."] { #expect(Addressed.isGreeting(t), "\(t)") }
+        for t in ["Hello, how long does it take?", "The second one.", "Good morning, open my mail", "Hey, make it Saturday", ""] { #expect(!Addressed.isGreeting(t), "\(t)") }
+    }
 }

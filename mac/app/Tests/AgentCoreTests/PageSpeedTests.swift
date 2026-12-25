@@ -11,6 +11,14 @@ import Testing
         case "/built": more + "<title>Built</title><h1>Loading</h1><div id=m></div><script>setTimeout(()=>{m.textContent='\(words) The end.'},600)</script>"
         case "/small": "<title>Small</title><h1>Only this</h1>"
         case "/steps": "<title>Steps</title><p>\(words)</p><button onclick=\"setTimeout(()=>{m.textContent='It came late'},150)\">Show more</button><div id=m></div>"
+        case "/" where u.host() == "duckduckgo.com":
+            """
+            <title>Search</title><p>\(words)</p><div id=r></div>
+            <a href="https://duckduckgo.com/article">Article</a>
+            <script>setTimeout(()=>{r.innerHTML='<a data-testid="result-title-a" href="https://two.example.net/">Late result</a>'},300)</script>
+            """
+        case "/article" where u.host() == "duckduckgo.com":
+            "<title>Article</title><p>\(words)</p><a href=\"https://duckduckgo.com/?q=otters\">Back to search</a>"
         default: nil
         }
     }
@@ -37,6 +45,16 @@ import Testing
         // Nothing is told twice.
         let again = try await s.look(isBrief: true)
         #expect(again.text.contains("Nothing changed") && !again.text.contains("Otters"))
+        await s.close()
+    }
+    @Test func goingBackToAnEarlierSearchWaitsForItsResults() async throws {
+        let s = session()
+        let first = try await s.open("https://duckduckgo.com/?q=otters")
+        #expect(first.text.contains("Late result"), "\(first.text)")
+        let article = try await s.act([Action(["do": "click", "id": id(first.text, "Article"), "harmless": true])])
+        #expect(article.text.contains("Back to search"), "\(article.text)")
+        let back = try await s.act([Action(["do": "click", "id": id(article.text, "Back to search"), "harmless": true])])
+        #expect(back.text.contains("Late result"), "\(back.text)")
         await s.close()
     }
 }

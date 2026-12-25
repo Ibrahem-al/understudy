@@ -23,6 +23,16 @@ import Testing
         #expect(Goodbye.isIn("Ottawa is the capital. Bye!")); #expect(!Goodbye.isIn("Ottawa is the capital."))
         #expect(Goodbye.words([], 0) == "Okay, bye."); #expect(Goodbye.words([.init(task: 1, goal: "x")], 0) == "Okay, bye. Your task goes on."); #expect(Goodbye.words([.init(task: 1, goal: "x", state: .paused)], 0) == "Okay, bye.")
     }
+    @Test(arguments: ["That's all.", "That's it.", "That's everything.", "Nothing else.", "No thanks.", "No, thank you.", "No, that's all.", "I'm good.", "We're good.", "All good, thanks.", "Okay, that's all for now.", "Thanks, I'm good."])
+    func endsAfterATask(_ t: String) {
+        #expect(Goodbye.matches(t, afterTask: true))
+        // Without a task before (or while a question is open), these stay ordinary talk.
+        #expect(!Goodbye.matches(t, afterTask: false))
+    }
+    @Test(arguments: ["Thanks.", "Thank you so much.", "No.", "Okay.", "Good.", "That's all right.", "That's alright.", "I'm good at chess.", "Nothing else matters.", "No thanks, open the second one.", "That's all, also open Mail.", "Person 1: That's all.\nPerson 2: Wait."])
+    func staysOpenEvenAfterATask(_ t: String) {
+        #expect(!Goodbye.matches(t, afterTask: true))
+    }
 }
 @Suite struct FrontTests {
     @Test(arguments: ["Could you pause this film for me?", "Go to my mail.", "Okay, close each of my tabs.", "What's seventeen times six?", "Why is the sky blue?", "Please look up the opening hours.", "How tall is the Eiffel Tower?", "Open YouTube", "When does the train leave?", "In Notes, add a line saying buy milk.", "Undo that.", "Quit Photos."])

@@ -105,6 +105,9 @@ public struct TurnTaker {
     /// The same words. The marks between them come and go while somebody is still speaking.
     public static func same(_ a: String, _ b: String) -> Bool { a == b || SpokenText.words(a) == SpokenText.words(b) }
 
+    /// That interruption wasn't one: only others in the room are talking, or a video. The agent goes on, and the next words are looked at again.
+    public mutating func goesOn() { agentSpeaking = true; over = false }
+
     public mutating func reset() {
         began = nil; announced = false; text = ""; prepared = nil; voiced = 0; recent = 0; askedAfterSilence = false; over = false; readTo = 0; askedAgain = false; sure = 0
     }

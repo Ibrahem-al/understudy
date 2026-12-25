@@ -18,6 +18,9 @@ public struct SpokenText {
         return out
     }
 
+    /// Its sentences, the way they are spoken.
+    public static func sentences(_ text: String) -> [String] { var s = SpokenText(); s.first = false; return s.add(text) + [s.finish()].compactMap(\.self) }
+
     /// The last piece, once the model is done.
     public mutating func finish() -> String? {
         let piece = Self.clean(buffer); buffer = ""

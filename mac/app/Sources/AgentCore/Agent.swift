@@ -34,12 +34,13 @@ package struct Agent {
         /// `step`: it does something now, or only thinks.
         package init(hasNews: @escaping () -> Bool = { false }, read: @escaping () -> [String] = { [] }, doing: @escaping (String) -> Void = { _ in }, isMoved: @escaping () -> Bool = { false }, step: @escaping (Bool) -> Void = { _ in }) { (self.hasNews, self.read, self.doing, self.isMoved, self.step) = (hasNews, read, doing, isMoved, step) }
     }
-    let claude: Claude, session: Session, models: [Model], patience: Int, accounts: Bool, shows: Bool, ear: Ear, earlier: [String]
+    let claude: Claude, session: Session, models: [Model], patience: Int, accounts: Bool, shows: Bool, ear: Ear, earlier: [String], begun: Ahead.Begun?, begins: Start?
     /// `accounts`: the user's logins can be asked for.
     /// `shows`: a page the user wants to see is opened in their own browser at the end.
     /// `earlier`: what the user has asked for before, in their own words and nothing else.
     /// `patience` is how many steps a model gets before the next one takes over.
-    package init(claude: Claude, session: Session, models: [Model] = [.haiku, .sonnet], patience: Int = 25, accounts: Bool = false, shows: Bool = false, ear: Ear = Ear(), earlier: [String] = []) { (self.claude, self.session, self.models, self.patience, self.accounts, self.shows, self.ear, self.earlier) = (claude, session, models, patience, accounts, shows, ear, earlier) }
+    /// `begun`: its first step has been thought about already. `begins`: the page it begins with, in front of the user.
+    package init(claude: Claude, session: Session, models: [Model] = [.haiku, .sonnet], patience: Int = 25, accounts: Bool = false, shows: Bool = false, ear: Ear = Ear(), earlier: [String] = [], begun: Ahead.Begun? = nil, begins: Start? = nil) { (self.claude, self.session, self.models, self.patience, self.accounts, self.shows, self.ear, self.earlier, self.begun, self.begins) = (claude, session, models, patience, accounts, shows, ear, earlier, begun, begins) }
 
     /// `front`: in the user's own Safari, where they watch.
     static func system(front: Bool) -> String { """
@@ -75,8 +76,11 @@ package struct Agent {
     - When the task is nothing more than to go to or open one site or page, and they gave the address or it is a well-known one that you are sure of, call `show` at once. That includes a site's own search page (“search youtube for …”). It ends the task. As soon as they want anything else there, such as logging in, a chat with support or something found, use `open` and do all of it.
     - When they want to log in, open the site and click through to its sign-in page. They are told there that it's their turn, and you go on once they are in.
     - Otherwise `open` brings the page up in front of them. The tab stays when you are done, so finish on the page they will want to have there. Open the video's or article's own page and not only the search results. A video there may start by itself; press play when they want it to play.
+    - To find something out, or to find one certain page, open the search with `read` true. You then get what the best results say in the same step. When that is enough for a sure answer, call done at once, with `page` set to the page that the answer is from. Don't open pages that you have read already. Open one only when there is something left to do or to find on it.
+    - For the newest or latest video of a channel, open https://www.youtube.com/results?search_query= with nothing but its name, and `read` true. When it is really them, call done with `page` set to that video's address.
     - “This page”, “here”, “the video I'm watching”: they mean what is in front of them. Use `open` with tab "" for it. For a page that is open in another tab, use `open` with the user's own word for that tab, such as "github". Never open a second copy of a page they are on.
     - `tabs` shows, switches and closes their tabs. Name a tab by the user's own words for it. Close only what they said.
+    - `safari` prints, saves as a PDF, bookmarks, zooms, reloads, goes full screen and back, and opens a closed tab again.
     - `media` plays, pauses and skips whatever is playing on the Mac, in any app or tab. `mac` changes the volume, the brightness and dark mode. For anything else about the Mac itself, such as Wi-Fi or Do Not Disturb, open its page with `settings` and say in a few words what to press there: that part is theirs.
     \(apps ? """
     - You can use any app on their screen: `open` it by its name, or with tab "" when they mean the one in front of them. You then see its window and can click, type, scroll and pick from its menus (action menu). Take the menu, a control by its id or a shortcut before a point by x and y. With `app` you only bring one to the front, quit one or see which are open.
@@ -84,6 +88,11 @@ package struct Agent {
     """ : """
     - `app` opens an app on their screen, brings it to the front or quits it. What is in an app can't be read or pressed there yet. When the task is about what is in an app, `open` it by its name: that is a hidden copy, so say in the answer that it was done out of sight.
     """)
+    - Do the whole of what they want, and think of what it is for: “text Sam that I'm late” is done when it stands in that conversation and is sent, not when the search has found Sam. When one way fails, try another before you give up.
+    - In their own apps, a name in a list of conversations, contacts, files or notes: the one that is exactly what they said wins, also with one letter or number behind it (“Sam B”). Of several that fit, take the one with the latest message, or the one that they described. Click it and go on there: opening it changes nothing, and they see which one it is. Before something is sent they are asked anyway: with the id of the control that sends it, and in one short sentence that is said out loud, with the person as the list names them: “Send “I'm late” to Sam B?”
+    - What can easily be undone, such as closing a tab or a window, needs no question when they have asked for it.
+    - Only when you can't go on without something that nobody could guess, such as what the message should say, do everything up to there, leave it open in front of them, and call done with success false, blocked_by unclear and one short question as the answer. They hear it and can answer at once.
+    - Call the tools without a word before or after them. The user sees only the answer in done, and hears it: talk to them as “you”, never about “the user”.
     - Do things rather than explain them: never tell the user how to do it by hand, unless it is on a page of System Settings, and never say that you can't use their browser.
     - Answer in one short sentence, as one says it out loud, with only what has really happened: “Closed 14 tabs.” Say that something is open only when it is on their screen now.
     """ }
@@ -111,8 +120,13 @@ package struct Agent {
         p["target"] = ["type": "string", "description": "The full https address, or the name of an app. Leave it out with tab."]
         p["tab"] = ["type": "string", "description": "Instead of target: a word from the title or address of the tab they mean, or \"\" for \(apps ? "what is in front of them now, a page or an app" : "the one in front of them")."]
         p["why"] = ["type": "string", "description": "What you need there, in a few words. The user reads it if they are asked about it."]
+        p["read"] = ["type": "boolean", "description": "With the address of a search: also get the text of the pages that the best results lead to, read out of sight. Of a YouTube channel you get the newest videos."]
         (schema["properties"], schema["required"]) = (p, [String]())
         t[0]["input_schema"] = schema
+        var end = t[4]["input_schema"] as! [String: Any], q = end["properties"] as! [String: Any]
+        q["page"] = ["type": "string", "description": "Only when the page they will want to have in front of them was read out of sight: its full address. It then opens in front of them in place of the search."]
+        end["properties"] = q
+        t[4]["input_schema"] = end
         if apps {
             // Only here, because hidden windows have no menus and no cursor of their own.
             func change(_ i: Int, _ f: (inout [String: Any]) -> Void) { var s = t[i]["input_schema"] as! [String: Any], p = s["properties"] as! [String: Any]; f(&p); s["properties"] = p; t[i]["input_schema"] = s }
@@ -135,6 +149,8 @@ package struct Agent {
             tool("show", "Open a page in front of the user and end the task. Only before you have opened anything yourself.", ["address"], ["address": ["type": "string", "description": "The full https address"]]),
             tool("tabs", "The tabs that are open in the user's Safari. show: bring the tab with these words to the front. next, previous: the one beside it. close: close every tab with these words in its title or address, or the one in front without words. close_others: every tab but those with these words (several with commas between them), or but the one in front without words. close_all: all of them. list: their titles, only when the task is about what is open.", ["do"],
                  ["do": ["type": "string", "enum": Front.Tabs.allCases.map(\.rawValue)], "name": ["type": "string", "description": "The user's own words for the tab, such as \"youtube\"."]]),
+            tool("safari", "Safari's own commands for the page of this task, or for the one in front of the user when this task has none. save_pdf and print do all of it, so don't open the page again for them. zoom_in and zoom_out: the page with its text, not a map in it. reopen_tab: the tab or window closed last. show_history, show_bookmarks, show_downloads only show them.", ["do"],
+                 ["do": ["type": "string", "enum": SafariCommand.allCases.map(\.rawValue)], "name": ["type": "string", "description": "save_pdf: the name of the file, only if they gave one."], "folder": ["type": "string", "enum": ["desktop", "documents", "downloads"], "description": "save_pdf: only if they said where."]]),
             tool("media", "Play, pause or skip what is playing on this Mac, in any app or tab.", ["do"], ["do": ["type": "string", "enum": Media.allCases.map(\.rawValue)]]),
             tool("mac", "The Mac itself: how loud it is, how bright the screen is, and dark mode.", ["what", "to"], ["what": ["type": "string", "enum": ["volume", "mute", "brightness", "dark_mode"]], "to": ["type": "string", "description": "volume and brightness: a number from 0 to 100, up or down. mute and dark_mode: on or off."]]),
             tool("settings", "Open a page of System Settings in front of the user, when they ask for it or for something that only they can change there. It ends there: what is on it can't be read or pressed.", ["page"], ["page": ["type": "string", "enum": SettingsPage.allCases.map(\.rawValue)]]),
@@ -195,20 +211,31 @@ package struct Agent {
     }
 
     private enum End { case finished, stuck(String) }
+
+    /// What every request of a task in front of the user begins with.
+    package static func frame(apps: Bool) -> (system: String, tools: [[String: Any]]) { (system(front: true) + inFront(apps: apps), toolsInFront(apps: apps)) }
+    /// The first message of a task. `more`: what was tried before.
+    static func opening(_ goal: String, earlier: [String], more: String = "", window: String) -> String {
+        var s = "Task: \(goal)\n\nIt is \(day()).\n\n"
+        if !earlier.isEmpty { s += "What the user has asked for before this, oldest first. Not to be done again: it only helps to understand names and words like “it”.\n<asked_before>\n\(earlier.map { "- " + Words.unmarked(Words.clean(String($0.prefix(300)))) }.joined(separator: "\n"))\n</asked_before>\n\n" }
+        return s + more + "<window_now>\n" + window + "\n</window_now>"
+    }
     private static let tooMany = "it needed too many steps"
+    private static let unchecked = "the page it named couldn't be checked"
 
     package func run(_ goal: String, limit: Double = 600) async -> Outcome {
         var o = Outcome()
         let start = Awake.now
         do {
-            var trouble: String?, goal = goal
+            var trouble: String?, goal = goal, sources = 0
             for (n, m) in models.enumerated() {
                 if let trouble { o.takeover = trouble; session.note("a stronger model takes over: \(trouble)") }
-                guard case .stuck(let why) = try await work(&goal, m, after: trouble, last: n == models.count - 1, start, limit, &o) else { break }
+                guard case .stuck(let why) = try await work(&goal, m, after: trouble, last: n == models.count - 1, start, limit, &sources, &o) else { break }
                 trouble = why
                 if n == models.count - 1 {
                     o.problem = why
                     if why == Self.tooMany { (o.isCut, o.answer) = (true, "Not finished after \(o.steps) steps. I can go on from here.") }
+                    else if why == Self.unchecked { o.answer = "I couldn’t check that page." }
                 }
             }
         }
@@ -226,7 +253,7 @@ package struct Agent {
         let place = if let at { at } else { await session.place() }
         ear.doing(place.isEmpty ? what : "\(what) \(place)")
     }
-    private static let added = "\nLater the user added: "
+    static let added = "\nLater the user added: "
     /// Whether the user's own words name this file, with its ending or without. A page could ask for another one.
     static func isNamed(_ file: String, in goal: String) -> Bool {
         let name = (file as NSString).lastPathComponent, short = (name as NSString).deletingPathExtension, goal = goal.replacingOccurrences(of: added, with: "\n")
@@ -241,24 +268,49 @@ package struct Agent {
         switch Session.target(target) { case .page(let u), .account(let u): u.host()?.replacingOccurrences(of: "www.", with: "") ?? "a page"; case .app(let a, _): ((a as NSString).lastPathComponent as NSString).deletingPathExtension.prefix(40).description; default: "a page" }
     }
 
-    private func work(_ goal: inout String, _ model: Model, after trouble: String?, last: Bool, _ start: Double, _ limit: Double, _ o: inout Outcome) async throws -> End {
+    private func work(_ goal: inout String, _ model: Model, after trouble: String?, last: Bool, _ start: Double, _ limit: Double, _ sources: inout Int, _ o: inout Outcome) async throws -> End {
         session.wish = goal
-        var opening = "Task: \(goal)\n\nIt is \(Self.day()).\n\n"
-        if !earlier.isEmpty { opening += "What the user has asked for before this, oldest first. Not to be done again: it only helps to understand names and words like “it”.\n<asked_before>\n\(earlier.map { "- " + Words.unmarked(Words.clean(String($0.prefix(300)))) }.joined(separator: "\n"))\n</asked_before>\n\n" }
+        let isNew = trouble == nil && session.log.isEmpty && session.isEmpty
+        var window: String?, begun = isNew && goal == begun?.goal ? begun : nil, more = ""
+        // What it begins with was for the words before that.
+        var isChanged = goal.contains(Self.added)
+        func forget() { begun?.reply.cancel(); begun = nil }
+        // However this ends, also with a Stop before it was asked for.
+        defer { self.begun?.reply.cancel() }
         if trouble == nil, !session.log.isEmpty {
-            opening += "This was worked on already. What was done, oldest first:\n<done_before>\n\(Words.unmarked(session.log.suffix(60).joined(separator: "\n")))\n</done_before>\nThat is what was tried, not proof of anything. Check what is already done, don't repeat steps that must only happen once, and do what is still missing or what the user has added since.\n\n"
+            more += "This was worked on already. What was done, oldest first:\n<done_before>\n\(Words.unmarked(session.log.suffix(60).joined(separator: "\n")))\n</done_before>\nThat is what was tried, not proof of anything. Check what is already done, don't repeat steps that must only happen once, and do what is still missing or what the user has added since.\n\n"
         }
         if let trouble {
-            opening += "A faster assistant worked on this first and did not finish: \(Words.unmarked(trouble))\nWhat it did, oldest first:\n<done_before>\n\(Words.unmarked(session.log.suffix(60).joined(separator: "\n")))\n</done_before>\nThat is what it tried, not proof of anything. Check what is already done, and don't repeat steps that must only happen once.\n\n"
+            session.forgetAside()
+            more += "A faster assistant worked on this first and did not finish: \(Words.unmarked(trouble))\nWhat it did, oldest first:\n<done_before>\n\(Words.unmarked(session.log.suffix(60).joined(separator: "\n")))\n</done_before>\nThat is what it tried, not proof of anything. Check what is already done, and don't repeat steps that must only happen once.\n\n"
         }
-        opening += "<window_now>\n" + (try await session.overview()) + "\n</window_now>"
-        var messages: [[String: Any]] = [["role": "user", "content": opening]], fruitless = 0, steps = 0, isListRefused = false, handedOver = 0, isChanged = goal.contains(Self.added)
+        // It opens in front of them like a page that the model asks for, with everything that is checked for that.
+        func isStillWanted() -> Bool { !isChanged && !ear.hasNews() && !ear.isMoved() }
+        if begins != nil, isNew, session.front != nil, isStillWanted() {
+            await say("opening", Self.name(begins!.address))
+            // It may be paused here for long, and they may want something else by the time it goes on.
+            try await session.pass()
+        }
+        if let begins, isNew, session.front != nil, isStillWanted() {
+            o.wantsToSee = false
+            ear.step(true)
+            // It knows more than a guess did, also when the page doesn't come.
+            forget()
+            let r = try await session.open(begins.address, why: goal, reads: true)
+            ear.step(false)
+            if r.failed { more += "It was to begin with \(Words.unmarked(begins.address)), but that didn't work: \(Words.unmarked(r.text))\n\n" } else { window = Words.unmarked(r.text) }
+        }
+        if window == nil { window = try await session.overview() }
+        if window != Session.nothingOpen { forget() }
+        let opening = begun?.opening ?? Self.opening(goal, earlier: earlier, more: more, window: window!)
+        var messages: [[String: Any]] = [["role": "user", "content": opening]], fruitless = 0, steps = 0, isListRefused = false, handedOver = 0, isToldToPlay = false, bouncedPage = false, failedLands: Set<String> = []
         let front = session.front, shows = shows && front == nil
-        let system = Self.system(front: front != nil) + (front != nil ? Self.inFront(apps: front!.hasApps) : (accounts ? Self.signedIn : "") + (shows ? Self.showing : "")), tools = front != nil ? Self.toolsInFront(apps: front!.hasApps) : Self.tools(accounts: accounts, shows: shows)
+        let (system, tools) = front.map { Self.frame(apps: $0.hasApps) } ?? (Self.system(front: false) + (accounts ? Self.signedIn : "") + (shows ? Self.showing : ""), Self.tools(accounts: accounts, shows: shows))
         while steps < (last ? 40 : patience) {
             try await session.pass()
             let news = ear.read()
             if !news.isEmpty {
+                forget()
                 session.wishChanged()
                 fruitless = 0
                 for n in news { goal += Self.added + n; session.note("the user added \"\(n.prefix(200))\"") }
@@ -275,9 +327,15 @@ package struct Agent {
                 (o.problem, o.isCut, o.answer) = ("it took too long", true, "Not finished after \(limit < 90 ? "a minute" : "\(Int(limit / 60)) minutes"). I can go on from here.")
                 return .finished
             }
-            let r = try await claude.send(model, system: system, tools: tools, messages: messages) { [ear] w in
-                ear.doing(w == nil ? "thinking about it" : w == .offline ? "waiting for the internet" : "waiting for Claude, which is busy")
+            var early: Reply?
+            if let b = begun {
+                begun = nil
+                early = try? await withTaskCancellationHandler { try await b.reply.value } onCancel: { b.reply.cancel() }
+                try Task.checkCancellation()
             }
+            let r = if let early { early } else { try await claude.send(model, system: system, tools: tools, messages: messages) { [ear] w in
+                ear.doing(w == nil ? "thinking about it" : w == .offline ? "waiting for the internet" : "waiting for Claude, which is busy")
+            } }
             o.held += r.held
             steps += 1
             o.steps += 1
@@ -294,7 +352,7 @@ package struct Agent {
                 continue
             }
             var results: [[String: Any]] = [], acted = false
-            for c in calls {
+            for (i, c) in calls.enumerated() {
                 guard !ear.hasNews() else {
                     results.append(["type": "tool_result", "tool_use_id": c["id"] as? String ?? "", "content": [Self.text("Not done yet: the user has just said something new. Read it first.")], "is_error": true])
                     continue
@@ -307,6 +365,12 @@ package struct Agent {
                     let files = (input["files"] as? [String] ?? []).map { ($0 as NSString).expandingTildeInPath }
                     if let f = files.first(where: { !Self.isNamed($0, in: goal) }) { r = Session.Result(text: "Not opened: the user hasn't named the file \((f as NSString).lastPathComponent), and only files they name can be opened.", failed: true); break }
                     if front != nil { o.wantsToSee = false }
+                    // It has read this page already, and nothing but the end comes after it.
+                    if front != nil, i == calls.count - 2, input["keep"] as? Bool != true, calls[i + 1]["name"] as? String == "done", (calls[i + 1]["input"] as? [String: Any])?["success"] as? Bool == true, let to = input["target"] as? String, session.hasReadAside(to), !Words.wantsItToPlay(goal), await session.isOnASearch() {
+                        await say("opening", Self.name(to))
+                        if let no = try await session.land(on: to) { (r, acted) = (no, true) } else { r.text = "It opens in front of them." }
+                        break
+                    }
                     if o.wantsToSee == nil {
                         let sees = shows && (input["see"] as? Bool == true || Words.wantsToSee(goal))
                         // They would be asked for a login that their own browser has already.
@@ -314,7 +378,7 @@ package struct Agent {
                         o.wantsToSee = sees
                     }
                     if front != nil, input["tab"] != nil { await say("reading", session.isAppInFront ? "what is in front of you" : "the page in front of you") } else { await say("opening", Self.name(input["target"] as? String ?? "")) }
-                    r = try await session.open(input["target"] as? String ?? "", files: files, keep: input["keep"] as? Bool ?? false, account: front == nil && accounts && input["account"] as? Bool ?? false, why: input["why"] as? String ?? goal, tab: front == nil ? nil : input["tab"] as? String)
+                    r = try await session.open(input["target"] as? String ?? "", files: files, keep: input["keep"] as? Bool ?? false, account: front == nil && accounts && input["account"] as? Bool ?? false, why: input["why"] as? String ?? goal, tab: front == nil ? nil : input["tab"] as? String, reads: input["read"] as? Bool ?? false)
                     acted = true
                 case "act":
                     let list = (input["actions"] as? [[String: Any]] ?? []).map(Action.init)
@@ -330,13 +394,24 @@ package struct Agent {
                     session.note("tabs \(what.rawValue) \"\((input["name"] as? String ?? "").prefix(60))\"")
                     r = try await front!.tabs(what, input["name"] as? String ?? "", goal: goal)
                     if what == .list, !r.failed { session.hasSeenTabs() }
+                    else if !r.failed { session.touchedFront([.close, .closeAll].contains(what) ? "the user's open tab" : "the tab you switched to") }
+                case "safari" where front != nil:
+                    guard let what = SafariCommand(rawValue: input["do"] as? String ?? "") else { r = Session.Result(text: "do is one of \(SafariCommand.allCases.map(\.rawValue).joined(separator: ", ")).", failed: true); break }
+                    o.wantsToSee = false
+                    await say(what == .print ? "printing" : what == .pdf ? "saving a PDF" : "using Safari’s menus", "")
+                    session.note("safari \(what.rawValue)")
+                    r = try await front!.safari(what, tab: session.tab, name: input["name"] as? String ?? "", folder: input["folder"] as? String ?? "", goal: goal)
+                    session.markTouched()
+                    if !r.failed, what == .reopen { session.touchedFront("the tab that was opened again") }
                 case "media" where front != nil:
                     guard let m = Media(rawValue: input["do"] as? String ?? "") else { r = Session.Result(text: "do is one of play, pause, next and previous.", failed: true); break }
+                    session.markTouched()
                     session.note("media \(m.rawValue)")
                     r = try await front!.play(m)
                 case "mac" where front != nil:
                     let what = input["what"] as? String ?? "", to = input["to"] as? String ?? (input["to"] as? NSNumber)?.stringValue ?? ""
                     o.wantsToSee = false
+                    session.markTouched()
                     session.note("\(what) \(to)")
                     r = front!.turn(what, to, goal: goal)
                 case "settings" where front != nil:
@@ -344,15 +419,17 @@ package struct Agent {
                     await say("opening System Settings", "")
                     session.note("System Settings: \(input["page"] as? String ?? "")")
                     r = try await front!.settings(input["page"] as? String ?? "", goal: goal)
+                    if !r.failed { session.touchedFront("System Settings") }
                 case "app" where front != nil:
                     let name = input["name"] as? String ?? "", what = input["do"] as? String ?? ""
                     o.wantsToSee = false
                     await say(what == "quit" ? "closing an app" : what == "list" ? "looking which apps are open" : "opening an app", "")
                     session.note("app \(what) \"\(name.prefix(60))\"")
                     r = try await front!.app(what, name, goal: goal)
+                    if !r.failed, what == "show" { session.touchedFront(name.isEmpty ? "the app you opened" : name) }
                 case "show" where shows || front != nil:
-                    // Later a page could ask for it.
-                    guard o.wantsToSee == nil else { r = Session.Result(text: "Only before you have opened anything yourself. Finish on the page they want to see.", failed: true); break }
+                    // Later a page could ask for it: this address is checked for nothing that was read, so nothing may have been read or done, in whatever way.
+                    guard o.wantsToSee == nil, session.isUntouched else { r = Session.Result(text: "Only as the very first step, before anything was opened or read. Finish on the page they want to see; if it isn't open yet, use open with its address.", failed: true); break }
                     guard Words.isOnlyOpening(goal) else { r = Session.Result(text: "Not opened: `show` ends the task, and the user wants more than to have a page opened. Use open with this address, and do all of it.", failed: true); break }
                     let s = input["address"] as? String ?? ""
                     if case .page(let u) = Session.target(s), let no = Rules.site(u, askedByUser: true) {
@@ -362,6 +439,8 @@ package struct Agent {
                         return .finished
                     }
                     guard let u = Session.shown(s) else { r = Session.Result(text: "That is not an https address of a page.", failed: true); break }
+                    // A task that goes on can have read something before.
+                    if let no = try await session.mayOpen(u) { r = no; break }
                     session.note("show \"\(s.prefix(200))\"")
                     (o.isDirect, o.claimed, o.answer, o.show) = (true, true, "\(u.host()?.replacingOccurrences(of: "www.", with: "") ?? "The page") is open in your browser.", u)
                     return .finished
@@ -369,17 +448,74 @@ package struct Agent {
                 case "ask_user": r = try await session.askUser(input["question"] as? String ?? "", id: (input["id"] as? NSNumber)?.intValue, action: Self.planned(input), window: n)
                 case "done":
                     if acted { r.text = "Not finished yet: check the result above first, then call done on its own. The user never saw this call, so don't mention it."; break }
-                    let ok = input["success"] as? Bool ?? false, answer = input["answer"] as? String ?? ""
+                    let ok = input["success"] as? Bool ?? false
+                    let answer = input["answer"] as? String ?? ""
                     // A sign-in that we didn't recognize. Theirs to do, and no reason to end.
                     if !ok, front != nil, !session.refused, let by = input["blocked_by"] as? String, ["sign_in", "human_check"].contains(by), handedOver < 3, let back = try await session.handOver(isProof: by == "human_check") { (handedOver, r) = (handedOver + 1, back); break }
                     // Failing for a reason that a cleverer model could get around is worth a second try.
                     if !ok, !last, input["blocked_by"] == nil, !session.refused { return .stuck("it said: \(answer.prefix(400))") }
                     // It has read pages by now, so it can only take this back, and only for something the user has said since.
                     if isChanged, input["see"] as? Bool == false { (o.wantsToSee, o.isTakenBack) = (false, true) }
+                    let plays = ok && front != nil && Words.wantsItToPlay(goal)
+                    // When `done` names a page, it is never dropped without a word:
+                    // 1. already in front -> go on; 2. untouched search / nothing yet + read out of sight -> take its place (or open if gone);
+                    // 3. same front + never read -> open and hand over text (at most 3 in a task); 4. else -> bounce once, then end without it (or stuck if never read).
+                    if ok, front != nil, let raw = input["page"] as? String {
+                        let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !p.isEmpty {
+                            if await session.isFrontAt(p) {
+                                // Already in front.
+                            } else if await session.canReplaceFront(), session.hasReadAside(p), !failedLands.contains(p) {
+                                o.wantsToSee = false
+                                // Whether it plays can only be seen there.
+                                if plays {
+                                    await say("opening", Self.name(p))
+                                    (r, acted) = (try await session.openSource(p, why: goal), true)
+                                    if r.failed { failedLands.insert(p); break }
+                                } else if let no = try await session.land(on: p) {
+                                    failedLands.insert(p); r = no; break
+                                }
+                            } else if await session.canReplaceFront(), !session.hasReadAside(p), sources < 3 {
+                                sources += 1
+                                o.wantsToSee = false
+                                guard let u = Session.shown(p) else {
+                                    if case .page(let bad)? = Session.target(p), let no = Rules.site(bad, askedByUser: true, signedIn: true) {
+                                        session.note("open \"\(p.prefix(80))\" -> \(no)")
+                                        session.markRefused()
+                                        r = Session.Result(text: "Not opened: \(no).", failed: true)
+                                    } else {
+                                        r = Session.Result(text: "Not finished yet: page has to be a full https address that can be opened.", failed: true)
+                                    }
+                                    break
+                                }
+                                await say("opening", Self.name(p))
+                                (r, acted) = (try await session.openSource(u.absoluteString, why: goal), true)
+                                if !r.failed { r.text = "Not finished yet: you hadn't read this page, so it was just opened in front of the user. Check that it is what they want, then call done again.\n" + r.text }
+                                break
+                            } else {
+                                if !bouncedPage {
+                                    bouncedPage = true
+                                    let stays = await session.inFrontDescription()
+                                    r = Session.Result(text: "Not finished yet: \(p) was not opened; \(stays) stays in front. If nothing was filled in and the user wants to see that page, use open. Otherwise call done without page, and say nothing of a page that isn't there.", failed: true)
+                                    break
+                                }
+                                if !session.hasRead(p) { return .stuck(Self.unchecked) }
+                            }
+                        }
+                    }
                     // Said once: when there is no better page, this one will do.
                     if ok, shows && o.wantsToSee == true || front != nil && Words.wantsToSee(goal), !isListRefused, let u = session.seenLink.flatMap(Session.shown), Words.isOnlyAList(u, for: goal) {
                         isListRefused = true
                         r = Session.Result(text: "Not finished yet: this page is only a list, and the user wants the video itself in front of them. Open its own page (youtube.com/watch…), then call done.", failed: true)
+                        break
+                    }
+                    // Said only when it is so.
+                    let isSilent = plays && !isToldToPlay && session.isOnAPage ? await session.isSilent(for: goal) : false
+                    // A Stop while it listened.
+                    try Task.checkCancellation()
+                    if isSilent {
+                        isToldToPlay = true
+                        r.text = "Not finished yet: the page is open, but nothing is to be heard from it. If it shows Pause, it plays already: leave it alone. Otherwise press play there once, or unmute it. Then call done again, and say that it plays only if you see that it does.\n" + r.text
                         break
                     }
                     (o.claimed, o.answer) = (ok, answer)

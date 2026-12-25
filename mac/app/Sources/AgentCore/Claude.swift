@@ -106,8 +106,9 @@ package final class Claude: @unchecked Sendable {
         session.dataTask(with: r) { _, _, _ in }.resume()
     }
 
+    /// `isPatient`: otherwise it asks once, and doesn't wait for anything.
     /// Without internet it waits for 15 minutes, and for 4 when Claude is too busy. `waits` hears what for, and nil once it goes on.
-    package func send(_ model: Model, system: String, tools: [[String: Any]] = [], messages: [[String: Any]], waits: (Wait?) -> Void = { _ in }) async throws -> Reply {
+    package func send(_ model: Model, system: String, tools: [[String: Any]] = [], messages: [[String: Any]], isPatient: Bool = true, waits: (Wait?) -> Void = { _ in }) async throws -> Reply {
         var body: [String: Any] = ["model": model.rawValue, "max_tokens": 4000, "stream": true, "messages": messages, "output_config": ["effort": "low"],
                                    "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]], "cache_control": ["type": "ephemeral"]]
         if !tools.isEmpty { body["tools"] = tools }
@@ -127,6 +128,7 @@ package final class Claude: @unchecked Sendable {
                 return reply
             } catch let p as Passing {
                 try Task.checkCancellation()
+                guard isPatient else { throw Self.ended("Claude can’t be reached right now") }
                 // What it waits for now has a time of its own: the internet is back, and Claude is busy.
                 if p.why != last { (last, since) = (p.why, start) }
                 (began, tries) = (began ?? start, tries + 1)

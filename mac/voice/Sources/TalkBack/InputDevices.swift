@@ -181,3 +181,25 @@ public enum InputDevices {
         return value
     }
 }
+
+/// Which other programs are using a microphone. Only macOS's own list of that is read: nothing is opened, and it needs no permission.
+enum OtherMicrophones {
+    /// Of macOS itself only what people talk into: pages in Safari and FaceTime. Its other programs listen for "Siri" all the time.
+    private static let apple: Set<String> = ["com.apple.WebKit.GPU", "com.apple.avconferenced", "com.apple.FaceTime"]
+
+    static func inUse() -> Set<AudioObjectID> {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain), n = UInt32(0)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &a, 0, nil, &n) == noErr, n > 0 else { return [] }
+        var all = [AudioObjectID](repeating: 0, count: Int(n) / 4)
+        guard AudioObjectGetPropertyData(system, &a, 0, nil, &n, &all) == noErr else { return [] }
+        return Set(all.prefix(Int(n) / 4).filter { p in
+            guard InputDevices.uint32(p, kAudioProcessPropertyIsRunningInput) == 1, InputDevices.uint32(p, kAudioProcessPropertyPID) != UInt32(getpid()) else { return false }
+            let id = name(p); return !id.isEmpty && (!id.hasPrefix("com.apple.") || apple.contains(id))
+        })
+    }
+    private static func name(_ p: AudioObjectID) -> String {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain), v: Unmanaged<CFString>?, n = UInt32(MemoryLayout<CFString?>.size)
+        return AudioObjectGetPropertyData(p, &a, 0, nil, &n, &v) == noErr ? v?.takeRetainedValue() as String? ?? "" : ""
+    }
+}

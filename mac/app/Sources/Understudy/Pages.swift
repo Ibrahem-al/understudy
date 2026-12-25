@@ -81,10 +81,15 @@ extension Engine {
             .init(title: "How you call it", rows: [
                 .init(id: "key", title: "Shortcut", text: shortcutWorks ? "Opens it and listens. Press it again to end." : "Another app has this shortcut. Choose another one.", list: (Hotkey.shown(settings.shortcut), keys.map { .init(title: Hotkey.shown($0), tag: .shortcut($0)) }, keys.firstIndex(of: settings.shortcut))),
             ]),
-            .init(title: "What it keeps", rows: Engine.voiceApp == nil ? [] : [
-                .init(id: "keep", title: "Write down conversations", text: "On this Mac only. Sound is never kept.", choice: [.init(title: "On", tag: .keep(true)), .init(title: "Off", tag: .keep(false))], chosen: Self.voiceSettings?.object(forKey: "saveTranscripts") as? Bool ?? true ? 0 : 1),
-                .init(id: "claude", title: "Use Claude when you talk", text: "For harder questions and for tasks. Off: only this Mac answers, and it does no tasks you say.", choice: [.init(title: "On", tag: .claude(true)), .init(title: "Off", tag: .claude(false))], chosen: Self.voiceSettings?.object(forKey: "askHaiku") as? Bool ?? true ? 0 : 1),
-            ]),
+            .init(title: "What it keeps", rows: Engine.voiceApp == nil ? [] : {
+                let listens = [15, 30, 60, 120], stored = Self.voiceSettings?.integer(forKey: "listensFor") ?? 0, listen = listens.contains(stored) ? stored : 30
+                func duration(_ n: Int) -> String { n < 60 ? "\(n) seconds" : n == 60 ? "1 minute" : "\(n / 60) minutes" }
+                return [
+                    .init(id: "listensFor", title: "Keeps listening after a task", text: "Waits this long after the last word before ending. Longer when a question is open.", list: (duration(listen), listens.map { .init(title: duration($0), tag: .listensFor($0)) }, listens.firstIndex(of: listen))),
+                    .init(id: "keep", title: "Write down conversations", text: "On this Mac only. Sound is never kept.", choice: [.init(title: "On", tag: .keep(true)), .init(title: "Off", tag: .keep(false))], chosen: Self.voiceSettings?.object(forKey: "saveTranscripts") as? Bool ?? true ? 0 : 1),
+                    .init(id: "claude", title: "Use Claude when you talk", text: "For harder questions and for tasks. Off: only this Mac answers, and it does no tasks you say.", choice: [.init(title: "On", tag: .claude(true)), .init(title: "Off", tag: .claude(false))], chosen: Self.voiceSettings?.object(forKey: "askHaiku") as? Bool ?? true ? 0 : 1),
+                ]
+            }()),
             .init(title: "This Mac", rows: [
                 .init(id: "login", title: "Open when you log in", text: "It waits out of sight and uses next to no power.", choice: [.init(title: "On", tag: .atLogin(true)), .init(title: "Off", tag: .atLogin(false))], chosen: atLogin ? 0 : 1),
             ]),
