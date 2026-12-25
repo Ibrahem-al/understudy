@@ -430,7 +430,7 @@ public sealed class Reading(bool isPage)
                     bool onLine(Node x) => !sameLineOnly || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40;
                     var outside = Near(n).Where(x => !inOther(x) && onLine(x)).SelectMany(x => some([x]));
                     if (inDialog) outside = outside.Concat(some(box!.All().Where(x => !inOther(x) && onLine(x))).Take(40));
-                    if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !sameLineOnly, true);
+                    if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !sameLineOnly || main.IsGuess, true);
                 }
                 return (main.Name, main.IsGuess, main.IsGuess);
             }

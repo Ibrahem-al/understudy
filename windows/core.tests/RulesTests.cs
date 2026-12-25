@@ -261,10 +261,13 @@ public class RulesTests : Checks
                     var v = Rules.Judge(a, c, !isPage, !isPage, "Shop");
                     Expect(v.Is == Is.Ask, $"{first}+{second} (entered={entered}, {place}): got {v} ({c})");
                 }
-        // Return on a list entry called "Comment" beside "Send" or "Pay" asks on pages as well as in apps.
+        // Return on a list entry called "Comment" beside "Send" or "Pay", or an option that is itself a message, asks on pages as well as in apps.
         foreach (var isApp in new[] { false, true })
+        {
             foreach (var (submits, kind) in new[] { ("Send", Kind.Send), ("Pay", Kind.Pay) })
                 Expect(Rules.Judge(new("key", "return", 1), C("option", "Comment", submits: submits), app: isApp, theirs: isApp) == Verdict.Ask(kind), $"app={isApp} {submits}");
+            Expect(Rules.Judge(new("key", "return", 1), C("option", "Comment", message: true), app: isApp, theirs: isApp) == Verdict.Ask(Kind.Send), $"app={isApp} option message");
+        }
         // A message field in a dialog or window always asks on Return (never returns early on Unsure from a button beside it).
         foreach (var btnName in new[] { "Comment", "Reply", "Continue to pay", "Renew" })
             foreach (var place in new[] { "dialog", "window" })

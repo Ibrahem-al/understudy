@@ -15,12 +15,12 @@ public sealed class AppTests : Checks
         public Front Front { get; }
         /// <summary>The number of the program in front of the user, if they are somewhere else.</summary>
         public int? Elsewhere { get => Desktop.IsElsewhere; set => Desktop.IsElsewhere = value; }
-        public Stand(string? inFront = null)
+        public Stand(string? inFront = null, Scene? scene = null, int id = 0)
         {
             if (inFront != null) Desktop.Open.Add(new(inFront, Rules.Title(inFront), 5));
             Desktop.Works = (p, pass) => { Opened.Add(p); App = Makes?.Invoke(p) ?? new(p, pass); App.Pass = pass; return App; };
             Desktop.Front = () => App?.Pid;
-            Front = new(new PretendBrowser((_, _) => null), Desktop, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false)) { Redraw = 0.02 };
+            Front = new(new PretendBrowser((_, _) => null), Desktop, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false), scene: scene, id: id) { Redraw = 0.02 };
         }
         public Session Session(string wish, Session.Ask? ask = null, Session.Login? login = null) =>
             new(true, async (t, _) => await Front.Surface(t) ?? throw new Failure("only their own apps here"), ask ?? ((_, _) => Task.FromResult(false)), Front, login: login ?? ((_, _, _) => Task.FromResult(true))) { Wish = wish };
@@ -158,6 +158,31 @@ public sealed class AppTests : Checks
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));
         await s.Close();
         Expect(await act(Do("type", text: "z")) == "it was stopped" && !a.Calls.Contains("type z"));
+        // While a newer task holds the cursor and keyboard, an older task's keyless typing waits for its turn instead of failing as unknown focus; truly unknown focus is still refused when it is its turn.
+        var desk = new Desk(null, async (_, _, stop) => { try { await Task.Delay(-1, stop); } catch (OperationCanceledException) { } return new(JobState.Stopped, ""); }) { IsFront = _ => true };
+        var olderId = desk.Add("write in Notepad", "You", true).Id;
+        var newerId = desk.Add("other task", "You", true, with: olderId).Id;
+        var scene = new Scene(desk);
+        var waitStand = new Stand(scene: scene, id: olderId);
+        var olderSess = waitStand.Session("write in Notepad");
+        Expect(!(await olderSess.Open("Notepad")).Failed);
+        await desk.TakeHands(newerId);
+        waitStand.App.IsInFront = false;
+        var waiting = olderSess.Do([Do("type", text: "hi")]);
+        await Task.Delay(120);
+        Expect(!waiting.IsCompleted, "older task should wait for hands instead of failing on unknown focus");
+        desk.GiveHands(newerId);
+        var waited = await waiting;
+        Expect(!waited.Failed && waitStand.App.Calls.Contains("type hi") && waitStand.App["title"].Value!.Contains("hi"), $"{waited.Text} | {string.Join('|', waitStand.App.Calls)}");
+        // Truly unknown focus is still refused once the task has its turn.
+        waitStand.App.Keyboard = null;
+        await Task.Delay(200);
+        waitStand.App.IsInFront = false;
+        var trulyUnknown = await olderSess.Do([Do("type", text: "hi")]);
+        Expect(trulyUnknown.Failed && trulyUnknown.Text.Contains("doesn't say what has the keyboard"), trulyUnknown.Text);
+        await olderSess.Close();
+        desk.Stop(olderId);
+        desk.Stop(newerId);
     });
     [Fact] public void WhatAYesGoesByInApps() => Loop.Run(async () =>
     {
@@ -768,6 +793,12 @@ public sealed class AppTests : Checks
             [3] = C("field", "Coupon", submits: "Place order"),
             [4] = C("field", "Coupon", submits: "") with { IsGuess = true },
             [5] = C("field", "Email", submits: "Invite") with { IsMay = true },
+            [6] = C("button", "Delete", submits: "Cancel"),
+            [7] = C("button", "Delete", submits: "Cancel") with { IsInDialog = true },
+            [8] = C("link", "Delete", submits: "Cancel"),
+            [9] = C("link", "Delete", submits: "Cancel") with { IsInDialog = true },
+            [10] = C("menuitem", "Delete", submits: "Cancel"),
+            [11] = C("menu item", "Delete", submits: "Cancel") with { IsInDialog = true },
         });
         var s = new Session(false, (_, _) => throw new Failure("no"), (_, d) => { said.Add(d); return Task.FromResult(false); });
         s.Add(page);
@@ -783,10 +814,16 @@ public sealed class AppTests : Checks
         said.Clear();
         await s.AskUser("Use it?", null, new("key", "return", 2));
         Expect(said.Single().Contains("that may press “Place order”"), said.Single());
-        // Known form submit button on key return is named in the question too.
+        // Known form submit button on key return is named in the question only when a field has the keyboard, not for a button, link or menu item (on a page or in a dialog).
         said.Clear();
         await s.AskUser("Order?", null, new("key", "return", 3));
         Expect(said.Single().Contains("which presses “Place order”"), said.Single());
+        foreach (var id in new[] { 6, 7, 8, 9, 10, 11 })
+        {
+            said.Clear();
+            await s.AskUser("Delete it?", null, new("key", "return", id));
+            Expect(!said.Single().Contains("Cancel") && !said.Single().Contains("which presses"), $"id={id}: {said.Single()}");
+        }
         // Unknown button name (empty submits with IsGuess).
         r = await s.Do([new("key", "return", 4, harmless: true)]);
         Expect(r.Failed && r.Text.Contains("Return may press a button that isn't known here"), r.Text);

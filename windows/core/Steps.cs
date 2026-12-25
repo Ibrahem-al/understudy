@@ -368,7 +368,7 @@ public sealed partial class Session
         var onOther = Words.Plain(onto ?? "").Trim();
         var detail = press.Kind switch
         {
-            "key" => $"presses {step} in {place}{(!c.MaySubmit && Keys.Read(press.Text ?? "").Key == "return" && c.Submits is { Length: > 0 } main ? $", which presses {Words.Quote(main)}" : "")}",
+            "key" => $"presses {step} in {place}{(isField && !c.MaySubmit && Keys.Read(press.Text ?? "").Key == "return" && c.Submits is { Length: > 0 } main ? $", which presses {Words.Quote(main)}" : "")}",
             "menu" => $"picks {step} from the menus of {place}",
             "right_click" => thing == "" ? $"picks {step} in the menu in {place}" : $"picks {step} in the menu of {thing}in {place}",
             "drag" => $"drags {(thing == "" ? "something " : thing)}in {place} {(onOther == "" ? "to another place" : $"onto {Words.Quote(onOther)}")}",

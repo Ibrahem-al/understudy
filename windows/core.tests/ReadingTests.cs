@@ -182,6 +182,12 @@ public sealed class ReadingTests : Checks
         var (rSearch, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", searchField, findBtn), Part("generic", deleteFooter))));
         var searchControl = rSearch.About(new("key", "return", rSearch.IdOf(searchField)), "", null);
         Expect(searchControl?.Submits == "Find" && Rules.Judge(new("key", "return", 1), searchControl) == Verdict.Fine, $"{searchControl}");
+        // In a dialog whose form has two equal maybe buttons (main.IsGuess == true), a search field with a risky same-line footer button keeps IsGuess true.
+        var searchGuessField = new Node { Key = $"k{++count}", Type = Node.Edit, Name = "Search", Can = Can.Write, Rect = new(10, 40, 120, 18) };
+        var submitSameLine = new Node { Key = $"k{++count}", Type = Node.Button, Name = "Submit", Can = Can.Press, Rect = new(150, 40, 80, 18) };
+        var (rSearchGuess, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", searchGuessField, btn("Share"), btn("Sign up")), Part("generic", submitSameLine))));
+        var cSearchGuess = rSearchGuess.About(new("key", "return", rSearchGuess.IdOf(searchGuessField)), "", null);
+        Expect(cSearchGuess is { Submits: "Submit", IsGuess: true } && Rules.Judge(new("key", "return", 1), cSearchGuess) == Verdict.Ask(Kind.Send), $"{cSearchGuess}");
         // In a dialog whose form has no real button of its own, a search-like field ("Find item to remove") still sees "Delete" further down in the footer.
         foreach (var asideBtns in new string[][] { [], ["Cancel"] })
         {

@@ -313,6 +313,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         for (var k = 0; k < 10 && e != null && f?.Key != e.Key; k++) { await Task.Delay(20); f = await app.Focused(); }
         if (f == null)
         {
+            if (!pass.MayTouch) throw new NeedsHands();
             if (e == null && key != null && (Keys.OnlyMoves(key) || Keys.Read(key) is var k1 && k1.Mods.Contains("ctrl") && k1.Key is not ("return" or "delete" or "v" or "x"))) return null;
             return e == null ? "NOT DONE: the app doesn't say what has the keyboard, so nothing was pressed. Click the field or the button first, or use its id"
                 : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and try again, or use set";

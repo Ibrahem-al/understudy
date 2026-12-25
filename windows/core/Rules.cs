@@ -600,7 +600,7 @@ public static partial class Rules
                 // In an app Return presses the window's own button, whatever else has the keyboard.
                 var submits = app && k != "space" ? Submits(c) : Verdict.Fine;
                 if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return submits.Or(Press(c.Name, c.Role, c.Around, c.Language));
-                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return (k != "space" ? Submits(c) : Verdict.Fine).Or(chosen);
+                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return (k != "space" ? Submits(c) : Verdict.Fine).Or(chosen).Or(c.Message && k != "space" ? Verdict.Ask(Kind.Send) : Verdict.Fine);
                 if (k == "space") return c.Role is "checkbox" or "switch" or "radio" ? Press(c.Name, c.Role, c.Around, c.Language) : Verdict.Fine;
                 return c.Message ? submits.Or(Verdict.Ask(Kind.Send)) : Submits(c);
             default: return Verdict.Fine;

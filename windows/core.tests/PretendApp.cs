@@ -84,7 +84,11 @@ internal sealed class PretendApp : IApp
 
     public Func<Node?>? LiveFocused { get; set; }
     public Task<List<Node>> Look() { var all = Windows.Select(w => w.Of(Keyboard)).ToList(); Reading.GiveKeyboard(all, Keyboard); return Task.FromResult(all); }
-    public Task<Node?> Focused() => Task.FromResult(LiveFocused != null ? LiveFocused() : Look().Result.SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard));
+    public async Task<Node?> Focused()
+    {
+        if (!IsInFront) { if (!Pass.MayTouch) return null; await ComeForward(); }
+        return LiveFocused != null ? LiveFocused() : (await Look()).SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard);
+    }
     public Task<List<Node>> Others() => Task.FromResult(Behind.Select(b => new Node { Key = $"behind {b}", Type = Node.Window, Name = b }).ToList());
     public Task<bool> ComeForward() => Task.FromResult(IsInFront = true);
     public Picture? Picture { get; set; }
