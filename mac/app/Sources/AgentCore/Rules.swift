@@ -268,8 +268,32 @@ package enum Rules {
 
     /// Whether a step enters something that a button can send afterwards. What only looks for something isn't that.
     static func enters(_ a: Action, _ c: Control?) -> Bool {
-        if let c, ["checkbox", "switch", "radio", "slider", "select", "menu button"].contains(c.role) || has(Words.plain(c.name), #"\b(search|find|filter|look ?up|suche[n]?|suchbegriff|recherche[r]?|buscar|cerca|zoeken)\b"#) { return false }
+        if let c, ["checkbox", "switch", "radio", "slider", "select", "menu button"].contains(c.role) || searches(c.name) { return false }
         return ["set", "type"].contains(a.kind) ? a.text?.isEmpty == false : a.kind == "key" && !saysNothing(a.text ?? "")
+    }
+
+    static func searches(_ name: String) -> Bool { has(Words.plain(name), #"\b(search|find|filter|look ?up)\b"#) || Languages.searches(Words.plain(name)) }
+    /// Of the buttons that come after a field, the one that Return may press and that needs a yes: the strictest of them. One that plainly takes what is in the field, such as Add or
+    /// Save, is the one for Return when it comes before those. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.
+    static func risky(_ names: [String]) -> String? {
+        var other: String?
+        for name in names {
+            let s = Words.plain(name)
+            if case .ask = press(s, role: "button") { return name }
+            if has(s, #"^\W*submit\b"#) || Languages.risk(s).map({ $0 != .agree && $0 != .replace }) == true { other = other ?? name } else if takes(s) { break }
+        }
+        return other
+    }
+    /// What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.
+    static func submits(_ c: Control) -> Verdict {
+        let v = c.submits.map { press($0, role: "button", around: c.around, language: c.language) } ?? .fine
+        if c.isGuess, case .unsure(let k) = v { return .ask(k) }
+        return v
+    }
+    private static func takes(_ s: String) -> Bool {
+        if Languages.takes(s) { return true }
+        guard case .fine = press(s, role: "button") else { return false }
+        return has(s, #"^\W*(add|save|ok(ay)?|create|done)\b"#) && !has(s, #"&|\b(and|then|send|pay(ment)?|orders?|publish|post|submit|buy|purchase|bid|book(ing)?|delete|remove|release|invoice)\b"#)
     }
 
     // MARK: Buttons
@@ -415,6 +439,11 @@ package enum Rules {
         // fn changes nothing about what a shortcut does.
         return (["plus": "+", "backspace": "delete", "forwarddelete": "delete", "forward_delete": "delete", "enter": "return"][last] ?? last, mods.subtracting(["fn"]), !last.isEmpty && mods.isSubset(of: ["cmd", "alt", "ctrl", "shift", "fn"]))
     }
+    /// Whether a text has characters in it that macOS takes for keys: U+0003 is the Enter of the number pad, U+001B is Escape, and U+F700 the arrow up. A line break and a tab are
+    /// judged as what they are.
+    static func holdsKeys(_ text: String) -> Bool {
+        text.contains { c in !c.isNewline && c != "\t" && c.unicodeScalars.contains { $0.properties.generalCategory == .control || (0xF700...0xF8FE).contains($0.value) } }
+    }
     /// Keys that write and press nothing. Only these may reach a field for a password or a card.
     static func onlyMoves(_ text: String) -> Bool { let k = keys(text); return k.isKnown && ["escape", "esc", "tab", "left", "right", "up", "down"].contains(k.key) && k.mods.isSubset(of: ["shift"]) }
 
@@ -506,11 +535,13 @@ package enum Rules {
             if a.kind == "key", let c, c.secret || c.card, !onlyMoves(a.text ?? "") {
                 return .never(c.secret ? "signing in is up to the user, and a password field has the keyboard" : "a field for card or bank details has the keyboard, and those are off limits")
             }
+            if ["type", "set"].contains(a.kind), holdsKeys(a.text ?? "") { return .never("there is a character in it that is a key and no text, such as Enter or Escape. Leave it out, and use key for a key") }
             if isStudio(place), let v = studio(a, c) { return v }
             // The menu that opens holds commands.
             if a.kind == "right_click" { return a.text.map { press($0, role: "menu item") } ?? .fine }
             if a.kind == "set", c?.role == "menu button" { return press(a.text ?? "", role: "menu item") }
-            if a.kind == "key", let v = shortcut(a.text ?? "", c, theirs: theirs) { return v }
+            // With another key held, Return can still press what it presses alone.
+            if a.kind == "key", let v = shortcut(a.text ?? "", c, theirs: theirs) { return c != nil && keys(a.text ?? "").key == "return" ? stricter(v, rule(Action(["do": "key", "text": "return"]), seen, app: app, theirs: theirs, place: place)) : v }
             // By its number, a window is only brought to the front.
             let isUnknown = c == nil || ["", "window"].contains(c!.role) && (c!.name == "" || theirs) && !(theirs && a.kind == "click" && a.id != nil && c!.role == "window")
             var typed = Verdict.fine
@@ -525,8 +556,10 @@ package enum Rules {
             // A new line is Return, and that presses the button the dialog or window has for it. What a long text is set to is typed as well.
             if ["type", "set"].contains(a.kind), a.text?.contains(where: \.isNewline) == true, c?.secret != true, c?.card != true {
                 // A letter with paragraphs is only text. In a chat its first line would be sent.
-                let v: Verdict = c.map { c in c.message && (a.kind == "type" || chats.contains(place.lowercased())) ? .ask(.send) : c.submits.map { press($0, role: "button", around: c.around, language: c.language) } ?? .fine } ?? .unsure(.send)
+                let v: Verdict = c.map { c in c.message && (a.kind == "type" || chats.contains(place.lowercased())) ? .ask(.send) : submits(c) } ?? .unsure(.send)
                 typed = stricter(typed, v)
+                // On a button or a link it is the key itself that presses it.
+                if a.kind == "type", c?.role != "field" { typed = stricter(typed, rule(Action(["do": "key", "text": "return"]), seen, app: app, theirs: theirs, place: place)) }
             }
             if typed != .fine { return typed }
         }
@@ -546,11 +579,11 @@ package enum Rules {
             if c.role == "dialog" { return dialog(c.name) }
             if k != "space", c.secret { return .never("signing in is up to the user") }
             // In an app Return presses the window's own button, whatever else has the keyboard.
-            if app, k != "space", let s = c.submits, case let v = press(s, role: "button", around: c.around, language: c.language), v != .fine { return v }
+            if app, k != "space", case let v = submits(c), v != .fine { return v }
             if ["button", "link", "clickable", "menuitem", "menu item", "tab"].contains(c.role) { return press(c.name, role: c.role, around: c.around, language: c.language) }
             if k == "space" { return ["checkbox", "switch"].contains(c.role) ? press(c.name, role: c.role) : .fine }
             if c.message { return .ask(.send) }
-            return c.submits.map { press($0, role: "button", around: c.around, language: c.language) } ?? .fine
+            return submits(c)
         default: return .fine
         }
     }

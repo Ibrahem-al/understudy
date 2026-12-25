@@ -261,6 +261,7 @@ enum Simulation {
                                 case .acting: break
                                 case .ends: v.kinds.append("end")
                                 case .order(.settings): v.kinds.append("settings")
+                                case .asksAgain(let q): v.kinds.append("asks again"); v.text += " " + q
                                 case .notMeant: v.kinds.append("quiet")
                                 case .order(.start(let goal, let name, let after, let previous, let later, let file, let hidden)): v.kinds.append("task" + (file == nil ? "" : " with file") + (after.map { " after \($0)" } ?? "") + (previous ? " after that" : "") + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(goal) (\(name))\(file.map { " file “\($0.name)” in “\($0.folder)” kind “\($0.kind)”" } ?? "")>"
                                 case .order(.answer(let t, let words, let whole, let later, let hidden)): v.kinds.append("answers \(t)" + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(words)> or else <\(whole)>"
@@ -321,7 +322,7 @@ enum Simulation {
                         let box = Box(), t = Date()
                         try await brain.reply(to: q, history: history) { e in
                             box.v.withLock { v in
-                                switch e { case .source(let s): v.0 = s; v.2 = Date().timeIntervalSince(t); case .text(let x): v.1 += x; case .problem(let p): v.1 += "[\(p)]"; case .order, .fromTask, .acting, .notMeant, .ends: break }
+                                switch e { case .source(let s): v.0 = s; v.2 = Date().timeIntervalSince(t); case .text(let x): v.1 += x; case .problem(let p): v.1 += "[\(p)]"; case .order, .fromTask, .acting, .notMeant, .ends, .asksAgain: break }
                                 v.3 = Date().timeIntervalSince(t)
                             }
                         }

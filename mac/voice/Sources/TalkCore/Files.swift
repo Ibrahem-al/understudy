@@ -207,6 +207,8 @@ public enum Files {
 
     /// For Understudy, after the yes.
     public static func path(_ f: Found, home: String) -> String { f.path.hasPrefix(home + "/") && home == NSHomeDirectory() ? "~" + f.path.dropFirst(home.count) : f.path }
+    /// Whether a wish says where this file is, in full or the way `path` puts it.
+    public static func isIn(_ goal: String, _ f: Found) -> Bool { goal.contains(f.path) || goal.contains(path(f, home: NSHomeDirectory())) }
     /// What comes back about it, without its path and name.
     public static func without(_ f: Found, _ text: String) -> String {
         let user = NSHomeDirectory(), short = f.path.hasPrefix(user + "/") ? "~" + f.path.dropFirst(user.count) : f.path

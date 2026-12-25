@@ -595,6 +595,59 @@ package final class AppSurface: Surface, @unchecked Sendable {
         return (n.title.isEmpty ? n.detail : n.title, up)
     }
 
+    /// Whether Return is a part of a step, or can be the next one after a yes for the field.
+    private func isReturn(_ a: Action) -> Bool {
+        switch a.kind {
+        case "set": false // in a field with one line it is only put in
+        case "type": a.text?.contains(where: \.isNewline) == true
+        case "key": Rules.keys(a.text ?? "").key == "return"
+        default: true
+        }
+    }
+    /// Fields with one line, and what else sends a form when Return is pressed on it. The names of fields for numbers, dates and times are those of Chromium and WebKit.
+    private static let lines: Set<String> = ["AXTextField", "AXComboBox", "AXCheckBox", "AXRadioButton", "AXIncrementor", "AXDateField", "AXTimeField", "AXDateTimeArea"]
+    /// What is in these belongs to one of their rows.
+    private static let lists: Set<String> = ["AXList", "AXTable", "AXOutline", "AXBrowser", "AXRow", "AXMenu"]
+    /// In a page inside of an app, such as one built with Electron, nothing says which button Return presses. It can be any one of the same form or dialog, and without such a box
+    /// one of the next three in its part of the page. Only one that needs a yes counts. A field for a search has none.
+    private func mayPress(_ e: Piece, _ n: Node, _ label: String) -> String? {
+        guard Self.lines.contains(n.role), n.subrole != "AXSearchField", !Rules.searches(label) else { return nil }
+        // Its boxes, the forms and dialogs among them, and otherwise the nearest named part.
+        var path = [e], forms: [Int] = [], part: Int?, isPage = false, isDialog = false
+        while !isPage, path.count <= 40, let up = eyes.get(path.last!, kAXParentAttribute) as? Piece, case let n = read(up), !["", "AXWindow", "AXApplication"].contains(n.role) {
+            path.append(up)
+            isPage = n.role == "AXWebArea"
+            if n.subrole == "AXLandmarkSearch", !isDialog { return nil }
+            isDialog = isDialog || n.subrole.contains("Dialog")
+            if n.subrole == "AXLandmarkForm" || n.subrole.contains("Dialog") { forms.append(path.count) } else if n.subrole.hasPrefix("AXLandmark") { part = part ?? path.count }
+        }
+        guard isPage else { return nil }
+        var names: [String] = [], count = 0
+        func gather(_ all: some Sequence<Piece>, _ most: Int) {
+            var left = Array(all.reversed())
+            while names.count < most, count < 200, let p = left.popLast() {
+                let n = read(p), name = [n.title, n.detail, n.help].first { !$0.isEmpty } ?? ""
+                count += 1
+                if n.role == "AXButton" { if !name.isEmpty { names.append(name) } } else if !Self.lists.contains(n.role) { left += n.children.reversed() }
+            }
+        }
+        // The other rows of its own list only count in a form, which can be laid out like that.
+        if forms.isEmpty {
+            for (inner, outer) in zip(path, path.prefix(part ?? path.count).dropFirst()) {
+                let n = read(outer)
+                if n.role == "AXRow" || !Self.lists.contains(n.role) { gather(n.children.drop { $0 != inner }.dropFirst(), 3) }
+            }
+        }
+        // A form can have its buttons outside, in the dialog it is in.
+        for end in forms where names.isEmpty {
+            let around = zip(path, path.prefix(end).dropFirst()).map { inner, outer in (inner, read(outer).children) }
+            count = 0
+            for (inner, all) in around { gather(all.drop { $0 != inner }.dropFirst(), .max) }
+            for (inner, all) in around { gather(all.prefix { $0 != inner }, .max) }
+        }
+        return Rules.risky(names)
+    }
+
     package func about(_ a: Action) async throws -> Control? {
         try await off { [self] in
             // Return may press a window's button even when nothing in it says that it has the keyboard.
@@ -606,6 +659,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
             let isField = Self.fields.contains(n.role)
             var c = Control(role: Self.controls[n.role] ?? "", name: label, secret: n.subrole == "AXSecureTextField", card: isField && Rules.isCard(label), message: isField && Rules.isMessage(label, app: name),
                            submits: isField || ["type", "key"].contains(a.kind) ? defaultButton(of: e)?.name : nil, around: box, isInDialog: !box.isEmpty)
+            if c.submits == nil, isField || ["type", "key"].contains(a.kind), isReturn(a), let s = mayPress(e, n, label) { (c.submits, c.isGuess) = (s, true) }
             c.isOld = !isWhole || old.contains(e)
             return c
         }
@@ -713,6 +767,13 @@ package final class AppSurface: Surface, @unchecked Sendable {
         for _ in 0..<12 { if p == other { return true }; guard let up = eyes.get(p, kAXParentAttribute) as? Piece else { return false }; p = up }
         return false
     }
+    /// The text that something is a part of. In some editors one paragraph of it has the keyboard, and Return goes on to the next. A field with one line in it is on its own.
+    private func whole(_ e: Piece) -> Piece {
+        guard !Self.lines.contains(read(e).role) else { return e }
+        var p = e, out = e
+        for _ in 0..<12 { guard let up = eyes.get(p, kAXParentAttribute) as? Piece, up != p else { break }; p = up; if read(up).role == "AXTextArea" { out = up } }
+        return out
+    }
     /// Why keys must not be sent now, or nil. What takes no keyboard leaves it where it was, such as in a password field. `e` is where they should go.
     private func astray(_ e: Piece?, _ i: Int?, key: String? = nil) -> String? {
         var f = focused()
@@ -771,20 +832,64 @@ package final class AppSurface: Surface, @unchecked Sendable {
         if let no = refusal { throw Failure(no) }
         let insert = String(decoding: new[head ..< new.count - tail], as: UTF16.self)
         if insert.isEmpty { try send("key", ["key": "delete"], to: e) }
-        // A tab is a key. In an editor it stays, elsewhere it moves on to the next field, and then nothing may follow.
-        for (n, part) in insert.split(separator: "\t", omittingEmptySubsequences: false).enumerated() where !insert.isEmpty {
-            if n > 0 {
-                if let no = refusal { throw Failure(no) }
-                try send("type", ["text": "\t"], to: e)
-                usleep(40_000)
-                guard isStudio || focused().map({ $0 == e || isIn($0, e) }) == true else { throw Failure("a tab moves on to the next field here, so the text stops before it") }
-            }
-            if let no = refusal { throw Failure(no) }
-            if !part.isEmpty { try send("type", ["text": String(part)], to: e) }
-        }
+        if !insert.isEmpty { try enter(insert, in: e) { try send("type", ["text": $0], to: e) } }
         for _ in 0..<60 { if value(e) == text { return true }; usleep(25_000) }
         return true // the caller compares, and says what the field shows instead
     }
+
+    /// Tab and Return are keys. In a document they stay in the text. Elsewhere they go on to another field or press something, and then nothing may follow, because it was meant
+    /// for this field. Which it is shows at the first of them: an app can take a while to say where the keyboard is, but what has stayed in the text can be read there.
+    /// Gives back the parts that the text is in now: in some editors each paragraph is a text of its own.
+    @discardableResult private func enter(_ text: String, in field: Piece, _ type: (String) throws -> Void) throws -> [Piece] {
+        var e = field, parts = [field], rest = Substring(text), stay: Set<Character> = [], unseen: Set<Character> = []
+        func kind(_ c: Character) -> Character? { c == "\t" ? c : c.isNewline ? "\n" : nil }
+        func count(_ k: Character) -> Int { value(e)?.reduce(0) { kind($1) == k ? $0 + 1 : $0 } ?? 0 }
+        while !isStudio, let i = rest.firstIndex(where: { kind($0).map { !stay.contains($0) } ?? false }), let k = kind(rest[i]), rest.index(after: i) < rest.endIndex {
+            if i > rest.startIndex { try type(String(rest[..<i])) }
+            let was = count(k), key = k == "\t" ? "a tab" : "Return", after = k == "\n" ? follower(e) : nil
+            if let no = refusal { throw Failure(no) }
+            try type(String(rest[i]))
+            var now: Piece?, isThere = false, isNext = false, away = 0
+            for _ in 0..<40 where !isThere && !isNext && away < 10 {
+                usleep(20_000)
+                if let no = refusal { throw Failure(no) }
+                now = focused()
+                // A new paragraph can take a moment to be in its place.
+                if let now, now != e, !isIn(now, e) { (isNext, away) = (k == "\n" && isNew(now, after: e, not: after), away + 1) } else { isThere = count(k) > was }
+            }
+            // For a moment many apps don't say it.
+            if !isThere, now == nil { throw Failure("after \(key) the app doesn't say any more where the keyboard is, so the text stops there. Look, and enter the rest in steps of its own") }
+            // A text can have buttons in it, and the same field can be one for a password now.
+            let n = read(now ?? e), label = [n.title, n.detail, n.help].first { !$0.isEmpty } ?? ""
+            if let now, now != e, !isNext, !isIn(now, e) || !["", "field"].contains(Self.controls[n.role] ?? "") { throw Failure("\(key) moves on to something else here, so the text stops after it. Look, and enter the rest in steps of its own") }
+            if n.subrole == "AXSecureTextField" || Self.fields.contains(n.role) && Rules.isCard(label) { throw Failure("NOT DONE: after \(key) a field for a password or for card details has the keyboard, and those are off limits. The text stops there") }
+            // An app that is slow to show it, or never does, isn't waited for at every line.
+            if isNext, let now { e = now; parts.append(now) } else if isThere || value(e) == nil || !unseen.insert(k).inserted { stay.insert(k) }
+            rest = rest[rest.index(after: i)...]
+        }
+        if let no = refusal { throw Failure(no) }
+        if !rest.isEmpty { try type(String(rest)) }
+        return parts
+    }
+    /// The next field after one, in its part of the page.
+    private func follower(_ e: Piece) -> Piece? {
+        var p = e, count = 0
+        while count < 100, let up = eyes.get(p, kAXParentAttribute) as? Piece, case let n = read(up), !n.role.isEmpty {
+            var left = Array(n.children.drop { $0 != p }.dropFirst().reversed())
+            while count < 100, let q = left.popLast(), case let m = read(q) { if Self.fields.contains(m.role) { return q }; left += m.children.reversed(); count += 1 }
+            if n.subrole.hasPrefix("AXLandmark") || n.subrole.contains("Dialog") { return nil }
+            p = up
+        }
+        return nil
+    }
+    /// Whether Return has made the next paragraph of an editor: a text right after the first that wasn't there before. In Chromium and WebKit each part of a page that can be edited by
+    /// itself is one, and has the keyboard itself.
+    private func isNew(_ now: Piece, after e: Piece, not before: Piece?) -> Bool {
+        let a = read(e), b = read(now), label = [b.title, b.detail, b.help].first { !$0.isEmpty } ?? ""
+        return a.role == "AXTextArea" && b.role == "AXTextArea" && now != before && follower(e) == now && (!Rules.isMessage(label, app: name) || Rules.isMessage(a.title + " " + a.detail + " " + a.help, app: name))
+    }
+    /// What is in a text, or in its paragraphs.
+    private func value(_ parts: [Piece]) -> String? { parts.count == 1 ? value(parts[0]) : parts.map { (value($0) ?? "").trimmingCharacters(in: .newlines) }.joined(separator: "\n") }
 
     /// The window or dialog something is in, as Backstage numbers them. With only the app's number Backstage takes the largest window, and that
     /// is the one behind a dialog. Without `e` it is the one that has the keyboard.
@@ -940,12 +1045,34 @@ package final class AppSurface: Surface, @unchecked Sendable {
             if isTheirs, a.kind == "key", k.key == "v", k.mods.contains("cmd"), let no = Self.secret() { return no }
             // Copying and saving leave it as it is.
             if a.kind == "type" || !(Rules.onlyMoves(text) || ["c", "s"].contains(k.key) && k.mods == ["cmd"]), let no = isLongSelected() { return no }
-            let target = e, press = { [self] in try send(a.kind, a.kind == "type" ? ["text": text] : ["key": text, "hold": min(max(a.seconds ?? 0.03, 0.03), 10)], to: target) }
-            if a.kind == "type", case let wanted = text.trimmingCharacters(in: .newlines), !wanted.isEmpty, let field = e ?? focused(), let was = value(field) {
+            // An app that never says what has the keyboard is typed into all the same.
+            var parts: [Piece] = []
+            let target = e, field = focused().map { f in whole(e.flatMap { isIn(f, $0) ? $0 : nil } ?? f) }, press = { [self] in
+                guard a.kind == "type" else { return try send("key", ["key": text, "hold": min(max(a.seconds ?? 0.03, 0.03), 10)], to: target) }
+                guard let field else { return try send("type", ["text": text], to: target) }
+                var hasBegun = false
+                parts = try enter(text, in: field) { part in
+                    // Done over when it is our turn again, the beginning would be there twice.
+                    do { try send("type", ["text": part], to: target) } catch is NeedsHands where hasBegun { throw Failure("something else needed the keyboard in the middle, so the text stops there. Look, and enter the rest") }
+                    hasBegun = true
+                }
+            }
+            if a.kind == "type", case let wanted = text.trimmingCharacters(in: .newlines), !wanted.isEmpty, let field, let was = value(field) {
                 try press()
-                for _ in 0..<20 { if value(field)?.contains(wanted) ?? true { return nil }; usleep(25_000) }
+                // What there is of it so far, when that is the beginning of the text. Then the app is only slow to show it.
+                func begun(_ now: String) -> String? {
+                    let head = now.commonPrefix(with: was).count, tail = zip(now.dropFirst(head).reversed(), was.dropFirst(head).reversed()).prefix { $0 == $1 }.count
+                    let new = String(now.dropFirst(head).dropLast(tail)).replacingOccurrences(of: "\r\n", with: "\n")
+                    return !new.isEmpty && text.replacingOccurrences(of: "\r\n", with: "\n").hasPrefix(new) ? new : nil
+                }
+                for n in 0..<120 {
+                    guard let now = value(parts), !now.contains(wanted) else { return nil }
+                    if n >= 20, begun(now) == nil { break }
+                    usleep(25_000)
+                }
                 // Some apps correct what is typed.
-                guard let now = value(field), now != was else { return nil }
+                guard let now = value(parts), now != was, !now.contains(wanted) else { return nil }
+                if let new = begun(now) { return "typed, but only the beginning of it shows so far: \"\(new.prefix(200))\". The app may be slow to show the rest, or take no more of it: look before you type any of it again" }
                 return "typed, but the app changed the text. From there on it shows \"\(now.dropFirst(now.commonPrefix(with: was).count).prefix(200))\""
             }
             guard a.kind == "key", ["cmd+s", "command+s"].contains(text.lowercased().replacingOccurrences(of: " ", with: "")) else { try press(); return nil }

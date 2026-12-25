@@ -31,6 +31,8 @@ package struct Control: Equatable {
     package var role = "", name = "", secret = false, card = false, message = false
     /// The button that Return would press here.
     package var submits: String?
+    /// The app doesn't say which button that is, and this is the one that it may be.
+    package var isGuess = false
     /// The text of the box or dialog it is in. "Accept" alone doesn't tell cookies from a contract.
     package var around = ""
     /// Whether that is a dialog.

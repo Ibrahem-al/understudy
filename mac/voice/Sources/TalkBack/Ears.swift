@@ -91,7 +91,12 @@ actor Ears {
         let sound = Array(ring[(from - ringStart)..<(end - ringStart)])
         let said = Self.tidy(await transcribe(sound))
         let all = [before, said].filter { !$0.isEmpty }.joined(separator: " ")
-        if sound.count > 16_000 * 15, begin == mark { settled = all; begin = end }
+        if sound.count > 16_000 * 15 {
+            // They are still speaking, so it goes on from the last gap between two words and not from the middle of one.
+            let cut = QuietSpot.last(in: sound), piece = cut == sound.count ? said : Self.tidy(await transcribe(Array(sound[..<cut])))
+            // If that comes back empty although there are words in it, all of it is read again next time.
+            if begin == mark, settled == before, !piece.isEmpty || said.isEmpty { settled = [before, piece].filter { !$0.isEmpty }.joined(separator: " "); begin = from + cut }
+        }
         return all
     }
 

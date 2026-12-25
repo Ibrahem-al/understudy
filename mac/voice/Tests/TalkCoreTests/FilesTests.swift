@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TalkCore
 
@@ -48,6 +49,10 @@ import Testing
         let f = Files.Found("/Users/me/Talk Back Test/tower.rbxlx")
         #expect(Files.without(f, "I added a red part to /Users/me/Talk Back Test/tower.rbxlx and saved Tower.rbxlx.") == "I added a red part to the file and saved the file.")
         #expect(Files.path(f, home: "/tmp/x") == f.path)
+        // The way Understudy gets it, and gives it back in the wish of a task that goes on with it.
+        let home = NSHomeDirectory(), plan = Files.Found(home + "/Letters/garden plan.pdf"), goal = "Print it. The file they mean is: " + Files.path(plan, home: home) + " Only page 2."
+        #expect(goal.contains("~/Letters/garden plan.pdf") && !goal.contains(home)); #expect(Files.isIn(goal, plan)); #expect(Files.isIn("Print \(plan.path)", plan))
+        #expect(!Files.isIn(goal, Files.Found(home + "/Letters/plan.pdf"))); #expect(!Files.isIn("Print my garden plan.", plan))
     }
 
     /// Only one that is called just what they said, and nothing else that fits: then there is nothing to ask.
