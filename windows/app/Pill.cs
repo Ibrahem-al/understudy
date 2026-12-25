@@ -28,6 +28,8 @@ internal sealed class Pill : Floating
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape || e.Key == Key.F6) { e.Handled = true; Leaves(); } };
         Deactivated += (_, _) => MayActivate(false);
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(Again);
+        // Another program can move it as well.
+        LocationChanged += (_, _) => { if (IsVisible) places.Settle(ground); };
     }
     /// <param name="under">The open box. This hangs below it then, and the box has the tasks in it.</param>
     public void Show(IReadOnlyList<Card> cards, Box? under = null)

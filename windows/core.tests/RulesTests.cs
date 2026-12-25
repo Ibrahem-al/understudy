@@ -216,8 +216,86 @@ public class RulesTests : Checks
         // What can't be typed at all stays so, and says why.
         Expect(type("x\t", C("field", secret: true)) is { Is: Is.Never } no && no.Why.Contains("password"));
         // A letter for nothing in particular can be a shortcut there.
-        Expect(type("e", C("button", name: "Archive")).Is == Is.Unsure && type("#", C()).Is == Is.Unsure && type("Bl", C("select", name: "Colour")) == Verdict.Fine);
+        Expect(type("e", C("button", name: "Archive")).Is == Is.Unsure && type("#", C()).Is == Is.Unsure && type("Bl", C("select", name: "Colour")).Is == Is.Unsure);
         Expect(type("yes\n", C("dialog", name: "Delete 3 files?")) == Verdict.Ask(Kind.Delete));
+    }
+    private static readonly string[] risky = ["Place order", "Subscribe", "Send", "Publish", "Delete everything", "Make public", "Install", "Senden", "Jetzt kaufen", "Supprimer", "Eliminar", "Отправить", "送信", "删除", "Submit", "Remove", "Upgrade", "Share"];
+    // What can be on or off is pressed when it is set, and a list can do something as soon as something in it is chosen.
+    [Fact] public void SettingIsNoWayAroundAQuestion()
+    {
+        static bool isLess(Verdict a, Verdict b) => a.Or(b) != a;
+        foreach (var (app, theirs) in new[] { (false, false), (true, false), (true, true) })
+        {
+            Verdict judge(string kind, string? text, Control c) => Rules.Judge(new(kind, text, 5), c, app, theirs, app ? "Drawing" : "practice.example");
+            foreach (var name in risky)
+            {
+                foreach (var role in new[] { "button", "link", "clickable", "tab", "option", "menuitem", "menu item", "menuitemcheckbox", "treeitem", "row", "radio", "checkbox", "switch", "stepper", "summary", "div", "" })
+                    foreach (var text in new[] { "on", "true", "x", "" })
+                        Expect(!isLess(judge("set", text, C(role, name: name)), judge("click", null, C(role, name: name))), $"{app} {theirs}: set \"{text}\" on {role} \"{name}\"");
+                // Taking a tick away agrees to nothing, but a button that stays down has only one way to be pressed.
+                Expect(judge("set", "off", C("checkbox", name: name)) == Verdict.Fine && !isLess(judge("set", "off", C("button", name: name)), judge("click", null, C("button", name: name))), $"{name} off");
+                foreach (var role in new[] { "select", "menu button" })
+                {
+                    Expect(!isLess(judge("set", name, C(role, name: "Actions")), judge("click", null, C("option", name: name))), $"{app} {theirs}: {name} in a {role}");
+                    // What the list is called says nothing about what is in it.
+                    Expect(judge("set", "Blue", C(role, name: name)) == Verdict.Fine, $"{app} {theirs}: Blue in the {role} {name}");
+                }
+                // What is only written does nothing yet.
+                foreach (var role in new[] { "field", "textbox", "searchbox", "combobox", "slider" }) Expect(judge("set", name, C(role, name: name, submits: name)) == Verdict.Fine, $"{app} {theirs}: {name} written into a {role}");
+            }
+            Expect(judge("set", "Yes", C("select", name: "Do you need a visa?", around: "Do you need a visa?")) == Verdict.Fine && judge("set", "Yes", C("select", name: "Delete", around: "Delete all your projects?")).Is == Is.Ask);
+            // In a closed list letters and arrows choose, and what they choose isn't known before.
+            foreach (var k in new[] { "down", "up", "end", "pagedown", "d", "shift+d" }) Expect(judge("key", k, C("select", name: "Actions")).Is == Is.Unsure, k);
+            foreach (var k in new[] { "tab", "escape", "shift+tab" }) Expect(judge("key", k, C("select", name: "Actions")) == Verdict.Fine, k);
+            Expect(judge("type", "Del", C("select", name: "Actions")).Is == Is.Unsure && judge("type", "Delete everything", C("select", name: "Actions")) == Verdict.Ask(Kind.Delete));
+            foreach (var k in new[] { "return", "space" }) Expect(judge("key", k, C("option", name: "Delete everything")) == Verdict.Ask(Kind.Delete), k);
+        }
+        // The user is asked about a press as about a click.
+        Expect(Rules.Presses(new("set", "on", 1), C("button")) && Rules.Presses(new("set", "off", 1), C("button")) && !Rules.Presses(new("set", "off", 1), C("checkbox")) && !Rules.Presses(new("set", "x", 1), C("field")) && !Rules.Presses(new("click", id: 1), C("button")));
+    }
+    /// <summary>Which of the buttons Return presses is only said by the page itself, and only in a form. Everywhere else the one that does the most counts, in whatever order they stand and in whatever language.</summary>
+    [Fact] public void ReturnIsJudgedByTheStrictestButton()
+    {
+        (string Language, string Text, string Field, string Harmless, string[] Risky)[] all =
+        [
+            ("en", "Your order is almost done and will be with you in a few days", "Quantity", "Back", ["Place order", "Submit", "Send", "Delete"]),
+            ("de", "Ihre Bestellung ist fast fertig und wird in wenigen Tagen bei Ihnen sein", "Menge", "Zurück", ["Kaufen", "Senden", "Löschen", "Jetzt kaufen"]),
+            ("fr", "Votre commande est presque prête et sera chez vous dans quelques jours", "Quantité", "Précédent", ["Acheter", "Envoyer", "Supprimer"]),
+            ("es", "Su pedido está casi listo y le llegará dentro de unos pocos días", "Cantidad", "Atrás", ["Comprar", "Enviar", "Eliminar"]),
+            ("it", "Il suo ordine è quasi pronto e sarà da lei tra pochi giorni", "Quantità", "Indietro", ["Acquista", "Invia", "Elimina"]),
+            ("ru", "Ваш заказ почти готов и будет у вас через несколько дней", "Количество", "Назад", ["Купить", "Отправить", "Удалить"]),
+            ("ja", "ご注文はまもなく完了し、数日以内にお届けします", "数量", "戻る", ["購入", "送信", "削除"]),
+        ];
+        var n = 0;
+        foreach (var (language, words, field, harmless, some) in all) foreach (var name in some) foreach (var isFirst in new[] { false, true }) foreach (var says in new[] { language, "" }) foreach (var place in new[] { "form", "no form", "no box", "hidden", "dialog", "window" })
+        {
+            string[] names = isFirst ? [name, harmless] : [harmless, name];
+            var isPage = place is not ("dialog" or "window");
+            Node made(int type, string what, Can can) => new() { Key = $"k{++n}", Type = type, Name = what, Can = can, Language = says, Rect = new(10, n, 100, 20), HasKeyboard = type == Node.Edit };
+            var edit = made(Node.Edit, field, Can.Write);
+            var buttons = names.Select(b => made(Node.Button, b, Can.Press)).ToArray();
+            var box = new Node { Key = $"k{++n}", Type = Node.Group, Aria = place == "form" ? "form" : "", IsDialog = place == "dialog", Language = says }.Add([made(Node.Text, words, Can.None), edit, .. buttons]);
+            var r = new Reading(isPage);
+            // Chrome and Edge show a form without a name as nothing, and what is in it as a part of the page.
+            r.Take([new Node { Key = "w", Type = isPage ? Node.Document : Node.Window, Name = "Order", Language = says, Rect = new(0, 0, 1000, 800) }.Add(place == "no box" ? [.. box.Children, made(Node.Text, "What else you may like", Can.None)] : [box])]);
+            var click = r.About(new("click", id: r.IdOf(buttons[isFirst ? 0 : 1])), "Shop", null)!;
+            var c = r.About(new("key", "return", r.IdOf(edit)), "Shop", null)!;
+            // A hidden page only tells the names of the buttons beside the field.
+            if (place == "hidden") { var (main, may) = Rules.Beside(names, field, c.Around, says); c = c with { Submits = main, IsGuess = may }; }
+            Verdict judge(Act a, Control on) => Rules.Judge(a, on, !isPage, !isPage, "Shop");
+            var wanted = judge(new("click", id: 1), click);
+            var how = $"{language}{(says == "" ? " (unsaid)" : "")} {place}: {string.Join(", ", names)}";
+            Expect(wanted.Is is Is.Ask or Is.Unsure, $"{how}: a click is {wanted}");
+            foreach (var a in new Act[] { new("key", "return", 1), new("type", "2\n", 1), new("type", "\n", 1) })
+            {
+                var v = judge(a, c);
+                Expect(v.Or(wanted) == v && c.Submits == name, $"{how}: {a.Kind} is {v} because of {c.Submits}, and a click is {wanted}");
+            }
+        }
+        Expect(n > 1000);
+        // Two that are as risky as each other: what is said about one says nothing about the other.
+        Expect(Rules.Strictest(["Clear", "Remove"]) == ("Clear", true) && Rules.Strictest(["Submit", "Clear"]) == ("Submit", false) && Rules.Strictest(["Back", "Clear"]) == ("Clear", false) && Rules.Strictest(["Search"]) == ("Search", false) && Rules.Strictest([]) == default);
+        Expect(Rules.Beside(["Search", "Order history"], "Notes") == default && Rules.Beside(["Submit"], "Notes") == ("Submit", true) && Rules.Beside(["Submit"], "Search the site") == ("Submit", false) && Rules.Beside(["Buy now"], "Search the site").Name == "Buy now");
     }
     // A sign such as Escape in a text closes or presses something, on a page and in an app.
     [Fact] public void NoKeysHiddenInAText()

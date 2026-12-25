@@ -164,8 +164,11 @@ internal sealed class YesPlaces
         Dictionary<Knob, Point> now = [];
         foreach (var k in Knobs(all).Where(k => k.IsYes && k.IsVisible))
         {
-            var p = now[k] = k.PointToScreen(new(0, 0));
-            if (!places.TryGetValue(k, out var was) || Math.Abs(was.X - p.X) > 1 || Math.Abs(was.Y - p.Y) > 1) k.Hold();
+            var p = k.PointToScreen(new(0, 0));
+            // Where it was last seen to be, so that many small moves count as one large one.
+            if (places.TryGetValue(k, out var was) && Math.Abs(was.X - p.X) <= 1 && Math.Abs(was.Y - p.Y) <= 1) { now[k] = was; continue; }
+            now[k] = p;
+            k.Hold();
         }
         places = now;
     }

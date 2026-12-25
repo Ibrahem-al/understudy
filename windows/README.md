@@ -47,9 +47,10 @@ And on Windows as such:
 
 - Windows that run as administrator, the questions Windows asks on a dark screen, and the lock screen. No other program may use those, and Understudy doesn't try. You do that part.
 - Programs that tell screen readers nothing, such as most games. It then has only pictures of the window and the cursor to go by, and is much worse at it.
-- Firefox doesn't say what a list on a page offers until something is chosen. Understudy chooses by name there and looks whether it worked.
+- Firefox doesn't say what a list on a page offers. Claude or the agent then has to say that a wrong choice would be harmless; Understudy chooses by name and looks whether it worked.
 - Some apps only answer to a real click, not to what screen readers use. A press then does nothing, and the next look shows that. In front of you it can then click with the cursor instead.
-- Private windows are left alone: they aren't read, and nothing is done in them. Only "close all tabs" closes them too.
+- Edge and Chrome don't say which button belongs to a field. So Return on a page asks whenever a button near the field needs a yes, and a click on the right button asks less.
+- Tasks leave private windows alone: they aren't read, and nothing is done in them. What you say yourself about tabs counts for them too: "close this tab", "close the other tabs", "next tab", "close all tabs" and "close all tabs except …".
 
 ## What keeps you safe, and what doesn't
 
@@ -69,7 +70,7 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 285 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 293 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
 | Clicks by a place in a picture | a window 1,800 pixels wide on a display of 1920 x 1080, with everything drawn at 100 % and at 150 %, and with an app that knows nothing of that and is made larger by Windows |
 | Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, scroll, follow links, files to save, questions of a page, private windows |

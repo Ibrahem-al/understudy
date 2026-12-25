@@ -141,12 +141,14 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
                 """),
             Tool("act", "Do one or more actions in order. Stops at the first one that fails. Waits for the window to settle, then returns what changed in it, so there is no need to wait after a click or to call look to see the result.", """["actions"]""", $$$"""{"actions":{{{Actions(front)}}},"window":{{{window}}}}"""),
             Tool("look", front ? "Read the whole window again. In an app you get a picture with the control ids drawn on it." : "Get a picture of the window with the control ids drawn on it. Slower than reading the text, so only for things the text doesn't explain.", "[]", $$$"""{"window":{{{window}}}}"""),
-            Tool("ask_user", "Ask the user to approve a step that can't be undone.", front ? """["question"]""" : """["question","id"]""", $$$"""
+            Tool("ask_user", "Ask the user to approve a step that can't be undone.", """["question"]""", $$$"""
                 {"question":{"type":"string","description":"In plain words. The user can't see the page or any ids."},"id":{"type":"integer","description":"The control you will press after a yes."},"window":{{{window}}}{{{(front ? """
-                 ,"action":{"type":"object","required":["do"],"description":"Instead of id, for any other step in an app: exactly as you will do it after a yes, with the same id and text. right_click with the item to pick in text, set for a menu button, drag, or a click at x and y.","properties":{
+                 ,"action":{"type":"object","required":["do"],"description":"Instead of id, for any other step in an app, or for choosing from a list on a page: exactly as you will do it after a yes, with the same id and text. right_click with the item to pick in text, set for a list or a menu button, drag, or a click at x and y.","properties":{
                    "do":{"type":"string","enum":["right_click","set","drag","click"]},"id":{"type":"integer"},"text":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"to_x":{"type":"number"},"to_y":{"type":"number"}}},
                  "menu":{"type":"string","description":"Instead of id: the menu command you will pick after a yes, such as File > Delete."},"key":{"type":"string","description":"Instead of id: the shortcut you will press after a yes."}
-                """ : "")}}}}
+                """ : """
+                 ,"action":{"type":"object","required":["do","id","text"],"description":"Instead of id, for choosing from a list: exactly as you will do it after a yes.","properties":{"do":{"type":"string","enum":["set"]},"id":{"type":"integer"},"text":{"type":"string"}}}
+                """)}}}}
                 """),
             Tool("done", "End the task.", """["success","answer"]""", $$$"""
                 {"success":{"type":"boolean"},"answer":{"type":"string","description":"The result in one or two sentences, with any information the user asked for."},

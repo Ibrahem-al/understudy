@@ -10,18 +10,20 @@ internal sealed class Thing(string key, int type, string name = "", params Thing
     public string Aria { get; init; } = "";
     public Box Rect { get; set; } = new(120, 90, 200, 20);
     public Can Can { get; init; } = type is Node.Button or Node.MenuItem ? Can.Press : type == Node.Edit ? Can.Write : Can.None;
-    public bool IsEnabled { get; init; } = true;
+    public bool IsEnabled { get; set; } = true;
     public bool IsSelected { get; init; }
     public bool IsPassword { get; init; }
     public bool IsDialog { get; init; }
     public bool? IsOn { get; set; }
+    /// <summary>It says that it has the keyboard, whatever really has it.</summary>
+    public bool Claims { get; init; }
     /// <summary>Whether it gets the keyboard when it is asked to take it.</summary>
     public bool TakesFocus { get; init; } = type == Node.Edit;
     public List<Thing> Inside { get; set; } = [.. inside];
     public IEnumerable<Thing> All() => Inside.SelectMany(t => t.All()).Prepend(this);
     public Node Of(string? keyboard) => new Node
     {
-        Key = Key, Type = Type, Name = Name, Value = Value, Aria = Aria, Rect = Rect, Can = Can, IsEnabled = IsEnabled, IsSelected = IsSelected, IsPassword = IsPassword, IsDialog = IsDialog, IsOn = IsOn, HasKeyboard = Key == keyboard, Handle = this,
+        Key = Key, Type = Type, Name = Name, Value = Value, Aria = Aria, Rect = Rect, Can = Can, IsEnabled = IsEnabled, IsSelected = IsSelected, IsPassword = IsPassword, IsDialog = IsDialog, IsOn = IsOn, HasKeyboard = Key == keyboard || Claims, Handle = this,
     }.Add([.. Inside.Select(t => t.Of(keyboard))]);
 }
 
@@ -73,7 +75,7 @@ internal sealed class PretendApp : IApp
     private void Popup(string key, List<Thing> items) => Windows.Add(new($"popup {key}", Node.Menu, "", [.. items]) { Rect = new(100, 70, 200, 200) });
     private void Shut() => Windows.RemoveAll(w => w.Key.StartsWith("popup "));
 
-    public Task<List<Node>> Look() => Task.FromResult(Windows.Select(w => w.Of(Keyboard)).ToList());
+    public Task<List<Node>> Look() { var all = Windows.Select(w => w.Of(Keyboard)).ToList(); Reading.GiveKeyboard(all, Keyboard); return Task.FromResult(all); }
     public Task<Node?> Focused() => Task.FromResult(Look().Result.SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard));
     public Task<List<Node>> Others() => Task.FromResult(Behind.Select(b => new Node { Key = $"behind {b}", Type = Node.Window, Name = b }).ToList());
     public Task<bool> ComeForward() => Task.FromResult(IsInFront = true);

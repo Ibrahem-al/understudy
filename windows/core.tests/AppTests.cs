@@ -708,6 +708,12 @@ public sealed class AppTests : Checks
             await s.Look();
             foreach (var a in new[] { Do("type", coupon, "x\n", true), Do("key", coupon, "return", true) }) await never(a, $"Return may press \"{name}\", and that ");
         }
+        // A button that only works once something is in the field: what is typed before the Return puts it there.
+        t.App["order"].IsEnabled = false;
+        await Task.Delay(200);
+        await never(Do("type", coupon, "x\n", true), "Return may press \"Submit\", and that ");
+        r = await s.Do([Do("key", coupon, "return")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["key return"]), r.Text);
         // With nothing beside it that needs a yes, Return is only Return, whatever the toolbar has.
         t.App.Windows[0].Inside.RemoveAll(x => x.Key == "order");
         await Task.Delay(200);
@@ -720,6 +726,68 @@ public sealed class AppTests : Checks
         t.App.Calls.Clear();
         r = await s.Do([Do("type", coupon, "one\ntwo")]);
         Expect(r.Text.Contains("after line 1 of 2") && t.App.Calls.SequenceEqual(["type one", "key return"]) && string.IsNullOrEmpty(t.App["secret"].Value), $"{r.Text} {string.Join('|', t.App.Calls)}");
+    });
+    /// <summary>A button that stays down is pressed by setting it, and every step is only for what was judged.</summary>
+    [Fact] public void SettingAndChangingInAnApp() => Loop.Run(async () =>
+    {
+        static Box at(double y) => new(110, y, 200, 24);
+        static Thing stays(string key, string name, double y) => new(key, Node.Button, name) { Can = Can.Press | Can.Toggle, IsOn = false, Rect = at(y) };
+        PretendApp shop(string p) => new(p, new()) { Windows = [new("window", Node.Window, "Shop", stays("sub", "Subscribe", 100), stays("bold", "Bold", 140), new("query", Node.Edit, "Search") { Rect = at(180) }, new("go", Node.Button, "Find") { Rect = at(220) }) { Rect = new(100, 50, 800, 600) }], Keyboard = "query" };
+        var t = new Stand { Makes = shop };
+        var s = t.Session("fill in what I say in Notepad", (_, _) => Task.FromResult(true));
+        var v = (await s.Open("Notepad")).Text;
+        int sub = Find(v, "button \"Subscribe"), bold = Find(v, "button \"Bold");
+        foreach (var text in new[] { "on", "off", "yes" }) { var no = await s.Do([Do("set", sub, text, true)]); Expect(no.Failed && no.Text.Contains("\"Subscribe\" spends money") && t.App.Calls.Count == 0, no.Text); }
+        var r = await s.Do([Do("set", bold, "on"), Do("set", bold, "on")]);
+        Expect(!r.Failed && t.App["bold"].IsOn == true && t.App.Calls.SequenceEqual(["press bold"]), r.Text);
+        Expect((await s.AskUser("Subscribe?", sub)).Yes == true && !(await s.Do([Do("click", sub)])).Failed && t.App["sub"].IsOn == true);
+        // What it says when it is pressed is what was judged.
+        await s.Close();
+        var its = shop(Notepad);
+        its.Pass.Begin();
+        its.Pass.Hands(true);
+        its["sub"].Name = "Newest first";
+        var app = new AppSurface(its, its.Pass);
+        v = (await app.Read()).Text;
+        int find = Find(v, "button \"Find"), query = Find(v, "field \"Search");
+        async Task<string?> after(Act a, Action what) { its.Calls.Clear(); await app.About(a); what(); await Task.Delay(200); return await app.Do(a); }
+        Expect(await after(Do("click", find), () => its["go"].Name = "Delete") is { } name && name.Contains("what it says changed") && its.Calls.Count == 0, string.Join('|', its.Calls));
+        its["go"].Name = "Find";
+        await Task.Delay(200);
+        foreach (var a in new[] { Do("key", query, "return"), Do("type", query, "x\n"), Do("key", text: "return") })
+        {
+            Expect(await after(a, () => its["go"].Name = "Delete") is { } changed && changed.Contains("what Return would press here changed") && its.Calls.Count == 0, $"{a.Described}: {string.Join('|', its.Calls)}");
+            its["go"].Name = "Find";
+            await Task.Delay(200);
+        }
+        Expect(await after(Do("key", query, "return"), () => { }) is null && its.Calls.SequenceEqual(["key return"]), string.Join('|', its.Calls));
+    });
+    /// <summary>In Notepad the empty panes around the text say that they have the keyboard, too.</summary>
+    [Fact] public void TypesWhereTheKeyboardIs() => Loop.Run(async () =>
+    {
+        static Thing island(string key, params Thing[] inside) => new(key + "s", Node.Pane, "", new Thing(key, Node.Pane, "", inside) { Claims = true });
+        PretendApp notes(string p) => new(p, new()) { Windows = [new("window", Node.Window, "Untitled - Notepad", new Thing("text", Node.Document, "Text editor") { Value = "", Can = Can.Write | Can.Scroll, TakesFocus = true, Rect = new(110, 150, 700, 400) }, island("tabs", new Thing("tab", Node.Tab, "Untitled")), island("tools", new Thing("bold", Node.Button, "Bold")))], Keyboard = "text" };
+        var t = new Stand { Makes = notes };
+        var s = t.Session("write hello into Notepad");
+        await s.Open("Notepad");
+        var r = await s.Do([Do("type", text: "hello there\nand on"), Do("key", text: "ctrl+s"), Do("key", text: "return"), Do("key", text: "backspace")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["type hello there", "key return", "type and on", "key ctrl+s", "key return", "key backspace"]), $"{r.Text} {string.Join('|', t.App.Calls)}");
+        // It goes on to something else, and what was judged doesn't have it any more.
+        await s.Close();
+        var its = notes(Notepad);
+        its.Pass.Begin();
+        its.Pass.Hands(true);
+        var app = new AppSurface(its, its.Pass);
+        await app.Read();
+        foreach (var a in new[] { Do("key", text: "return"), Do("type", text: "x"), Do("key", text: "delete") })
+        {
+            its.Keyboard = "text";
+            await Task.Delay(200);
+            await app.About(a);
+            its.Keyboard = "bold";
+            await Task.Delay(200);
+            Expect(await app.Do(a) is { } no && no.Contains("something else has got the keyboard") && its.Calls.Count == 0, string.Join('|', its.Calls));
+        }
     });
     /// <summary>The model sees a big window made smaller. Where it points to in there is one place for the rules, for the question and for the click.</summary>
     [Fact] public void APlaceInAPictureIsThePlaceInTheWindow() => Loop.Run(async () =>

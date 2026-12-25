@@ -68,6 +68,39 @@ public sealed class ReadingTests : Checks
         Expect(Lines.Between(["a", "b", "c"], ["a", "c", "d"], 10) is ({ } gone, { } more) && gone.SequenceEqual(["b"]) && more.SequenceEqual(["d"]));
         Expect(Lines.Between(old, [], 5) == null, "too many");
     }
+    /// <summary>In Notepad and File Explorer several things say that they have the keyboard, as Windows 11 tells it. The keys go to one of them.</summary>
+    [Fact] public void OnlyOneHasTheKeyboard()
+    {
+        static Node at(string key, int type, string name = "", string kind = "", Can can = Can.None, bool claims = false, params Node[] inside) => new Node { Key = key, Type = type, Name = name, Class = kind, Can = can, HasKeyboard = claims, Rect = new(84, 88, 200, 32) }.Add(inside);
+        static Node island(string key, params Node[] inside) => at(key + "s", Node.Pane, "", "Microsoft.UI.Content.DesktopChildSiteBridge", inside: at(key, Node.Pane, "", "InputSiteWindowClass", claims: true, inside: inside));
+        var notepad = at("42.1", Node.Window, "Untitled - Notepad", "Notepad", inside:
+        [
+            at("42.2", Node.Pane, "", "NotepadTextBox", inside: at("42.3", Node.Document, "Text editor", "RichEditD2DPT", Can.Write | Can.Scroll, true)),
+            island("42.4", at("42.4.1", Node.Tab, "Untitled. Unmodified.", "ListViewItem", Can.Select)),
+            island("42.5", at("42.5.1", Node.MenuItem, "File", can: Can.Press | Can.Open), at("42.5.2", Node.Button, "Bold (Ctrl+B)", "ToggleButton", Can.Press | Can.Toggle)),
+            island("42.6", at("42.6.1", Node.Text, "Line 1, Column 1")),
+        ]);
+        var explorer = at("7.1", Node.Window, "Home - File Explorer", "CabinetWClass", inside:
+        [
+            island("7.2", at("7.2.1", Node.List, "", "ListView", Can.Scroll, inside: at("7.2.2", Node.ListItem, "letter.txt", "GridViewItem", Can.Press | Can.Select, true))),
+            island("7.3", at("7.3.1", Node.Edit, "Address Bar", "TextBox", Can.Write), at("7.3.2", Node.Button, "Delete", "AppBarButton", Can.Press)),
+        ]);
+        foreach (var (w, app, key, role, name) in new[] { (notepad, "Notepad", "42.3", "field", "Text editor"), (explorer, "File Explorer", "7.2.2", "row", "letter.txt") })
+        {
+            var r = new Reading(false);
+            r.Take([w]);
+            Expect(r.Focused?.Class == "InputSiteWindowClass", $"{app}: {r.Focused?.Name}");
+            // Windows says nothing, and then nothing changes.
+            Reading.GiveKeyboard([w], null);
+            Expect(r.Focused?.Class == "InputSiteWindowClass");
+            Reading.GiveKeyboard([w], key);
+            Expect(r.Focused?.Key == key && w.All().Count(n => n.HasKeyboard) == 1);
+            foreach (var a in new Act[] { new("type", "hello"), new("key", "ctrl+s"), new("key", "return"), new("key", "delete") }) Expect(r.About(a, app, null) is { } c && c.Role == role && c.Name == name, $"{app} {a.Described}: {r.About(a, app, null)}");
+            // The keyboard is in another window, or in something that isn't shown to anybody.
+            Reading.GiveKeyboard([w], "1.2.3");
+            Expect(r.Focused == null);
+        }
+    }
     /// <summary>What is in a field for a card isn't told. What somebody writes about a card is.</summary>
     [Fact] public void WhatIsHiddenStaysHidden()
     {

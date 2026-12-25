@@ -357,9 +357,12 @@ public sealed class GettingInTests : BrowserTests
         browser.Put(browser.Last, "https://pad.example/", "<page title='Pad'><select id='c' label='Colour' options='Red,Green,Blue'/><input id='t' keys='1' label='Letter'/></page>");
         var page = await s.Look();
         int colour = Find(page.Text, "Colour"), letter = Find(page.Text, "Letter");
+        // The first option that begins with it would be chosen, and nobody can say which one that is.
         var r = await s.Do([new("set", "Blue", colour)]);
+        Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains("\"harmless\": true") && browser.Last.Values.Count == 0 && browser.Typed.Count == 0, r.Text);
+        r = await s.Do([new("set", "Blue", colour, true)]);
         Expect(!r.Failed && browser.Last.Values.Values.SequenceEqual(["Blue"]), r.Text);
-        r = await s.Do([new("set", "Violet", colour)]);
+        r = await s.Do([new("set", "Violet", colour, true)]);
         Expect(r.Text.Contains("shows \"Blue\""), r.Text);
         browser.Typed.Clear();
         // Enter alone would send it in many chats.
@@ -405,6 +408,101 @@ public sealed class GettingInTests : BrowserTests
         // A field that is full passes the keyboard on, and then Return would be for something else.
         var r = await s.Do([new("type", "Lima\n", id("City"))]);
         Expect(r.Text.Contains("something else has the keyboard") && !p.Done.ContainsKey("Find") && p.Values.ContainsValue("Lima"), r.Text);
+    });
+    /// <summary>Chrome and Edge tell nobody of a form that has no name, so whatever button is near the field may be the one that Return presses.</summary>
+    [Fact] public void ReturnWhereNobodySeesTheForm() => Loop.Run(async () =>
+    {
+        browser.HidesForms = true;
+        var s = Begin(Of(), "write on pad.example what I tell you", (_, _) => Task.FromResult(false));
+        await s.Open("https://pad.example/");
+        var far = $"<p>{string.Concat(Enumerable.Repeat("Many words stand between the two of them. ", 40))}</p>";
+        browser.Put(browser.Last, "https://pad.example/", $"<page title='Shop'><input label='Search the shop'/><button>Go</button>{far}<form><h1>Your order</h1><div><input label='Coupon'/><button>Details</button></div><h1>Address</h1><input label='Town'/><button>Place order</button></form>{far}"
+            + $"<form><input label='Username'/><button>?</button><input type='password' label='Password'/><button>Continue</button></form>{far}<form><input label='City'/><button>Find</button></form>{far}<form><button>Buy now</button><input label='Voucher'/></form></page>");
+        var p = browser.Last;
+        var text = (await s.Look()).Text;
+        int id(string name) => Find(text, name);
+        async Task never(Act a, string why) { var r = await s.Do([a]); Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why) && p.Done.Count == 0, $"{a}: {r.Text} {string.Join(' ', p.Done.Keys)}"); }
+        foreach (var a in new Act[] { new("type", "x\n", harmless: true), new("key", "return", harmless: true) })
+        {
+            await never(a with { Id = id("Coupon") }, "Return may press \"Place order\", and that spends money");
+            await never(a with { Id = id("Town") }, "click that one and leave Return out");
+            await never(a with { Id = id("Voucher") }, "Return may press \"Buy now\"");
+            await never(a with { Id = id("Username") }, a.Kind == "key" ? "signing in is up to the user" : "password");
+        }
+        // Far from all of that it is what it was.
+        foreach (var name in new[] { "Search the shop", "City" }) { var r = await s.Do([new("type", "Rome\n", id(name))]); Expect(!r.Failed, r.Text); }
+        Expect(p.Done.GetValueOrDefault("Find") == 1 && !p.Done.ContainsKey("Place order"), string.Join(' ', p.Done.Keys));
+    });
+    /// <summary>A button that stays down, and a list that does something as soon as something in it is chosen.</summary>
+    [Fact] public void SettingPressesNothingUnasked() => Loop.Run(async () =>
+    {
+        List<string> asked = [];
+        var says = false;
+        var s = Begin(Of(), "write on pad.example what I tell you", (q, how) => { asked.Add(how); return Task.FromResult(says); });
+        await s.Open("https://pad.example/");
+        browser.Put(browser.Last, "https://pad.example/", "<page title='Pad'><button on='0'>Subscribe</button><button on='0'>Newest first</button><select id='a' label='Actions' tells='1' options='Choose,Rename,Delete everything'/></page>");
+        var p = browser.Last;
+        var text = (await s.Look()).Text;
+        int id(string name) => Find(text, name);
+        async Task never(Act a, string why) { var r = await s.Do([a]); Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why) && p.Done.Count == 0, $"{a}: {r.Text} {string.Join(' ', p.Done.Keys)}"); }
+        foreach (var isSaid in new[] { false, true })
+        {
+            await never(new("click", id: id("Subscribe"), harmless: isSaid), "\"Subscribe\" spends money");
+            foreach (var t in new[] { "on", "true", "off" }) await never(new("set", t, id("Subscribe"), isSaid), "\"Subscribe\" spends money, so the user has to agree first. Set everything else, then call ask_user with the id of this control, and click it right after a yes");
+            await never(new("set", "Delete everything", id("Actions"), isSaid), "\"Delete everything\" deletes something");
+            await never(new("set", "delete everything ", id("Actions"), isSaid), "deletes something");
+        }
+        // Only a whole name chooses, because only that was judged.
+        var r = await s.Do([new("set", "Del", id("Actions"), true)]);
+        Expect(r.Failed && r.Text.Contains("no option \"Del\"") && r.Text.Contains("Delete everything") && p.Done.Count == 0, r.Text);
+        await never(new("key", "down", id("Actions")), "possibly");
+        r = await s.Do([new("set", "Rename", id("Actions")), new("set", "on", id("Newest first")), new("set", "on", id("Newest first"))]);
+        Expect(!r.Failed && p.Done.GetValueOrDefault("Rename") == 1 && p.Done.GetValueOrDefault("Newest first") == 1, r.Text);
+        p.Done.Clear();
+        // With a yes it is done, and only what was asked about.
+        says = true;
+        var delete = new Act("set", "Delete everything", id("Actions"));
+        Expect((await s.AskUser("Delete everything there is?", null, delete)).Yes == true && asked[^1].Contains("chooses “Delete everything” from “Actions” in pad.example"), string.Join(" / ", asked));
+        Expect(!(await s.Do([delete])).Failed && p.Done.GetValueOrDefault("Delete everything") == 1);
+        p.Done.Clear();
+        Expect((await s.AskUser("Subscribe?", id("Subscribe"))).Yes == true);
+        Expect(!(await s.Do([new("click", id: id("Subscribe"))])).Failed && p.Done.GetValueOrDefault("Subscribe") == 1);
+        p.Done.Clear();
+        await never(new("set", "off", id("Subscribe")), "Subscribe");
+        Expect((await s.AskUser("Subscribe?", null, new("set", "off", id("Subscribe")))).Yes == true && asked[^1].Contains("presses “Subscribe” to set it to “off” in pad.example"), string.Join(" / ", asked));
+    });
+    /// <summary>Between the look and the key the page can become another one, and it may say nothing of what has the keyboard.</summary>
+    [Fact] public void ReturnIsForWhatWasJudged() => Loop.Run(async () =>
+    {
+        const string page = "<page title='Pad'><form><input label='Town'/><button>Find</button></form></page>";
+        var pass = new Pass();
+        pass.Begin();
+        pass.Hands(true);
+        var s = await BrowserSurface.Open(U("https://pad.example/"), browser, pass: pass);
+        s.Accept("pad.example", false);
+        browser.Put(browser.Last, "https://pad.example/", page);
+        var p = browser.Last;
+        var town = Find((await s.Read()).Text, "Town");
+        foreach (var a in new Act[] { new("key", "return", town), new("type", "Rome\n", town) })
+        {
+            p.Shows = page;
+            await s.Read();
+            Expect((await s.About(a))?.Submits == "Find");
+            p.Shows = page.Replace("Find", "Place order");
+            await Task.Delay(200);
+            Expect(await s.Do(a) is { } no && no.Contains("what Return would press here changed") && p.Done.Count == 0, string.Join(' ', p.Done.Keys));
+        }
+        p.Shows = page;
+        browser.IsSilent = true;
+        foreach (var a in new Act[] { new("key", "return"), new("key", "space"), new("type", "x") })
+        {
+            p.Keyboard = null;
+            await Task.Delay(200);
+            await s.About(a);
+            Expect(await s.Do(a) is { } no && no.Contains("nobody can say what has the keyboard") && p.Done.Count == 0 && !browser.Typed.Contains(a.Text!), a.Described);
+        }
+        await s.About(new("key", "tab"));
+        Expect(await s.Do(new("key", "tab")) is null);
     });
     /// <summary>In the field of a question that the page asks, Return is its OK.</summary>
     [Fact] public void ReturnAnswersAQuestion() => Loop.Run(async () =>

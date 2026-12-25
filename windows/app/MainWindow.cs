@@ -61,8 +61,15 @@ internal sealed class MainWindow : Window
         Closing += (_, e) => { if (!Dispatcher.HasShutdownStarted) { e.Cancel = true; Hide(); } };
         IsVisibleChanged += (_, _) => { if (!IsVisible) { places.Forget(); foreach (var r in rows.Values) r.View.Forget(); } };
         // What was over it a moment ago may have got the first click of two.
-        Activated += (_, _) => { places.Forget(); places.Settle(body); };
+        Activated += (_, _) => Anew();
+        // Any program can move a window under the mouse, or make it larger, and so can the user between two clicks.
+        LocationChanged += (_, _) => Anew();
+        SizeChanged += (_, _) => Anew();
+        // Lists and fields inside of it scroll too, and that moves nothing.
+        scroll.ScrollChanged += (_, e) => { if (e.OriginalSource == scroll && (e.VerticalChange != 0 || e.HorizontalChange != 0)) Anew(); };
     }
+    /// <summary>Every yes in it waits again.</summary>
+    private void Anew() { if (!IsVisible) return; places.Forget(); places.Settle(body); }
     public void Colour()
     {
         // Without the material, the ground of the window is the one beside the list.
@@ -87,8 +94,7 @@ internal sealed class MainWindow : Window
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
         // Windows doesn't always let it come to the front, but it is new to the eye all the same.
-        places.Forget();
-        places.Settle(body);
+        Anew();
     }
     /// <summary>Something has changed.</summary>
     public void Draw(bool always = false)

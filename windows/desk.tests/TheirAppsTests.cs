@@ -1,0 +1,92 @@
+using System.Diagnostics;
+using Understudy.Windows;
+
+namespace Understudy.Tests;
+
+/// <summary>Programs that come with Windows. In the Notepad and the File Explorer of Windows 11, empty panes say that they have the keyboard as well, and only one thing does.</summary>
+public class TheirAppsTests : Real
+{
+    private static Session In(AppSurface a) { var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(false)); s.Add(a); return s; }
+    private static async Task<Node?> Keyboard(RealApp a) => (await a.Look()).SelectMany(n => n.All()).Where(n => n.HasKeyboard).ToList() is [var one] ? one : null;
+    private static async Task Keep(AppSurface a, string name) { try { Shots.Keep($"{name}.txt", System.Text.Encoding.UTF8.GetBytes((await a.Read()).Text)); Shots.Keep($"{name}.png", (await a.Shoot()).Bytes); } catch (Exception e) when (e is Failure or Quit) { } }
+    private static void End(string program) { foreach (var p in Process.GetProcessesByName(program)) using (p) try { p.Kill(); p.WaitForExit(3000); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } }
+
+    [Fact] public void TypesAtTheCursorInNotepad() => Go(async () =>
+    {
+        End("notepad");
+        await Programs.Read();
+        Rules.Apps = Programs;
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string[] files() => Directory.Exists(documents) ? Directory.GetFiles(documents) : [];
+        var before = files();
+        var pass = Begun();
+        var real = (RealApp)await Desktop.Work(Programs.Find("Notepad")!.Path, [], pass, false, default);
+        var app = new AppSurface(real, pass);
+        var s = In(app);
+        try
+        {
+            Expect(await Until(async () => (await app.Read()).Text.Contains("field \"Text"), 15), (await app.Read()).Text);
+            Expect(await Until(async () => await Keyboard(real) is { Name: var name } && name.StartsWith("Text", StringComparison.Ordinal)), $"{(await Keyboard(real))?.Name}");
+            var r = await s.Do([new("type", "hello there\nand on")]);
+            Expect(!r.Failed && (await app.Read()).Text is var t && t.Contains("hello there") && t.Contains("and on"), $"{r.Text}\n{(await app.Read()).Text}");
+            // Saving asks where to, and goes no further.
+            r = await s.Do([new("key", "ctrl+s")]);
+            Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("File name"), 15), $"{r.Text}\n{(await app.Read()).Text}");
+            await Keep(app, "notepad-saves");
+            var save = await app.About(new("key", "return"));
+            Expect(save is { IsInDialog: true } && save.Submits?.Contains("Save") == true, $"{save}");
+            r = await s.Do([new("key", "escape")]);
+            Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("File name")), $"{r.Text}\n{(await app.Read()).Text}");
+            // Nothing of it stays, also not for the next start.
+            r = await s.Do([new("key", "ctrl+a"), new("key", "backspace")]);
+            Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("hello")), $"{r.Text}\n{(await app.Read()).Text}");
+            Expect(files().SequenceEqual(before), string.Join(' ', files().Except(before)));
+        }
+        finally { await Keep(app, "notepad"); await s.Close(); End("notepad"); }
+    });
+    [Fact] public void GoesThroughAFolder() => Go(async () =>
+    {
+        await Programs.Read();
+        Rules.Apps = Programs;
+        var name = $"us folder {Guid.NewGuid():N}";
+        var folder = Path.Combine(Path.GetTempPath(), name);
+        Directory.CreateDirectory(folder);
+        string[] files = ["first of two.txt", "second of two.txt"];
+        foreach (var f in files) File.WriteAllText(Path.Combine(folder, f), "x");
+        bool isIt(global::Windows.Win32.Foundation.HWND h) => Win.IsProper(h) && Win.Title(h).Contains(name);
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        Process.Start(new ProcessStartInfo(explorer, [folder]))?.Dispose();
+        var pass = Begun();
+        AppSurface? app = null;
+        try
+        {
+            Expect(await Until(() => Task.FromResult(Win.All().Any(isIt)), 20), string.Join(", ", Win.All().Where(Win.IsProper).Select(Win.Title)));
+            var real = (RealApp)await Desktop.Work(explorer, [], pass, false, default);
+            app = new AppSurface(real, pass);
+            var s = In(app);
+            Expect(await Until(async () => (await app.Read()).Text is var t && t.Contains("first of two") && t.Contains("second of two"), 15), (await app.Read()).Text);
+            var r = await s.Do([new("key", "down")]);
+            Expect(!r.Failed, r.Text);
+            async Task<Control?> has() => await app.About(new("key", "return"));
+            Expect(await Until(async () => await has() is { Role: "row" } c && c.Name.Contains("of two")), $"{await has()}\n{(await app.Read()).Text}");
+            Expect(await Keyboard(real) is { Type: Node.ListItem }, $"{(await Keyboard(real))?.Name}");
+            // Return would open it and delete would throw it away, so both are about the file that is chosen.
+            var chosen = (await has())!.Name;
+            r = await s.Do([new("key", "delete", harmless: true)]);
+            Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains("deletes something"), r.Text);
+            r = await s.Do([new("key", "return")]);
+            Expect(r.Failed && r.Text.Contains("NOT DONE"), $"{chosen}: {r.Text}");
+            Expect(files.All(f => File.Exists(Path.Combine(folder, f))));
+            r = await s.Do([new("key", chosen.StartsWith("first", StringComparison.Ordinal) ? "down" : "up")]);
+            Expect(!r.Failed && await Until(async () => await has() is { Role: "row" } c && c.Name.Contains("of two") && c.Name != chosen), $"{chosen}, {await has()}: {r.Text}");
+            await Keep(app, "folder");
+            await s.Close();
+        }
+        finally
+        {
+            foreach (var h in Win.All().Where(isIt)) Win.AskToClose(h);
+            await Until(() => Task.FromResult(!Win.All().Any(isIt)));
+            Directory.Delete(folder, true);
+        }
+    });
+}

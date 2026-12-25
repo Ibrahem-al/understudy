@@ -46,6 +46,10 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
     public bool? Scrolls { get; set; } = true;
     /// <summary>New windows don't come to the front.</summary>
     public bool OpensBehind { get; set; }
+    /// <summary>It doesn't say what has the keyboard when that is no field or button.</summary>
+    public bool IsSilent { get; set; }
+    /// <summary>It says nothing of a form without a name and of boxes that are only there for the looks, as Chrome and Edge do.</summary>
+    public bool HidesForms { get; set; }
     public List<string> Log { get; } = [];
     /// <summary>The addresses of pages that were looked into.</summary>
     public List<string> Read { get; } = [];
@@ -116,7 +120,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             if (b.On(tab) is not { } p || b.Shown.GetValueOrDefault(p.Window) != p.Id) return Task.FromResult<List<Node>>([]);
             b.Read.Add(p.Address);
             var y = -p.Scrolled;
-            var root = new Node { Key = $"{p.Id}.{p.Load}", Type = Node.Document, Value = p.Address, Name = b.Title(p), Rect = new(0, 0, 1000, 800) };
+            var root = new Node { Key = $"{p.Id}.{p.Load}", Type = Node.Document, Value = p.Address, Name = b.Title(p), Rect = new(0, 0, 1000, 800), HasKeyboard = p.Keyboard == null && !b.IsSilent };
             void walk(XNode x, Node into, string path, bool isInline)
             {
                 if (x is XText t) { if (t.Value.Trim() != "") into.Add(new Node { Key = root.Key + path, Type = Node.Text, Name = t.Value.Trim(), Rect = Next(isInline) }); return; }
@@ -124,21 +128,29 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
                 string? at(string k) => (string?)e.Attribute(k);
                 var key = root.Key + path + e.Name.LocalName + at("id");
                 var name = at("label") ?? e.Value.Trim();
-                Node made(int type, Can can = Can.None, string aria = "", string? value = null, string? url = null, bool secret = false, double height = 18) => new()
+                Node made(int type, Can can = Can.None, string aria = "", string? value = null, string? url = null, bool secret = false, double height = 18, bool? isOn = null) => new()
                 {
-                    Key = key, Type = type, Can = can, Aria = aria, Name = name, Value = value, Url = url, IsPassword = secret, Id = at("id") ?? "", Handle = e, HasKeyboard = p.Keyboard == key, IsEnabled = at("disabled") == null, Rect = Next(isInline) with { Height = height, Width = at("size") is { } s ? double.Parse(s) : 120 },
+                    Key = key, Type = type, Can = can, Aria = aria, Name = name, Value = value, Url = url, IsPassword = secret, IsOn = isOn, Id = at("id") ?? "", Handle = e, HasKeyboard = p.Keyboard == key, IsEnabled = at("disabled") == null, Rect = Next(isInline) with { Height = height, Width = at("size") is { } s ? double.Parse(s) : 120 },
                 };
                 switch (e.Name.LocalName)
                 {
                     case "a": into.Add(made(Node.Link, Can.Press, url: new Uri(new Uri(p.Address), at("href")!).AbsoluteUri)); return;
-                    case "button": into.Add(made(Node.Button, Can.Press)); return;
+                    // One with "on" stays down once it is pressed.
+                    case "button": into.Add(at("on") == null ? made(Node.Button, Can.Press) : made(Node.Button, Can.Press | Can.Toggle, isOn: p.Values.GetValueOrDefault(key, at("on")!) == "1")); return;
                     case "input": into.Add(made(Node.Edit, Can.Write, value: p.Values.GetValueOrDefault(key, ""), secret: at("type") == "password")); return;
-                    // Its list can't be read, as in Firefox.
-                    case "select": into.Add(made(Node.ComboBox, Can.Open, value: p.Values.GetValueOrDefault(key, at("options")!.Split(',')[0]))); return;
+                    // Its list can't be read, as in Firefox, unless it "tells".
+                    case "select":
+                    {
+                        var list = made(Node.ComboBox, Can.Open, value: p.Values.GetValueOrDefault(key, at("options")!.Split(',')[0]));
+                        if (at("tells") != null) foreach (var o in at("options")!.Split(',')) list.Add(new Node { Key = $"{key}={o}", Type = Node.ListItem, Name = o, Can = Can.Select, Handle = e });
+                        into.Add(list);
+                        return;
+                    }
                     case "textarea": into.Add(made(Node.Edit, Can.Write, value: p.Values.GetValueOrDefault(key, ""), height: 200)); return;
                     case "h1": { var h = new Node { Key = key, Type = Node.Text, Aria = "heading", Name = name, Rect = Next(false) }; into.Add(new Node { Key = key + "g", Type = Node.Group, Aria = "heading", Rect = h.Rect }.Add(new Node { Key = key, Type = Node.Text, Name = name, Rect = h.Rect })); return; }
                     default:
                     {
+                        if (b.HidesForms && name != "" && at("label") == null && e.Name.LocalName is "form" or "div" or "p" or "label") { var k = 0; foreach (var c in e.Nodes()) walk(c, into, $"{path}/{k++}", k > 1); return; }
                         var g = new Node { Key = key, Type = Node.Group, Aria = e.Name.LocalName switch { "form" => "form", "li" => "listitem", "dialog" => "dialog", _ => "paragraph" }, IsDialog = e.Name.LocalName == "dialog", Rect = new(0, y, 1000, 20) };
                         into.Add(g);
                         var i = 0;
@@ -171,11 +183,18 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             if (n.Type == Node.Link) { if ((string?)e.Attribute("target") == "_blank") b.Add(n.Url!, p.Window); else b.Go(p, n.Url!); return Task.FromResult(true); }
             if (n.Type != Node.Button) return Task.FromResult(false);
             var what = (string?)e.Attribute("does") ?? n.Name;
+            if (n.IsOn is { } on) p.Values[n.Key] = on ? "0" : "1";
             if ((string?)e.Attribute("opens") is { } o) { b.Add(new Uri(new Uri(p.Address), o).AbsoluteUri, p.Window); return Task.FromResult(true); }
             if ((string?)e.Attribute("asks") is { } q) p.Asks = (q, what); else p.Done[what] = p.Done.GetValueOrDefault(what) + 1;
             return Task.FromResult(true);
         }
-        public Task<bool> Select(Node n) => Task.FromResult(false);
+        public Task<bool> Select(Node n)
+        {
+            if (n.Type != Node.ListItem) return Task.FromResult(false);
+            P.Values[n.Key[..^(n.Name.Length + 1)]] = n.Name;
+            P.Done[n.Name] = P.Done.GetValueOrDefault(n.Name) + 1;
+            return Task.FromResult(true);
+        }
         public Task<bool> Open(Node n, bool isOpen) => Task.FromResult(false);
         public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write) || (n.Handle as XElement)?.Attribute("keys") != null) return Task.FromResult(false); P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
         public Task<bool> Focus(Node n) { P.Keyboard = n.Key; return Task.FromResult(true); }

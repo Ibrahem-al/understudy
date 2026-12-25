@@ -7,7 +7,7 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 285 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 293 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
@@ -16,14 +16,19 @@ Not taken over from the Mac's tests:
 - Voice, and beginning to think before a spoken sentence is over.
 - Safari's menus, and the pages of search results that are read out of sight.
 
-Two things are stricter than on the Mac, because Windows says less: a key without a number goes only to what had the keyboard when it was judged, and a tab that comes up right after a step counts as the step's only when it
-leads where the link leads, or when the user has pressed nothing themselves.
+Some things are stricter than on the Mac, partly because Windows says less:
+
+- A key without a number goes only to what had the keyboard when it was judged. When a page doesn't say what has it, nothing is pressed.
+- A tab that comes up right after a step counts as the step's only when it leads where the link leads, or when the user has pressed nothing themselves.
+- What is set counts as pressed when it is a button that stays down, and in a list the entry that is chosen counts, by its whole name. Letters and arrows in a closed list need somebody who says that they are harmless.
+- Right before a step, what it is about and what Return would press there are compared once more with what was judged.
+- A button that is still disabled counts for Return when the step itself fills in the field.
 
 ## 2. Reading and using windows
 
 There: UI Automation for apps and for pages in Edge, Chrome and Firefox, real input for what has no other way, programs by their names in the Start menu, volume and playing, and hidden pages in a WebView2 of their own.
 
-Tried in GitHub Actions, on Windows Server 2025 (x64) and Windows 11 (ARM), with real windows: a practice app (WPF) and a practice site on the same machine. `look` writes down what UI Automation says about a window; that is
+Tried in GitHub Actions, on Windows Server 2025 (x64) and Windows 11 (ARM), with real windows: a practice app (WPF), a practice site on the same machine, and the Notepad and the File Explorer of Windows itself. `look` writes down what UI Automation says about a window; that is
 where the names of the browsers' own buttons and pages come from.
 
 What Windows made different from the Mac:
@@ -32,7 +37,9 @@ What Windows made different from the Mac:
 - In Edge and Chrome, rich text fields take a value without telling the page. They are typed into.
 - Chrome sometimes shows screen readers no button to go back and none to load the page again, though nothing else has changed. Then going back is done with Alt+Left, and a tab without a page counts as loading.
 - On a slow machine Firefox, just started, shows screen readers what has changed only many seconds later.
-- Firefox calls everything pressable that lies in something pressable, and doesn't say what a closed list offers.
+- Firefox calls everything pressable that lies in something pressable, and doesn't say what a list offers, open or closed. The model has to vouch for a choice there.
+- Edge and Chrome tell screen readers nothing of a form without a name, and none of the three says much of a plain box. So on a page any button near the field that needs a yes counts for Return, and a password near it makes Return a way to sign in.
+- In the Notepad and the File Explorer of Windows 11, several empty panes say that they have the keyboard. Windows is asked which one really has it, and only that one counts.
 - Windows doesn't say which button Return presses in a window. So any button around the field that needs a yes counts, and the question says that Return may press it. That asks more often than on the Mac, for example when "Delete" stands beside "Add".
 - A window's place has an edge that one doesn't see. Places are counted from the edge that one does see, as in the picture.
 - The model gets pictures that are at most 1280 pixels wide. The places it names are turned back into places in the window before anything is judged or clicked.

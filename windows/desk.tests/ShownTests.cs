@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using Understudy.Shown;
 using Understudy.Windows;
 using Windows.Win32;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Understudy.Tests;
 
@@ -218,7 +219,7 @@ public class ShownTests : Real
     {
         Dress(true);
         IReadOnlyList<Card> asks = [ask, ask with { Text = "Delete the page “Old tents”?", Buttons = [new("Allow", new(Tap.Yes, 2), true), new("Don’t allow", new(Tap.No, 2))] }];
-        var w = new MainWindow { Make = _ => new("Things need you") { Asks = asks, Parts = [new("Now", [Pages.Line(new(1, "find a table for four", "paused", JobState.Paused, true))])] } };
+        var w = new MainWindow { Make = _ => new("Things need you") { Asks = asks, Parts = [new("Now", [Pages.Line(new(1, "find a table for four", "paused", JobState.Paused, true)), .. Enumerable.Range(2, 14).Select(i => Pages.Line(new(i, $"compare tent number {i}", "reading a page", JobState.Working, true)))])] } };
         var other = new Window { Title = "Other", Width = 300, Height = 200, Left = 20, Top = 500 };
         List<Knob> all() => [.. YesPlaces.Knobs(w).Where(k => k.IsYes)];
         async Task ready() => Expect(await Until(() => Task.FromResult(all().All(k => !k.IsWaiting)), 3), "they still wait");
@@ -243,9 +244,26 @@ public class ShownTests : Real
             Expect(await Until(() => Task.FromResult(!w.IsActive)));
             await Win.ComeForward(Win.H(new WindowInteropHelper(w).Handle));
             Expect(await Until(() => Task.FromResult(w.IsActive)) && all().All(k => k.IsWaiting), "it came to the front and works at once");
+            // Another program moves it or makes it larger, or it is scrolled: each time something else lies under the mouse.
+            var h = Win.H(new WindowInteropHelper(w).Handle);
+            var f = Win.Frame(h);
+            var list = Inside<ScrollViewer>(w).First();
+            foreach (var (how, what) in new (string, Action)[]
+            {
+                ("moved", () => PInvoke.SetWindowPos(h, default, (int)f.X + 60, (int)f.Y + 30, 0, 0, SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE)),
+                ("made smaller", () => PInvoke.SetWindowPos(h, default, 0, 0, (int)f.Width - 80, (int)(450 * Scale(w)), SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE)),
+                ("scrolled", () => list.ScrollToVerticalOffset(12)),
+            })
+            {
+                await ready();
+                what();
+                Expect(await Until(() => Task.FromResult(all().All(k => k.IsWaiting)), 0.6), $"it was {how} and works at once");
+            }
+            Expect(list.VerticalOffset > 0, "there was nothing to scroll");
         }
         finally { other.Close(); w.Hide(); }
     });
+    private static IEnumerable<T> Inside<T>(DependencyObject o) where T : DependencyObject => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o)).Select(i => VisualTreeHelper.GetChild(o, i)).SelectMany(c => c is T t ? [t] : Inside<T>(c));
     private static readonly List<TaskLine> lines = [new(1, "find a table for four on Friday evening", "reading a page", JobState.Working, true), new(2, "compare the three tents", "waiting for your answer", JobState.Asking, true), new(3, "export the race track as a file", "Claude, for Roblox Studio on your screen: next in line", JobState.Waiting, false, false, true, true), new(4, "write to the hiking club", "number 2 in line", JobState.Paused, true, true, false, true)];
     [Fact] public void TheBox() => Shown(async () =>
     {

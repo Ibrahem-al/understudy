@@ -250,6 +250,6 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
         bool isIn(Agent a) { try { return Now(a) is { } p && Works(p); } catch (Exception e) when (e is Failure or IOException or UnauthorizedAccessException) { return false; } }
         var all = All().Where(a => a.IsHere).ToLookup(isIn, a => a.Name);
         if (all[true].Any()) Line("ok", "Agents", string.Join(", ", all[true]));
-        if (all[false].Any()) Line("later", "Agents", $"not connected: {string.Join(", ", all[false])}. Run: windows\\setup.ps1 -Agents");
+        if (all[false].Any()) Line("later", "Agents", $"not connected: {string.Join(", ", all[false])}. Run: {Home.Setup} -Agents");
     }
 }

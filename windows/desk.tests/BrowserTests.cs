@@ -44,7 +44,9 @@ public class BrowserTests : Real
         Expect(await web.Says("name is Grüße, 你好"), await web.Text());
         Expect(await web.On("set", "Agree", "checkbox", "on") is var agreed && agreed == null, agreed);
         Expect(await web.Says("agree true"), await web.Text());
-        Expect(await web.On("set", "Colour", "select", "Blue") is var chosen && chosen == null, chosen);
+        // Firefox doesn't say what is in the list, so somebody has to vouch for what is chosen there.
+        if (file == "firefox.exe") Expect(await web.On("set", "Colour", "select", "Blue") is { } unread && unread.Contains("doesn't say what") && !(await web.Text()).Contains("colour Blue"), await web.Text());
+        Expect(await web.Do("do", "set", "id", await web.Id("Colour", "select"), "text", "Blue", "harmless", true) is var chosen && chosen == null, chosen);
         Expect(await web.Says("colour Blue"), await web.Text());
         Expect(await web.Click("Large", "radio") is var large && large == null, large);
         Expect(await web.Says("size large"), await web.Text());
@@ -77,6 +79,20 @@ public class BrowserTests : Real
         Expect(await web.Says("kept"), await web.Text());
         await Keep(s, file, "page");
     }));
+    /// <summary>Chrome and Edge tell nobody of a form without a name, and Firefox says nothing of a plain box.</summary>
+    [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
+    public void NothingIsPressedUnasked(string file) => Go(() => Open(file, async (b, web, s, pass) =>
+    {
+        await Switches(web, isList: file != "firefox.exe");
+        Expect(await web.Do("do", "goto", "text", "https://practice.example/cart") is var to && to == null, to);
+        s.Accept("practice.example", false);
+        await s.Settle();
+        Expect(await web.Says("Voucher"), await web.Text());
+        foreach (var (field, button) in new[] { ("Coupon", "Place order"), ("Name again", "Delete project"), ("Voucher", "Buy now") })
+            Expect((await s.About(new("key", "return", await web.Id(field, "field"))))?.Submits == button, $"{field}: {await s.About(new("key", "return", await web.Id(field, "field")))}");
+        // Return in there would sign in.
+        foreach (var a in new Act[] { new("key", "return"), new("type", "ada\n") }) Expect((await s.About(a with { Id = await web.Id("Username", "field") }))?.Secret == true, a.Kind);
+    }, "/switches"));
     /// <summary>Chrome sometimes shows screen readers no button to go back and none to load the page again, on the same PC as before.</summary>
     [WebFact] public void DoesWithoutChromesButtons()
     {

@@ -22,6 +22,7 @@ $ProgressPreference = 'SilentlyContinue' # with it, Windows PowerShell downloads
 $PSNativeCommandUseErrorActionPreference = $false
 
 $Here = $PSScriptRoot
+$Again = 'powershell -ExecutionPolicy Bypass -File windows\setup.ps1' # the whole line, because a Windows that nobody has changed starts no script by its name alone
 $Repo = Split-Path -LiteralPath $Here
 $IsTest = [bool]($env:UNDERSTUDY_HOME -or $env:UNDERSTUDY_APPS) # then nothing outside these two folders is touched
 $Local = [Environment]::GetFolderPath('LocalApplicationData')
@@ -113,12 +114,12 @@ function Show-Check {
     Write-Line off Voice 'not on Windows yet'
 
     Write-Host "`nInstalled"
-    if (-not (Test-There $Target)) { Write-Line later Understudy 'not yet. Run: windows\setup.ps1'; return }
-    if (-not (Test-Ours $Program) -or -not (Test-Ours $App)) { Write-Line missing Understudy "$Target isn't complete. Run windows\setup.ps1 again"; return }
+    if (-not (Test-There $Target)) { Write-Line later Understudy "not yet. Run: $Again"; return }
+    if (-not (Test-Ours $Program) -or -not (Test-Ours $App)) { Write-Line missing Understudy "$Target isn't complete. Run again: $Again"; return }
     Write-Line ok Understudy "$Target, version $([Diagnostics.FileVersionInfo]::GetVersionInfo($App).FileVersion)"
     if ($IsTest) { Write-Line off Command 'a test copy has none' }
     elseif (Test-InPath) { Write-Line ok Command "understudy$(if (-not (@($env:Path -split ';') | Where-Object { Test-Entry $_ })) { '. Windows that are open already only know it after a restart' })" }
-    else { Write-Line later Command 'not in your PATH. Run windows\setup.ps1 again' }
+    else { Write-Line later Command "not in your PATH. Run again: $Again" }
     if (Test-Program ping) { Write-Line ok Running 'yes' } else { Write-Line you Running 'no. Open Understudy from the Start menu' }
     if (Get-WebView) { Write-Line ok 'Hidden pages' 'WebView2 is there' } else { Write-Line missing 'Hidden pages' 'agents need the Microsoft Edge WebView2 Runtime for them. It comes with Windows 11 and can be installed again: https://developer.microsoft.com/microsoft-edge/webview2' }
     & $Program agents --check | ForEach-Object { Write-Host $_ }
@@ -127,7 +128,7 @@ function Show-Check {
     if ($IsTest) { Write-Line you 'API key' "not looked at, because this is a test copy" }
     else {
         if (Test-Program has-key) { Write-Line ok 'API key' 'in the Windows Credential Manager' }
-        else { Write-Line you 'API key' 'open Understudy, then Settings, and paste it there. You make one at https://platform.claude.com. Without it only sites and apps open by name' }
+        else { Write-Line you 'API key' 'open Understudy, then Settings, and paste it there. You make one at https://platform.claude.com. Without it Understudy only opens sites and apps by name, closes tabs, and sets the volume' }
     }
 }
 
@@ -260,7 +261,7 @@ function Install-All {
     & $Program start
     if ($LASTEXITCODE -ne 0) { Write-Host "It doesn't answer yet. Open Understudy from the Start menu." } else { Write-Host 'It runs: its sign is beside the clock, and Ctrl+Alt+Space opens the box.' }
     if (-not (Test-Program has-key)) { Write-Host 'Now it needs your Anthropic API key: open Understudy from the Start menu, then Settings.' }
-    Write-Host 'Connect your agents: windows\setup.ps1 -Agents. What else is left: windows\setup.ps1 -Check'
+    Write-Host "Connect your agents:  $Again -Agents`nWhat else is left:    $Again -Check"
 }
 
 # --- Uninstall
@@ -284,7 +285,7 @@ function Uninstall-All {
             if ((Read-Host 'Go on? [y/N]') -notlike 'y*') { Stop-Setup 'nothing was removed.' }
             Write-Host 'Your own things are: settings, the list of your tasks, and your API key in the Windows Credential Manager.'
             $all = (Read-Host "Delete those too? This can't be undone. [y/N]") -like 'y*'
-        } else { Write-Host 'Your settings, tasks and API key stay. To delete them too: windows\setup.ps1 -Uninstall -Everything' }
+        } else { Write-Host "Your settings, tasks and API key stay. To delete them too: $Again -Uninstall -Everything" }
     }
     Stop-App 'Stop its tasks first.'
     if (Test-Ours $Program) { & $Program agents --remove --skills (Join-Path $Repo 'skills') | ForEach-Object { Write-Host $_ } }
@@ -332,8 +333,8 @@ function Uninstall-All {
 
 if ($Help) { Get-Content -LiteralPath $PSCommandPath -TotalCount 12 | ForEach-Object { $_ -replace '^# ?', '' }; exit 0 }
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { Stop-Setup 'this is for Windows. For a Mac see mac/setup.sh.' }
-if (@($Check, $Build, $Agents, $Uninstall | Where-Object { $_ }).Count -gt 1) { Stop-Setup 'only one of -Check, -Build, -Agents and -Uninstall at a time. See: windows\setup.ps1 -Help' }
-if ($Remove -and -not $Agents) { Stop-Setup '-Remove only goes with -Agents. To remove Understudy: windows\setup.ps1 -Uninstall' }
+if (@($Check, $Build, $Agents, $Uninstall | Where-Object { $_ }).Count -gt 1) { Stop-Setup "only one of -Check, -Build, -Agents and -Uninstall at a time. See: $Again -Help" }
+if ($Remove -and -not $Agents) { Stop-Setup "-Remove only goes with -Agents. To remove Understudy: $Again -Uninstall" }
 if (($Everything -or $Keep) -and -not $Uninstall) { Stop-Setup '-Everything and -Keep only go with -Uninstall.' }
 if ($Everything -and $Keep) { Stop-Setup 'use either -Everything or -Keep.' }
 if ($NoVoice -and ($Agents -or $Uninstall)) { Stop-Setup '-NoVoice only goes with -Check, -Build or alone.' }
@@ -360,7 +361,7 @@ try {
     if ($Check) { Show-Check; exit [int]$script:Missing }
     elseif ($Build) { Assert-CanBuild; Build-All; Write-Host "`nBuilt: $Out" }
     elseif ($Agents) {
-        if (-not (Test-Ours $Program)) { Stop-Setup "Understudy isn't installed yet. Run windows\setup.ps1 first." }
+        if (-not (Test-Ours $Program)) { Stop-Setup "Understudy isn't installed yet. First run: $Again" }
         $more = @(if ($Remove) { '--remove' })
         & $Program agents @more --skills (Join-Path $Repo 'skills')
         exit $LASTEXITCODE

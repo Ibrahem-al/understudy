@@ -141,6 +141,11 @@ public class HiddenTests : Real
         }
         finally { await p.Close(); }
     });
+    [WebFact] public void SettingPressesNothingUnasked() => OnWindows(async () =>
+    {
+        var (p, web) = await Open("/switches");
+        try { await Switches(web, isHidden: true); } finally { await p.Close(); }
+    });
     /// <summary>What is in a message field is read, also where a page has made its own, so that the question comes once and after the typing.</summary>
     [WebFact] public void AMessageIsTypedBeforeItIsAskedAbout() => OnWindows(async () =>
     {

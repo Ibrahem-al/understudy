@@ -50,6 +50,60 @@ public abstract class Real : Checks
             await Task.Delay(800);
         }
     }
+    /// <summary>The page "/switches", in whatever shows it. Nothing on it that needs a yes is done without one, whatever a step says of itself, and Return counts as much as the strictest button beside the field.</summary>
+    /// <param name="isList">Whether the browser says what is in a list.</param>
+    /// <param name="isHidden">On a page out of sight only fields, lists and boxes to tick are set, and a button is clicked.</param>
+    internal async Task Switches(Web web, bool isList = true, bool isHidden = false)
+    {
+        var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(false));
+        s.Add(web.Surface);
+        Expect(await web.Says("Nothing yet"), await web.Text());
+        async Task never(Act a, string why)
+        {
+            var r = await s.Do([a]);
+            Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why), $"{a.Described}: {r.Text}");
+            await Task.Delay(100);
+            Expect((await web.Text()).Contains("Nothing yet"), $"{a.Described}: {await web.Text()}");
+        }
+        int subscribe = await web.Id("Subscribe", "button"), order = await web.Id("Order now", "button"), actions = await web.Id("Actions", "select"), newest = await web.Id("Newest first", "button");
+        foreach (var t in new[] { "on", "true", "off" }) await never(new("set", t, subscribe, true), "\"Subscribe\" spends money");
+        await never(new("set", "Rename", order, true), "\"Order now\" spends money");
+        await never(new("set", "Delete everything", actions, true), "\"Delete everything\" deletes something");
+        // Every field with its two buttons.
+        var text = await web.Text();
+        var k = 0;
+        foreach (var (_, field, harmless, risky) in Site.Pairs) foreach (var isFirst in new[] { false, true }) foreach (var isForm in new[] { true, false })
+        {
+            var name = $"{field} {++k:00}";
+            var how = $"{name} with {(isFirst ? $"{risky}, {harmless}" : $"{harmless}, {risky}")} {(isForm ? "in a form" : "in no form")}";
+            var id = await web.Id(name, "field");
+            var at = text.IndexOf(name, StringComparison.Ordinal);
+            var m = Rx.Make($@"\[(\d+) button ""{risky}""").Match(text[Math.Max(0, at)..]);
+            if (at < 0 || !m.Success) { Fail($"{how}: it isn't there in\n{text}"); continue; }
+            Verdict judged(Act a, Control? c) => Rules.Judge(a, c, false, false, "practice.example");
+            var click = new Act("click", id: int.Parse(m.Groups[1].Value));
+            var wanted = judged(click, await web.Surface.About(click));
+            foreach (var a in new Act[] { new("key", "return", id), new("type", "2\n", id) })
+            {
+                var c = await web.Surface.About(a);
+                var v = judged(a, c);
+                Expect(wanted.Is != Is.Fine && v.Or(wanted) == v && c?.Submits == risky, $"{how}: {a.Kind} is {v} because of {c?.Submits}, and a click is {wanted}");
+            }
+            if (risky == "Place order") await never(new("type", "2\n", id, true), "\"Place order\"");
+        }
+        // It only works once something is in the field, and then Return comes right after that.
+        var reason = await web.Id("Reason", "field");
+        Expect((await web.Surface.About(new("type", "x\n", reason)))?.Submits == "Delete it" && (await web.Surface.About(new("key", "return", reason)))?.Submits == null);
+        await never(new("type", "x\n", reason, true), "\"Delete it\"");
+        // What is harmless is set, and only once.
+        if (isHidden) Expect(await s.Do([new("set", "on", newest)]) is { Failed: true } instead && instead.Text.Contains("click it instead") && (await web.Text()).Contains("Nothing yet"));
+        Expect(await s.Do([isHidden ? new("click", id: newest) : new("set", "on", newest)]) is { Failed: false } && await web.Says("1: Newest first true"), await web.Text());
+        if (!isHidden) Expect(await s.Do([new("set", "on", newest)]) is { Failed: false });
+        await Task.Delay(300);
+        Expect((await web.Text()).Contains("1: Newest first true"), await web.Text());
+        if (isList) Expect(await s.Do([new("set", "Del", actions, true)]) is { Failed: true } no && no.Text.Contains("no option \"Del\"") && no.Text.Contains("Delete everything"));
+        Expect(await s.Do([new("set", "Rename", actions, true)]) is var chosen && !chosen.Failed && await web.Says("2: chose Rename"), $"{chosen.Text}\n{await web.Text()}");
+    }
     /// <summary>What a task of the user's own has that is at work before them.</summary>
     protected static Pass Begun(bool hands = true) { var p = new Pass(); p.Begin(); p.Hands(hands); return p; }
     protected static async Task<bool> Until(Func<Task<bool>> f, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if (await f()) return true; return false; }

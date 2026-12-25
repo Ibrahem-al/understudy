@@ -24,7 +24,7 @@ public sealed class Node
     /// <summary>On the screen, in its pixels.</summary>
     public Box Rect { get; set; }
     public bool IsEnabled { get; init; } = true;
-    public bool HasKeyboard { get; init; }
+    public bool HasKeyboard { get; set; }
     public bool IsSelected { get; init; }
     public bool IsPassword { get; init; }
     public bool IsReadOnly { get; init; }
@@ -78,6 +78,9 @@ public sealed class Reading(bool isPage)
     public Node? Same(Node n) => roots.SelectMany(r => r.All()).FirstOrDefault(x => x.Key == n.Key);
     /// <summary>What has the keyboard, as far as it was seen.</summary>
     public Node? Focused => roots.SelectMany(r => r.All()).LastOrDefault(n => n.HasKeyboard);
+    /// <summary>Leaves the keyboard only to the one that gets the keys. In some windows several things say that they have it, such as the empty panes around the text in Notepad and those in File Explorer.</summary>
+    /// <param name="key">What Windows says has it, wherever that is. Null when it doesn't say, and then what they say themselves has to do.</param>
+    public static void GiveKeyboard(IEnumerable<Node> roots, string? key) { if (key != null) foreach (var n in roots.SelectMany(r => r.All())) n.HasKeyboard = n.Key == key; }
 
     // MARK: Kinds
 
@@ -367,8 +370,8 @@ public sealed class Reading(bool isPage)
         if (n == null)
         {
             // Return may press a window's button even when nothing in it says that it has the keyboard.
-            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || Submits(w) is not ({ } main, var may)) return null;
-            return new Control(submits: main, around: TextOf(w, 1500)) { IsGuess = may };
+            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || TextOf(w, 1500) is var all && Submits(w, a, all, LanguageOf(w)) is not ({ } main, var may)) return null;
+            return new Control(submits: main, around: all, language: LanguageOf(w)) { IsGuess = may };
         }
         // The text on a button says less than the button.
         if (a.Kind.Contains("click")) for (var (p, k) = (n, 0); p != null && k < 6; p = p.Parent, k++) if (Role(p) is { } r && r != "window") { if (r != "row" || p == n) n = p; break; }
@@ -377,9 +380,10 @@ public sealed class Reading(bool isPage)
         var dialog = DialogOf(n);
         var isField = role == "field" || n.IsPassword;
         var words = string.Join(' ', label, n.Id, n.Help);
-        var (submits, isGuess) = isField || a.Kind is "type" or "key" ? Submits(n) : default;
-        var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && (a.Kind == "key" || a.Kind == "type" && Rules.IsLines(a.Text)) && FormOf(n) is { } f && f.All().Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
-            submits, isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", dialog != null, LanguageOf(n));
+        var (around, language) = (isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", LanguageOf(n));
+        var (submits, isGuess) = isField || a.Kind is "type" or "key" ? Submits(n, a, around, language) : default;
+        var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && (a.Kind == "key" || a.Kind == "type" && Rules.IsLines(a.Text)) && (FormOf(n)?.All() ?? (Rules.Searches(label) ? [] : Near(n))).Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
+            submits, around, dialog != null, language);
         return c with { IsGuess = isGuess, IsOld = marked == null || marked.Contains(n.Key) };
     }
     private static string LanguageOf(Node n) => new[] { n }.Concat(n.Up()).Select(p => p.Language).FirstOrDefault(l => l != "") ?? "";
@@ -391,44 +395,54 @@ public sealed class Reading(bool isPage)
     private static bool IsCard(string s) => Rx.Has(s, @"card.?(number|no\b)|\bcvv|\bcvc|\bcc-(number|csc|exp)|security.?code|\biban\b|routing.?number|account.?number|kartennummer|prüfziffer|num[eé]ro de carte|cryptogramme|n[uú]mero de (la )?tarjeta|n[uú]mero do cart|numero (della )?carta|kaartnummer|kortnummer|kontonummer|numer karty|číslo karty|kart numaras|номер карт|رقم البطاقة|מספר כרטיס|カード番号|卡号|卡號|카드 ?번호");
     private static bool IsMessage(string s) => Rx.Has(s, "message|comment|reply|post|chat|write|tweet|happening|e?mail|nachricht|kommentar|antwort|mensaje|comentario|respuesta|mensagem|comentário|messaggio|commento|risposta|bericht|reactie|besked|svar|meddelande|melding|viesti|komment|wiadomo|zpráv|správ|mesaj|yorum|üzenet|μήνυμα|σχόλι|сообщени|комментар|повідомлен|коментар|ответ|pesan|komentar|tin nhắn|bình luận|رسالة|تعليق|הודעה|תגובה|संदेश|टिप्पणी|ข้อความ|メッセージ|コメント|返信|消息|评论|評論|留言|訊息|메시지|댓글");
     private static Node? FormOf(Node n) => n.Up().FirstOrDefault(p => p.Aria is "form" or "search" || p.Aria is "dialog" or "alertdialog");
-    /// <summary>The button that Return would press here. Windows doesn't say which one that is, so of those that belong to it the one that does the most.</summary>
-    private (string? Name, bool IsGuess) Submits(Node n)
+    /// <summary>What stands on a page after a field and before it, as far as a short text goes. Chrome and Edge tell nobody of a form without a name, nor of a box that is only there for the looks, and so the button that
+    /// belongs to a field is only one of those near it.</summary>
+    private static List<Node> Near(Node n)
     {
-        IEnumerable<Node> buttons(Node p) => p.All().Where(x => x.Type is Node.Button or Node.SplitButton && x.IsEnabled && !IsWindowButton(x) && Label(x) != "");
-        Node? box = null;
+        List<Node> all = [], near = [];
+        void go(Node x) { all.Add(x); foreach (var c in x.Children) if (c.Type != Node.Document) go(c); }
+        go(n.Up().FirstOrDefault(p => p.Type == Node.Document) ?? n.Up().LastOrDefault() ?? n);
+        foreach (var step in new[] { 1, -1 })
+            for (int i = all.IndexOf(n) + step, length = 0; i >= 0 && i < all.Count && length <= 1500; i += step) { near.Add(all[i]); if (all[i].Children.Count == 0) length += all[i].Name.Length; }
+        return near;
+    }
+    /// <summary>The button that Return would press here. Windows doesn't say which one that is, so of those that belong to it the one that does the most.</summary>
+    private (string? Name, bool IsGuess) Submits(Node n, Act a, string around, string language)
+    {
+        // Many a button only works once there is something in the field, and this step puts something in it.
+        var fills = a.Kind is "type" or "set" && a.Text?.Any(x => !Rules.IsLines(x.ToString())) == true;
+        IEnumerable<string> some(IEnumerable<Node> all) => all.Where(x => x.Type is Node.Button or Node.SplitButton && (x.IsEnabled || fills) && !IsWindowButton(x)).Select(Label).Where(l => l != "");
+        List<string> buttons(Node p) => [.. some(p.All()).Take(40)];
         if (isPage)
         {
-            box = FormOf(n);
-            // Without a form it is the nearest box with a button in it.
-            if (box == null) foreach (var p in n.Up().Take(8)) { if (p.Type == Node.Document || TextOf(p, 1600).Length > 1500) break; if (buttons(p).Any()) { box = p; break; } }
+            if (FormOf(n) is { } form) return Rules.Strictest(buttons(form), around, language);
+            // Without one it can be any button near it. Return in a search is for the search, so there it is only the nearest box with a button in it, and what stands on the same line.
+            var near = Near(n).Where(x => !Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40).SelectMany(x => some([x]));
+            foreach (var p in n.Up().Take(8)) { if (p.Type == Node.Document || TextOf(p, 1600).Length > 1500) break; if (buttons(p) is { Count: > 0 } box) { near = box.Concat(near); break; } }
+            return Rules.Beside([.. near.Distinct()], Label(n), around, language);
         }
-        else if (DialogOf(n) is { } dialog) box = dialog;
-        else return Beside(n);
-        if (box == null) return default;
-        var all = buttons(box).Take(40).Select(b => (Name: Label(b), Verdict: Rules.Press(Label(b), "button", isPage ? "" : TextOf(box, 1500)))).ToList();
-        if (all.Count == 0) return default;
-        // On a page it is the button of the form. In a dialog it can be any one of several.
-        var sure = all.FirstOrDefault(b => b.Verdict.Is == Is.Ask).Name;
-        if (!isPage && all.Count > 1 && (sure ?? Rules.Risky(all.Select(b => b.Name)).Name) is { } risky) return (risky, true);
-        return (sure ?? all.FirstOrDefault(b => b.Verdict.Is == Is.Unsure).Name ?? all[0].Name, false);
+        if (DialogOf(n) is not { } dialog) return Beside(n, fills, language);
+        // In a dialog it can be any one of several.
+        var all = buttons(dialog);
+        return all.Count > 1 && Rules.Risky(all, around, language).Name is { } risky ? (risky, true) : Rules.Strictest(all, around, language);
     }
     /// <summary>What holds things of its own, so that a button in there has nothing to do with a field elsewhere in the window.</summary>
     private static readonly HashSet<int> apart = [Node.TitleBar, Node.MenuBar, Node.Menu, Node.ToolBar, Node.StatusBar, Node.Tabs, Node.List, Node.Tree, Node.Grid, Node.Table, Node.ListItem, Node.DataItem, Node.TreeItem, Node.Header, Node.ComboBox, Node.Spinner, Node.ScrollBar];
     private const string leads = @"search|find|filter|address|location|\bpath\b|\burl\b|go to|go\b.{0,12}\b(file|line|page|folder)|quick open|such|buscar|cherch|cerca|zoek|sök|søg|szukaj|filtr|adress|dirección|indirizzo";
     /// <summary>A window that is no dialog can have a button for Return too, and Windows doesn't say which one that is. So when one of those beside a field needs a yes, it may be that one. Return in a search
     /// or an address is for what belongs to that field, and in a text of several lines it is a new line.</summary>
-    private (string? Name, bool IsGuess) Beside(Node n)
+    private (string? Name, bool IsGuess) Beside(Node n, bool fills, string language)
     {
         if (Role(n) is not ("field" or "checkbox" or "radio" or "select" or "slider" or "stepper") || IsTall(n)) return default;
         var isSearch = Rx.Has(string.Join(' ', Label(n), n.Id, n.Class), leads) || Rules.Searches(Label(n));
         string? other = null;
-        static IEnumerable<Node> buttons(Node p, Node? but) => p.Children.Where(c => c != but).SelectMany(c => c.Type is Node.Button or Node.SplitButton ? c.IsEnabled && !IsWindowButton(c) ? [c] : [] : apart.Contains(c.Type) ? [] : buttons(c, null));
+        IEnumerable<Node> buttons(Node p, Node? but) => p.Children.Where(c => c != but).SelectMany(c => c.Type is Node.Button or Node.SplitButton ? (c.IsEnabled || fills) && !IsWindowButton(c) ? [c] : [] : apart.Contains(c.Type) ? [] : buttons(c, null));
         var last = n;
         foreach (var p in n.Up())
         {
             var some = buttons(p, last).Select(Label).Where(l => l != "").Take(60).ToList();
             // The strictest one counts, also when it stands further away.
-            var (name, isSure) = Rules.Risky(some);
+            var (name, isSure) = Rules.Risky(some, "", language);
             if (isSure) return (name, true);
             if (!isSearch) other ??= name;
             if (isSearch && some.Count > 0 || apart.Contains(p.Type) || p.Type == Node.Window) break;

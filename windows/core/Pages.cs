@@ -154,7 +154,7 @@ public static class Pages
     private static Row KeyRow(this Engine e, Ready r)
     {
         const string title = "Anthropic API key";
-        if (!r.HasKey) return new("claude", title, e.KeyProblem != "" ? e.KeyProblem : "Without one only sites and apps open by name. You make it at platform.claude.com.", Mark.Asking) { Secret = new("Save", Do.Key, 1) { Gives = true }, Acts = [new("Make one", Do.KeyPage)] };
+        if (!r.HasKey) return new("claude", title, e.KeyProblem != "" ? e.KeyProblem : "Without one Understudy only opens sites and apps by name, closes tabs, and sets the volume. You make it at platform.claude.com.", Mark.Asking) { Secret = new("Save", Do.Key, 1) { Gives = true }, Acts = [new("Make one", Do.KeyPage)] };
         var text = e.KeyWorks switch
         {
             true => "In the Windows Credential Manager, and Anthropic accepts it.",

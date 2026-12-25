@@ -4,6 +4,8 @@ namespace Understudy;
 public static class Home
 {
     public const string Name = "Understudy";
+    /// <summary>The whole line, in the folder of the repo. Alone, Windows starts no script.</summary>
+    public const string Setup = @"powershell -ExecutionPolicy Bypass -File windows\setup.ps1";
     /// <summary>A test copy gets its own folder, so it never touches the real one's tasks or settings. It has a pipe of its own too, and never the user's key.</summary>
     public static readonly string? Test = Environment.GetEnvironmentVariable("UNDERSTUDY_HOME") is { Length: > 0 } t ? System.IO.Path.GetFullPath(t) : null;
     /// <summary>In the user's own part of the disk, which only they can read. Not in the part that moves with them to other PCs.</summary>

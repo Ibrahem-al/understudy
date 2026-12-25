@@ -52,7 +52,7 @@ static async Task<System.Text.Json.Nodes.JsonObject?> Call(string command, Syste
 // The app outlives the agent that has started it. Some agents end everything that they or their children have started, and some run as administrator. So Windows's own shell starts it, as with a click in the Start menu.
 static void Launch()
 {
-    if (!File.Exists(Door.App)) throw new Failure($"the {Home.Name} app isn’t beside this command. Run windows\\setup.ps1 again");
+    if (!File.Exists(Door.App)) throw new Failure($"the {Home.Name} app isn’t beside this command. Run again: {Home.Setup}");
     var shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
     var isAsked = Home.Test == null && Process.GetProcessesByName("explorer").Length > 0;
     using var p = Process.Start(isAsked ? new ProcessStartInfo(shell, $"\"{Door.App}\"") { UseShellExecute = false } : new ProcessStartInfo(Door.App) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(Door.App) });

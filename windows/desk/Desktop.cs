@@ -70,6 +70,7 @@ internal sealed class RealApp : Reach, IApp
                 }
                 catch (Eyes.Gone) { } // closed just now
             }
+            Reading.GiveKeyboard(all, Eyes.Focused() is { } has ? Eyes.Key(has) : null);
             return all;
         });
     }

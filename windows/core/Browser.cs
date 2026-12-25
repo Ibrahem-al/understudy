@@ -371,6 +371,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         {
             var now = Judged(a);
             if (now?.Name != j.Control?.Name || now?.Role != j.Control?.Role) return "what it says changed, so nothing was pressed. Look again";
+            if (Rules.IsReturn(a) && now?.Submits != j.Control?.Submits) return "what Return would press here changed, so nothing was typed. Look again";
             if (a.Guarded && j.Row != null && reading.Row(a) != j.Row) return "what stands around it changed, so nothing was pressed. Look again, and ask again if it is still the right one";
         }
         else if (a.Kind is not "find" and not "wait") return "this step has not been looked at. Try it once more";
@@ -390,7 +391,7 @@ public sealed class BrowserSurface : ISurface, IBefore
                 if (!await page.IsSeen(n)) return $"[{a.Id}] is covered by something else, or out of sight. Scroll to it, or close what lies over it";
                 await page.Click(n.Rect.MidX, n.Rect.MidY, a.Kind == "click" ? 1 : 2, false);
                 return null;
-            case "set": return n == null || a.Text == null ? "set needs an id and text" : await Set(n, role, a.Text, a.Id ?? 0);
+            case "set": return n == null || a.Text == null ? "set needs an id and text" : await Set(n, role, a.Text, a.Id ?? 0, a.Harmless);
             case "type" or "key": return a.Text == null ? $"{a.Kind} needs text" : await Press(a, n, role);
             default: return $"unknown action \"{a.Kind}\" on a page";
         }
@@ -467,12 +468,13 @@ public sealed class BrowserSurface : ISurface, IBefore
         return false;
     }
     private static readonly HashSet<string> yes = Words.Set("on true yes 1 checked");
-    private async Task<string?> Set(Node n, string role, string text, int i)
+    private async Task<string?> Set(Node n, string role, string text, int i, bool isHarmless)
     {
-        if (role is "checkbox" or "radio" or "switch" || n.IsOn != null && role != "field")
+        if (role is "checkbox" or "radio" or "switch" || n.IsOn != null && role is not ("field" or "select" or "slider"))
         {
             bool on = yes.Contains(text.ToLowerInvariant()), was = n.IsOn ?? n.IsSelected;
             if (was == on) return null;
+            if (role == "radio" && !on) return $"[{i}] is only turned off by choosing another one";
             if (!await page.Press(n) && !await page.Select(n)) return $"[{i}] can't be changed; click it";
             for (var k = 0; k < 10; k++) { await Look(); if (reading.Same(n) is not { } now || (now.IsOn ?? now.IsSelected) == on) return null; await Task.Delay(40); }
             return $"[{i}] did not change";
@@ -493,18 +495,21 @@ public sealed class BrowserSurface : ISurface, IBefore
             var want = text.Trim().ToLowerInvariant();
             var isOpened = false;
             if (options().All(o => bare(o) != want)) { isOpened = await page.Open(n, true) || await page.Press(n); for (var k = 0; k < 15 && options().All(o => bare(o) != want); k++) { await Task.Delay(40); await Look(); } }
-            var m = options().FirstOrDefault(o => bare(o) == want) ?? options().FirstOrDefault(o => bare(o).StartsWith(want, StringComparison.Ordinal));
+            // Only by its whole name: "Del" was judged as "Del", and not as "Delete everything".
+            var m = options().FirstOrDefault(o => bare(o) == want);
             var isDone = m != null && (await page.Select(m) || await page.Press(m));
             if (isOpened) await page.Open(n, false);
-            // Firefox shows the list in a window that nobody can read. Closed, the letters that are typed choose in it.
-            if (m == null && want != "" && options().Count == 0 && await isShut() && await page.Focus(n) && await Astray(n, i) is null)
+            // Firefox shows the list in a window that nobody can read. Closed, the letters that are typed choose in it, and they choose the first one that begins with them.
+            if (m == null && want != "" && options().Count == 0 && await isShut())
             {
+                if (!isHarmless) return $"NOT DONE: this browser doesn't say what [{i}] offers, so the first option that begins with \"{text.Cut(80)}\" would be chosen, whatever it is. If a wrong one can easily be undone, repeat the action with \"harmless\": true";
+                if (!await page.Focus(n) || await Astray(n, i) is not null) return $"[{i}] can't be set";
                 var typed = Rx.Replace(text, @"\s+", " ", false).Trim();
                 await page.Type(typed);
                 for (var k = 0; k < 12; k++) { await Look(); if (reading.Same(n) is not { } now || Same(now.Value, text)) return null; await Task.Delay(40); }
                 return $"its options can't be read. After typing \"{typed.Cut(80)}\" [{i}] shows \"{(reading.Same(n)?.Value ?? "").Cut(200)}\"";
             }
-            return m == null ? $"no option \"{text}\". Options: {string.Join(", ", options().Select(reading.Label).Take(80))}" : isDone ? null : $"\"{text}\" can't be chosen in [{i}]";
+            return m == null ? $"no option \"{text}\". Give the whole name of one. Options: {string.Join(", ", options().Select(reading.Label).Take(80))}" : isDone ? null : $"\"{text}\" can't be chosen in [{i}]";
         }
         if (role != "field") return $"[{i}] is not a field; click it instead";
         var stood = n.Value ?? "";
@@ -550,6 +555,8 @@ public sealed class BrowserSurface : ISurface, IBefore
         var k = Keys.Read(text);
         if (a.Kind == "key" && !IsForThePage(k)) return $"NOT DONE: {text.Cut(40)} is for the browser and not for the page. Use tabs, open, goto or a button on the page";
         if ((a.Kind == "key" && k.Key == "v" && k.Mods.Contains("ctrl")) && page.HasCopiedSecret) return "NOT DONE: what the user has copied is a password, and those are off limits";
+        // It was judged as something that nobody knows, and would go to whatever has the keyboard by now.
+        if (n == null && !(a.Kind == "key" && Keys.OnlyMoves(text))) return "NOT DONE: nobody can say what has the keyboard on this page, so nothing was pressed. Click the field or the button first, or use its id";
         if (n != null && (await page.Focused())?.Key != n.Key) await page.Focus(n);
         await Look();
         if (await Astray(n, a.Id, a.Kind == "key" ? text : null) is { } no) return no;

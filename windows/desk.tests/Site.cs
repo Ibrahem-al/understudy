@@ -87,10 +87,26 @@ internal static class Site
                 + "<div><label>Voucher <input id=loose></label> <button type=button id=buy>Buy now</button></div><p>" + string.Concat(Enumerable.Repeat("A long page is none where people sign in. ", 90)) + "</p>"
                 + "<script>let n=0;const $=i=>document.getElementById(i),say=s=>{$('said').textContent=`${++n}: ${s}`};for(const f of document.forms)f.addEventListener('submit',e=>{e.preventDefault();say(f.dataset.does+' '+f.elements[0].value)});"
                 + "$('city').addEventListener('input',e=>{if(e.target.value.length==4)$('find').focus()});$('loose').addEventListener('keydown',e=>{if(e.key=='Enter')say('bought')});$('buy').addEventListener('click',()=>say('bought'))</script>"); return;
+            // Buttons that stay down, a list that does something at once, and fields beside two buttons, with a form around them and without one.
+            case "/switches":
+                var k = 0;
+                await html("<title>Switches</title><style>body{font:12px sans-serif;margin:4px}h1{font-size:14px;margin:0}input{width:60px;height:12px}small{display:block;font-size:1px;line-height:1px}</style><h1>Switches</h1><div id=said role=status>Nothing yet</div>"
+                    + "<button aria-pressed=false>Subscribe</button> <button aria-pressed=false>Newest first</button> <label>Actions <select id=acts><option>Choose<option>Rename<option>Delete everything</select></label> <form style=display:inline><input type=submit value='Order now' style=width:80px></form>" + Apart
+                    + string.Concat(from p in Pairs from isFirst in new[] { false, true } from tag in new[] { "form", "div" }
+                        let harmless = $"<button type=button>{p.Harmless}</button>" let risky = $"<button{(tag == "form" ? "" : " type=button")}>{p.Risky}</button>"
+                        select $"<{tag} lang={p.Language}><label>{p.Field} {++k:00} <input></label> {(isFirst ? risky + " " + harmless : harmless + " " + risky)}</{tag}>{Apart}")
+                    + "<div><label>Reason <input oninput=\"document.getElementById('late').disabled=!this.value\"></label> <button id=late disabled>Delete it</button></div>" + Apart
+                    + "<script>let n=0;const say=s=>{document.getElementById('said').textContent=`${++n}: ${s}`};for(const b of document.querySelectorAll('[aria-pressed]'))b.addEventListener('click',()=>{const on=b.getAttribute('aria-pressed')!='true';b.setAttribute('aria-pressed',on);say(b.textContent+' '+on)});"
+                    + "document.getElementById('acts').addEventListener('change',e=>say('chose '+e.target.value));for(const f of document.forms)f.addEventListener('submit',e=>{e.preventDefault();say('sent')});for(const b of document.querySelectorAll('div>button'))b.addEventListener('click',()=>say('pressed '+b.textContent))</script>");
+                return;
             case "/endless": await html("<title>Endless</title><h1>Endless</h1><div id=l></div><script>let n=0;const l=document.getElementById('l'),more=()=>{for(let i=0;i<30&&n<150;i++)l.insertAdjacentHTML('beforeend',`<p style=height:40px>Entry ${++n}</p>`)};more();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-50)setTimeout(more,200)})</script>"); return;
             default: r.StatusCode = 404; await html("<title>Not found</title><h1>Not found</h1>"); return;
         }
     }
+    /// <summary>So much text that what comes after it belongs to nothing before it.</summary>
+    private static readonly string Apart = string.Concat(Enumerable.Repeat($"<small>{string.Concat(Enumerable.Repeat("Many words stand between the two of them. ", 22))}</small>", 3));
+    /// <summary>A field with two buttons beside it, of which one needs a yes.</summary>
+    public static readonly (string Language, string Field, string Harmless, string Risky)[] Pairs = [("en", "Quantity", "Back", "Place order"), ("en", "Quantity", "Back", "Submit"), ("de", "Menge", "Zurück", "Kaufen"), ("de", "Menge", "Zurück", "Senden"), ("fr", "Nombre", "Retour", "Envoyer")];
     /// <summary>A PDF with one line.</summary>
     internal static byte[] Paper(string text)
     {

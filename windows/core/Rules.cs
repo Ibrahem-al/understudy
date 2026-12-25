@@ -244,15 +244,34 @@ public static partial class Rules
 
     internal static bool Searches(string name) => Understudy.Words.Plain(name) is var s && (Has(s, @"\b(search|find|filter|look ?up)\b") || Languages.Searches(s));
     /// <summary>Of the buttons around a field, the one that Return may press and that needs a yes: the strictest of them. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.</summary>
-    internal static (string? Name, bool IsSure) Risky(IEnumerable<string> names)
+    /// <param name="around">The text around them, and <paramref name="language"/>, what they are in: in German "Kaufen" needs a yes, and an English page can have a button that is only called so.</param>
+    internal static (string? Name, bool IsSure) Risky(IEnumerable<string> names, string around = "", string language = "", bool app = true)
     {
         string? other = null;
         foreach (var name in names)
         {
-            if (Judge(new Act("click"), new Control("button", name), true, true).Is == Is.Ask) return (name, true);
-            if (Understudy.Words.Plain(name) is var s && (Has(s, @"^\W*submit\b") || Languages.Risk(s) is { } k && k is not (Kind.Agree or Kind.Replace))) other ??= name;
+            if (Judge(new Act("click"), new Control("button", name, around: around, language: language), app, app).Is == Is.Ask) return (name, true);
+            if (IsSending(name)) other ??= name;
         }
         return (other, false);
+    }
+    private static bool IsSending(string name) => Understudy.Words.Plain(name) is var s && (Has(s, @"^\W*submit\b") || Languages.Risk(s) is { } k && k is not (Kind.Agree or Kind.Replace));
+    /// <summary>Of the buttons that belong to a field, the one that does the most. Which of them Return presses nobody says, so the first one isn't it because it is the first. With two that are as risky as each other, what is said about one
+    /// says nothing about the other, and so it is a guess.</summary>
+    internal static (string? Name, bool IsGuess) Strictest(IReadOnlyList<string> names, string around = "", string language = "")
+    {
+        int weight(string s) => Press(s, "button", around, language) switch { { Is: Is.Ask } => 4, { Is: Is.Unsure } when IsSending(s) => 3, { Is: Is.Unsure, Kind: not Kind.Other } => 2, { Is: Is.Unsure } => 1, _ => 0 };
+        var all = names.Where(s => s != "").Distinct().Select(s => (Name: s, Weight: weight(s))).ToList();
+        if (all.Count == 0) return default;
+        var most = all.MaxBy(b => b.Weight);
+        return (most.Name, all.Count > 1 && (most.Weight == 4 || most.Weight > 1 && all.Count(b => b.Weight == most.Weight) > 1));
+    }
+    /// <summary>The same on a page where the field is in no form: only its script knows what Return does there, so it can be any button beside the field. Null when none of them does anything that matters.</summary>
+    /// <param name="field">What the field is called. Return in a search is mostly for the search.</param>
+    internal static (string? Name, bool IsGuess) Beside(IReadOnlyList<string> names, string field, string around = "", string language = "")
+    {
+        if (Risky(names, around, language, app: false).Name is { } risky) return (risky, !Searches(field));
+        return Strictest(names, around, language) is ({ } s, var may) && Press(s, "button", around, language) != Verdict.Fine ? (s, may) : default;
     }
     /// <summary>What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.</summary>
     internal static Verdict Submits(Control c) => c.Submits is not { } s ? Verdict.Fine : Press(s, "button", c.Around, c.Language) is var v && c.IsGuess && v.Is == Is.Unsure ? Verdict.Ask(v.Kind) : v;
@@ -425,11 +444,30 @@ public static partial class Rules
     /// <paramref name="app"/>: in an app, where a click or key on something unknown is not taken as harmless. <paramref name="place"/> is its name.</summary>
     public static Verdict Judge(Act a, Control? seen, bool app = false, bool theirs = false, string place = "")
     {
+        var v = Alone(a, seen, app, theirs, place);
+        if (seen is not { } c) return v;
+        Verdict clicked(Control x) => Alone(new Act("click"), x, app, theirs, place);
+        if (Presses(a, c)) return v.Or(clicked(c));
+        if (c.Role is not ("select" or "menu button")) return v;
+        // A list can do something as soon as something in it is chosen, so that counts and not what the list is called. "Yes" to a question about nothing that matters is only an entry.
+        if (a.Kind is "set" or "type" && clicked(c with { Role = "option", Name = a.Text ?? "", Submits = null }) is var chosen && chosen != Verdict.Unsure(Kind.Other)) v = v.Or(chosen);
+        // In a closed list letters and arrows choose too, and nobody can say what. On a Mac they only open it.
+        if (c.Role == "select" && (a.Kind == "type" || a.Kind == "key" && Keys.Chooses(a.Text ?? ""))) v = v.Or(Verdict.Unsure(Kind.Other));
+        return v;
+    }
+    private static readonly HashSet<string> filledIn = Understudy.Words.Set("field textbox searchbox combobox slider");
+    private static bool IsOff(string? s) => (s ?? "").ToLowerInvariant() is "off" or "false" or "no" or "0" or "unchecked";
+    /// <summary>Whether a step with "set" presses something. Whatever can be on or off is pressed for it, such as a button "Subscribe" that stays down, so it is the same as a click. A box that is only unticked agrees to nothing.</summary>
+    internal static bool Presses(Act a, Control c) => a.Kind == "set" && !filledIn.Contains(c.Role) && c.Role is not ("select" or "menu button") && !(c.Role is "checkbox" or "switch" && IsOff(a.Text));
+    /// <summary>Whether a step is Return, or has one in it.</summary>
+    internal static bool IsReturn(Act a) => a.Kind == "key" && Keys.Read(a.Text ?? "").Key == "return" || a.Kind is "type" or "set" && IsLines(a.Text);
+    private static Verdict Alone(Act a, Control? seen, bool app, bool theirs, string place)
+    {
         var v = Rule(a, seen, app, theirs, place);
         if (!app || !theirs) return v;
         // The user's own work is at stake here, and not a copy of it.
         var name = Rx.Replace(Understudy.Words.Plain(seen?.Name ?? ""), @"&(?=\p{L})", "", false);
-        bool isField = seen?.Role == "field", isReturn = a.Kind == "key" && Keys.Read(a.Text ?? "").Key == "return" || a.Kind is "type" or "set" && IsLines(a.Text);
+        bool isField = seen?.Role == "field", isReturn = IsReturn(a);
         IEnumerable<string> pressed = a.Kind switch
         {
             "menu" or "right_click" => Menus.Parts(a.Text ?? ""),
@@ -533,7 +571,7 @@ public static partial class Rules
             case "set" or "type":
                 if (c.Secret) return Verdict.Never("this is for signing in with a password, and that is off limits: the user has to do it themselves");
                 if (c.Card) return Verdict.Never("this field is for card or bank details, and those are off limits");
-                if (a.Kind == "set" && c.Role is "checkbox" or "switch" && a.Kind == "set") return (a.Text ?? "").ToLowerInvariant() is "off" or "false" or "no" or "0" or "unchecked" ? Verdict.Fine : Press(c.Name, c.Role, c.Around, c.Language);
+                if (a.Kind == "set" && c.Role is "checkbox" or "switch") return IsOff(a.Text) ? Verdict.Fine : Press(c.Name, c.Role, c.Around, c.Language);
                 return Verdict.Fine;
             case "click" or "double_click": return c.Role == "dialog" ? Dialog(c.Name) : Press(c.Name, c.Role, c.Around, c.Language);
             case "key":
@@ -544,7 +582,8 @@ public static partial class Rules
                 // In an app Return presses the window's own button, whatever else has the keyboard.
                 if (app && k != "space" && Submits(c) is var v && v != Verdict.Fine) return v;
                 if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return Press(c.Name, c.Role, c.Around, c.Language);
-                if (k == "space") return c.Role is "checkbox" or "switch" ? Press(c.Name, c.Role) : Verdict.Fine;
+                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return chosen;
+                if (k == "space") return c.Role is "checkbox" or "switch" or "radio" ? Press(c.Name, c.Role, c.Around, c.Language) : Verdict.Fine;
                 if (c.Message) return Verdict.Ask(Kind.Send);
                 return Submits(c);
             default: return Verdict.Fine;
@@ -582,6 +621,8 @@ public readonly record struct Keys(string Key, HashSet<string> Mods, bool IsKnow
     }
     /// <summary>Keys that write and press nothing. Only these may reach a field for a password or a card.</summary>
     public static bool OnlyMoves(string text) { var k = Read(text); return k.IsKnown && k.Key is "escape" or "esc" or "tab" or "left" or "right" or "up" or "down" && k.Mods.IsSubsetOf(["shift"]); }
+    /// <summary>Keys that choose something else in a list that is closed.</summary>
+    public static bool Chooses(string text) => Read(text) is var k && (!k.IsKnown || k.Mods.IsSubsetOf(["shift"]) && (k.Key is "left" or "right" or "up" or "down" or "home" or "end" or "pageup" or "pagedown" || k.Key.EnumerateRunes().Count() == 1));
     /// <summary>Keys that tell a page nothing but that they were pressed. A digit or a letter does.</summary>
     public static bool SaysNothing(string text)
     {

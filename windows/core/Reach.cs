@@ -87,11 +87,12 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     public async Task<Control?> About(Act a)
     {
         await Current();
-        judged = a.Id == null && a.Kind is ("type" or "key") ? reading.Focused?.Key : null;
-        return reading.About(a, app.Title, marked);
+        var c = reading.About(a, app.Title, marked);
+        judged = (a, c, a.Id == null && a.Kind is ("type" or "key") ? reading.Focused?.Key : null);
+        return c;
     }
-    /// <summary>What had the keyboard when a key without a number was judged.</summary>
-    private string? judged;
+    /// <summary>The step as it was judged, and for a key without a number what had the keyboard then.</summary>
+    private (Act Step, Control? Control, string? Keyboard)? judged;
     public async Task<string> Row(Act a) { await Current(); return agreed = reading.Row(a); }
     /// <summary>What a step is about, as it was when it was judged: what stands around it, and what it is dropped on.</summary>
     private string? agreed, dropped;
@@ -130,6 +131,13 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         if ((a.ToX != null || a.Id == null && a.X != null) && pictured is { } p && (Math.Abs(p.Width - Size.Width) > 1 || Math.Abs(p.Height - Size.Height) > 1)) return "NOT DONE: the window in front has another size than in the picture you have seen, so something else is at that place. Look again";
         // A moment has gone by since then.
         if (a.Guarded && agreed is { } was && reading.Row(a) != was || a is { Kind: "drag", ToX: { } dx, ToY: { } dy } && dropped is { } onto && reading.Drop(dx, dy) != onto) return Session.Changed;
+        if (judged is { } j && j.Step with { Guarded = false } == a with { Guarded = false })
+        {
+            if (j.Keyboard is { } had && reading.Focused is { } has && has.Key != had) return Elsewhere;
+            var now = reading.About(a, app.Title, marked);
+            if (now?.Name != j.Control?.Name || now?.Role != j.Control?.Role) return "what it says changed, so nothing was pressed. Look again";
+            if (Rules.IsReturn(a) && now?.Submits != j.Control?.Submits) return "what Return would press here changed, so nothing was typed. Look again";
+        }
         var role = n == null ? "" : reading.Role(n) ?? "";
         // A real click goes to whatever lies there, and only this control was judged.
         async Task<string?> covered() => n != null && !await app.IsSeen(n) ? $"NOT DONE: something lies over [{a.Id}], or it is scrolled out of sight. Look again. If it does show there, click its place with x and y" : null;
@@ -174,10 +182,11 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         }
     }
 
+    private const string Elsewhere = "NOT DONE: something else has got the keyboard just now. Look again";
     private static readonly HashSet<string> yes = Words.Set("on true yes 1 checked");
     private async Task<string?> Set(Node n, string role, string text, int i, Func<int, bool, Task<string?>> click)
     {
-        if (role is "checkbox" || n.IsOn != null)
+        if (role is "checkbox" || n.IsOn != null && role is not ("field" or "select" or "menu button" or "slider" or "stepper"))
         {
             var on = yes.Contains(text.ToLowerInvariant());
             if ((n.IsOn ?? false) == on) return null;
@@ -321,7 +330,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         // Not when it has the keyboard already, because that would drop what is selected in it.
         if (n != null && (await app.Focused())?.Key != n.Key) await app.Focus(n);
         if ((await Astray(n, a.Id, a.Kind == "key" ? text : null) ?? Refusal) is { } no) return no;
-        if (n == null && judged is { } j && await app.Focused() is { } has && has.Key != j) return "NOT DONE: something else has got the keyboard just now. Look again";
+        if (n == null && judged?.Keyboard is { } j && await app.Focused() is { } has && has.Key != j) return Elsewhere;
         var k = Keys.Read(text);
         if (a.Kind == "key" && k.Key == "v" && k.Mods.Contains("ctrl") && app.HasCopiedSecret) return "NOT DONE: what the user has copied is a password, and those are off limits";
         // Copying and saving leave it as it is.
