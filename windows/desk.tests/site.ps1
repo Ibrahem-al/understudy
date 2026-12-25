@@ -10,6 +10,8 @@ Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n127.0
 foreach ($p in 'Microsoft\Edge', 'Google\Chrome') { New-Item -Force "HKLM:\SOFTWARE\Policies\$p" | Out-Null }
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' HideFirstRunExperience 1 -Type DWord
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' BrowserSignin 0 -Type DWord
+# Otherwise they ask now and then whether they should be the default browser, with a window over the page.
+foreach ($p in 'Microsoft\Edge', 'Google\Chrome') { Set-ItemProperty "HKLM:\SOFTWARE\Policies\$p" DefaultBrowserSettingEnabled 0 -Type DWord }
 $firefox = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
 New-Item -Force "$firefox\UserMessaging" | Out-Null
 New-Item -Force "$firefox\Certificates" | Out-Null

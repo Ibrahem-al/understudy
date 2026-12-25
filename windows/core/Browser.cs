@@ -331,7 +331,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         if (!IsLetIn(u)) return "another page has come up in the tab, which the user hasn't let you see yet, so nothing was done. Look first";
         if (a.Kind == "goto")
         {
-            if (a.Text?.ToLowerInvariant() == "back") return await browser.Back(Tab, Pass) ? null : "there is no page before this one, or the browser isn't in front";
+            if (a.Text?.ToLowerInvariant() == "back") return await browser.Back(Tab, Pass) ? null : "there is no page before this one, or the browser isn't in front, or something of the browser's own lies over the page, which the user has to close";
             if (Links.Parse(a.Text) is not { Scheme: "https" } to) return "goto needs a full https address, or back";
             if (Rules.Site(to, true, true) is { } off) return off;
             if (Logins.Site(to) != Site) return "use open for another site";

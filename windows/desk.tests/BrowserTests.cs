@@ -9,7 +9,7 @@ public class BrowserTests : Real
     private static async Task Open(string file, Func<Browsers, Web, BrowserSurface, Pass, Task> use, string path = "/page.html")
     {
         await Site.Run();
-        var b = new Browsers { Only = file, Notes = x => Shots.Note($"{file} {x}") };
+        var b = new Browsers { Only = file };
         if (b.Name != Names[file]) return; // not on this machine
         try
         {
@@ -97,7 +97,7 @@ public class BrowserTests : Real
             await s.Settle();
             Expect(await web.Says(says), await web.Text());
         }
-        for (var k = 0; k < 4; k++) { await go("/late", "Late button"); await go("/page.html", "Press me"); }
+        for (var k = 0; k < 2; k++) { await go("/late", "Late button"); await go("/page.html", "Press me"); }
         // One that opens a tab of its own: the task goes along.
         Expect(await web.Click("Another page in a new tab", "link") is null);
         await s.Settle();

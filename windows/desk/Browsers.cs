@@ -59,9 +59,7 @@ public sealed class Browsers : IBrowser
         if (In(tab) is not { } f) return null;
         try
         {
-            Seen s;
-            // One that has just been started can take that long to answer, also more than once.
-            for (var began = Awake.Now; ; await Task.Delay(100)) try { s = await f.Look(); break; } catch (Busy) when (Awake.Now - began < 12) { }
+            var s = await f.Patiently(() => f.Look());
             // Before it is called gone, everything is read once more.
             return f.Tabs(s).FirstOrDefault(t => t.Tab == tab) ?? f.Tabs(await f.Look(true)).FirstOrDefault(t => t.Tab == tab);
         }
@@ -106,8 +104,6 @@ public sealed class Browsers : IBrowser
     private double asked = double.NegativeInfinity;
     /// <summary>For tests: another one than the user has chosen.</summary>
     internal string? Only { get; init; }
-    /// <summary>For tests: how it went on the way to an address.</summary>
-    internal Action<string>? Notes { get; init; }
     internal string File => Chosen().File;
     /// <summary>The one that the user has chosen in Windows for the web, if it is one of these. Otherwise Edge, which every Windows 11 has.</summary>
     private (Maker Maker, string File) Chosen()
@@ -191,10 +187,9 @@ public sealed class Browsers : IBrowser
                 return true;
             })) return false;
             // The keyboard gets there a little later, and before that this key would press something in the page.
-            for (var end = Awake.Now + 1.5; !await HasKeyboard(f, bar); await Task.Delay(30)) if (Awake.Now > end) { Notes?.Invoke("the bar doesn’t get the keyboard"); return false; }
+            for (var end = Awake.Now + 1.5; !await HasKeyboard(f, bar); await Task.Delay(30)) if (Awake.Now > end) return false;
             await Press(f, "return", pass);
             if (await Left(f, tab, s, 3)) return true;
-            if (Notes is { } say) say($"{k}: still at {(await f.Look(true)).Address}, not at {url}; {(await HasKeyboard(f, bar) ? "the keyboard is in the bar" : "the keyboard is elsewhere")}, {(await IsLoading(tab) ? "loading" : "not loading")}");
             // It is on its way there, or that key got lost.
             if (k > 0 || !await HasKeyboard(f, bar)) return await Left(f, tab, s, 5);
         }
@@ -254,6 +249,12 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     public Eyes Read => read;
     public Eyes Act => act;
     private Seen? last;
+    private readonly double began = Awake.Now;
+    /// <summary>One that has just been started can take longer than others to answer, also more than once.</summary>
+    public async Task<T> Patiently<T>(Func<Task<T>> f)
+    {
+        for (var from = Awake.Now; ;) try { return await f(); } catch (Busy) when (Awake.Now - began < 30 && Awake.Now - from < 12) { await Task.Delay(100); }
+    }
     /// <summary>What was called the only page while nothing but its question could be seen.</summary>
     private string? only;
 
@@ -372,7 +373,8 @@ internal sealed class PageReach(Frame frame, TabId tab, Pass pass) : Reach(frame
     protected override string End => key;
 
     private async Task<Seen?> Seen() { var s = await frame.Look(); if (frame.Find(s, tab) is not { IsShown: true }) return null; (page, key) = (s.Page, s.PageKey); return s; }
-    public override async Task<List<Node>> Look()
+    public override Task<List<Node>> Look() => frame.Patiently(Once);
+    private async Task<List<Node>> Once()
     {
         try
         {
