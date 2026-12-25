@@ -155,7 +155,7 @@ internal sealed class Controller : IDisposable
         (browser, isBrowserFine) = Browsers.Theirs();
         hasPages = HiddenPage.IsThere;
     }
-    private Ready Facts => new(pc.Key() != null, hasShortcut, browser, isBrowserFine, hasPages, Win.IsAdmin, Startup.IsOn, new Client((_, _, _) => null!, () => { }, new("", "", false), Path.Combine(AppContext.BaseDirectory, "understudy.exe")).Command);
+    private Ready Facts => new(pc.Key() != null, hasShortcut, browser, isBrowserFine, hasPages, Win.IsAdmin, Startup.IsOn, new Client((_, _, _) => null!, () => { }, new("", "", false), Door.Command).Command);
 
     // MARK: What shows
 

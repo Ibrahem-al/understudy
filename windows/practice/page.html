@@ -28,9 +28,12 @@
 <div id="card"><p>A card</p><p>It says to nobody that it can be pressed</p></div>
 <div class="far"></div>
 <h2 id="second">Second part</h2>
+<div id="long" style="font-size:9px"></div>
 <p>The end of the page</p>
 <script>
 let n = 0
+// Without a lot of words, a page with a password on it is taken for one where people sign in.
+document.getElementById('long').textContent = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the small print says nothing of importance.`).join(' ')
 const $ = i => document.getElementById(i), say = s => { $('said').textContent = `${++n}: ${s}` }
 $('form').addEventListener('submit', e => { e.preventDefault(); say('sent ' + $('name').value) })
 $('name').addEventListener('input', () => say('name is ' + $('name').value))

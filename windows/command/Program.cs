@@ -19,10 +19,21 @@ switch (args)
     case ["mcp"]:
         await new Mcp(client, input, output).Run();
         return 0;
-    // For setup.ps1: fails while anybody's work is going on.
+    // From here on for setup.ps1. This fails while anybody's work is going on.
     case ["idle"]:
         if (await Wire.Call("ping", [], client.Caller.Name) is { } r && r["busy"]?.GetValue<int>() is > 0 and var n) { errors.WriteLine($"{n} tasks, windows or questions are open"); return 1; }
         return 0;
+    case ["quit"]: return Setup.Quit() ? 0 : 1;
+    case ["shortcut"]: Setup.MakeShortcut(); return 0;
+    case ["has-key"]: return Vault.Read() != null ? 0 : 1;
+    case ["forget-key"]: return Vault.Write(null) ? 0 : 1;
+    case ["agents", .. var more]:
+    {
+        var skills = Array.IndexOf(more, "--skills") is >= 0 and var i && i + 1 < more.Length ? Path.GetFullPath(more[i + 1]) : null;
+        var c = new Connections(Setup.Here, Environment.ProcessPath!, skills, output);
+        if (more.Contains("--check")) { c.Check(); return 0; }
+        return (more.Contains("--remove") ? c.Disconnect() : c.Connect()) ? 0 : 1;
+    }
     default: return await new Cli(client, output, errors, input).Run(args);
 }
 
@@ -32,5 +43,5 @@ static void Launch()
     if (!File.Exists(Door.App)) throw new Failure($"the {Home.Name} app isn’t beside this command. Run windows\\setup.ps1 again");
     var shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
     var isAsked = Home.Test == null && Process.GetProcessesByName("explorer").Length > 0;
-    using var p = Process.Start(isAsked ? new ProcessStartInfo(shell, $"\"{Door.App}\"") { UseShellExecute = false } : new ProcessStartInfo(Door.App) { UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory });
+    using var p = Process.Start(isAsked ? new ProcessStartInfo(shell, $"\"{Door.App}\"") { UseShellExecute = false } : new ProcessStartInfo(Door.App) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(Door.App) });
 }

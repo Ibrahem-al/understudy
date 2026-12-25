@@ -240,7 +240,9 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     /// <summary>A command from the app's own menus, by the way there: "File > Export as PDF…".</summary>
     private async Task<string?> Menu(string way)
     {
-        if (reading.Roots.FirstOrDefault()?.All().FirstOrDefault(n => n.Type == Node.MenuBar && n.Id != "SystemMenuBar" && n.Children.Count > 0 && n.Parent?.Type != Node.TitleBar) is not { } bar) return "this app has no menu bar that can be read. Use its buttons, a shortcut, or right_click";
+        // Some programs call the bar a menu, as it is the first one in the window and always there.
+        var bars = reading.Roots.FirstOrDefault()?.All().Where(n => n.Type is Node.MenuBar or Node.Menu && n.Id != "SystemMenuBar" && n.Children.Any(c => c.Type == Node.MenuItem) && !n.Up().Any(p => p.Type is Node.TitleBar or Node.Menu or Node.MenuItem)).ToList() ?? [];
+        if ((bars.FirstOrDefault(n => n.Type == Node.MenuBar) ?? bars.FirstOrDefault()) is not { } bar) return "this app has no menu bar that can be read. Use its buttons, a shortcut, or right_click";
         List<Node> here = [.. bar.All().Where(n => n.Type == Node.MenuItem)];
         var left = Menus.Parts(way);
         List<string> done = [];

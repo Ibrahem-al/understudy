@@ -38,8 +38,9 @@ public sealed class Loop : SynchronizationContext
 /// <summary>Seconds in which the PC was awake. The time it slept is no time that anybody was given.</summary>
 public static class Awake
 {
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool QueryUnbiasedInterruptTime(out ulong time);
-    public static double Now => OperatingSystem.IsWindows() && QueryUnbiasedInterruptTime(out var t) ? t / 1e7 : System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+    // The usual one of these only moves on every 16 ms, and then one can't say which of two things came first.
+    [System.Runtime.InteropServices.DllImport("api-ms-win-core-realtime-l1-1-1.dll")] private static extern void QueryUnbiasedInterruptTimePrecise(out ulong time);
+    public static double Now { get { if (!OperatingSystem.IsWindows()) return System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency; QueryUnbiasedInterruptTimePrecise(out var t); return t / 1e7; } }
 }
 
 public static class Later

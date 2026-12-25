@@ -13,16 +13,16 @@ public class PracticeTests : Real
         foreach (var s in new[] { "Press me", "Ask first", "Name", "Agree", "Colour", "Letter 1", "Small", "Nothing yet" }) Expect(text.Contains(s), $"{s} is missing in\n{text}");
         Expect(p.App.IsInFront);
         Expect(await p.Do("do", "click", "id", await p.Id("Press me")) is null);
-        Expect(await p.Says("pressed"), await p.Said());
+        Expect(await p.Says("pressed"), p.Why());
         Expect(await p.Do("do", "click", "id", await p.Id("Not now")) is { } off && off.Contains("disabled"));
         Expect(await p.Do("do", "set", "id", await p.Id("Agree"), "text", "on") is null);
-        Expect(await p.Says("agree True"), await p.Said());
+        Expect(await p.Says("agree True"), p.Why());
         Expect(await p.Do("do", "click", "id", await p.Id("Large")) is null);
-        Expect(await p.Says("size Large"), await p.Said());
+        Expect(await p.Says("size Large"), p.Why());
         Expect(await p.Do("do", "set", "id", await p.Id("Colour"), "text", "Blue") is var chosen && chosen == null, chosen);
-        Expect(await p.Says("colour Blue"), await p.Said());
+        Expect(await p.Says("colour Blue"), p.Why());
         Expect(await p.Do("do", "set", "id", await p.Id("Name", "field"), "text", "Grüße, 你好") is var set && set == null, set);
-        Expect(await p.Says("name is Grüße, 你好"), await p.Said());
+        Expect(await p.Says("name is Grüße, 你好"), p.Why());
     });
     [Fact] public void Types() => Go(async () =>
     {
@@ -31,13 +31,13 @@ public class PracticeTests : Real
         await using var p = await Practice.Open(file);
         var name = await p.Id("Name", "field");
         Expect(await p.Do("do", "type", "id", name, "text", "Émile 😀 (1 + 1)\n") is var typed && typed == null, typed);
-        Expect(await p.Says("sent Émile 😀 (1 + 1)"), await p.Said());
+        Expect(await p.Says("sent Émile 😀 (1 + 1)"), p.Why());
         // Selected with the keyboard and typed over.
         Expect(await p.Do("do", "key", "id", name, "text", "ctrl+a") is null);
         Expect(await p.Do("do", "type", "id", name, "text", "new") is null);
-        Expect(await p.Says("name is new"), await p.Said());
+        Expect(await p.Says("name is new"), p.Why());
         Expect(await p.Do("do", "key", "id", name, "text", "backspace") is null);
-        Expect(await p.Says("name is ne"), await p.Said());
+        Expect(await p.Says("name is ne"), p.Why());
         var notes = await p.Id("Notes", "field");
         Expect(await p.Do("do", "set", "id", notes, "text", "first line\nsecond line") is var set && set == null, set);
         Expect(await p.Do("do", "key", "text", "ctrl+s") is var saved && saved == null, saved);
@@ -59,12 +59,12 @@ public class PracticeTests : Real
     {
         await using var p = await Practice.Open();
         Expect(await p.Do("do", "menu", "text", "File > Export > As text") is var m && m == null, m);
-        Expect(await p.Says("exported as text"), await p.Said());
+        Expect(await p.Says("exported as text"), p.Why());
         Expect(await p.Do("do", "menu", "text", "File > Greyed") is { } grey && grey.Contains("greyed out"));
         Expect(await p.Do("do", "menu") is { } names && names.Contains("Help"));
         var row = await p.Id("Letter 2");
         Expect(await p.Do("do", "right_click", "id", row, "text", "Rename") is var picked && picked == null, picked);
-        Expect(await p.Says("renamed letter 2"), await p.Said());
+        Expect(await p.Says("renamed letter 2"), p.Why());
         // A button that only answers when its dialog is closed.
         var began = Awake.Now;
         Expect(await p.Do("do", "click", "id", await p.Id("Ask first")) is var asked && asked == null, asked);
@@ -73,18 +73,18 @@ public class PracticeTests : Real
         var control = await p.App.About(A(D("do", "click", "id", await p.Id("Yes", "button"))));
         Expect(control?.IsInDialog == true, $"{control}");
         Expect(await p.Do("do", "click", "id", await p.Id("Yes", "button")) is null);
-        Expect(await p.Says("thrown away"), await p.Said());
+        Expect(await p.Says("thrown away"), p.Why());
     });
     [Fact] public void UsesTheCursor() => Go(async () =>
     {
         await using var p = await Practice.Open();
         Expect(await p.Do("do", "double_click", "id", await p.Id("Letter 3")) is var d && d == null, d);
-        Expect(await p.Says("opened letter 3"), await p.Said());
+        Expect(await p.Says("opened letter 3"), p.Why());
         // A place in the window, counted from its corner.
         var spot = (await p.Real.Look()).SelectMany(n => n.All()).First(n => n is { Name: "Press me", Type: Node.Button });
         var at = Win.Frame(Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle));
         Expect(await p.Do("do", "click", "x", spot.Rect.MidX - at.X, "y", spot.Rect.MidY - at.Y) is var c && c == null, c);
-        Expect(await p.Says("pressed"), await p.Said());
+        Expect(await p.Says("pressed"), p.Why());
         var before = (await p.Real.Look()).SelectMany(n => n.All()).First(n => n.Name == "Letter 1").Rect.Y;
         Expect(await p.Do("do", "scroll", "id", await p.Id("Letter 1"), "text", "down") is var s && s == null, s);
         var after = (await p.Real.Look()).SelectMany(n => n.All()).FirstOrDefault(n => n.Name == "Letter 1")?.Rect.Y;

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Interop;
 using Understudy.Windows;
 using Windows.Win32;
@@ -24,7 +25,7 @@ internal sealed class Ears : IDisposable
     /// <summary>Windows is about to end: the user signs out or shuts down.</summary>
     public Action Ending { get; set; } = () => { };
 
-    private static string Title => "Understudy " + Wire.Name;
+    private static string Title => Setup.Ears;
     private static uint Wake => PInvoke.RegisterWindowMessage("Understudy.Wake");
     public Ears()
     {
@@ -51,6 +52,8 @@ internal sealed class Ears : IDisposable
             case PInvoke.WM_HOTKEY: if (shortcuts.TryGetValue((int)w, out var run)) run(); break;
             case PInvoke.WM_SETTINGCHANGE or PInvoke.WM_DISPLAYCHANGE or PInvoke.WM_THEMECHANGED or PInvoke.WM_SYSCOLORCHANGE: source.Dispatcher.BeginInvoke(Changed); break;
             case PInvoke.WM_ENDSESSION when w != 0: Ending(); break;
+            // The setup asks for this before it puts a newer one in the place of this one.
+            case PInvoke.WM_CLOSE: isDone = true; Application.Current.Shutdown(); break;
             case called:
                 switch ((uint)(l & 0xFFFF)) { case 0x0400 or 0x0401: Clicked(); break; case PInvoke.WM_CONTEXTMENU: Menu(); break; } // NIN_SELECT, NIN_KEYSELECT
                 break;

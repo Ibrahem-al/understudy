@@ -62,7 +62,8 @@ public class WholeTests : Real
         if (claude != null) i.Environment["UNDERSTUDY_TEST_API"] = claude.Address;
         if (hasHand) i.Environment["UNDERSTUDY_TEST_HAND"] = "1";
         var p = Process.Start(i)!;
-        return await Until(async () => await Wire.Call("ping", [], "test") != null, 30) ? p : throw new Failure($"the app doesn't answer. {(p.HasExited ? $"It has ended with {p.ExitCode}" : "")}");
+        // The one before may still be on its way out.
+        return await Until(async () => { try { return await Wire.Call("ping", [], "test") != null; } catch (Failure) { return false; } }, 30) ? p : throw new Failure($"the app doesn't answer. {(p.HasExited ? $"It has ended with {p.ExitCode}" : "")}");
     }
     private static async Task End(Process p)
     {
@@ -99,6 +100,10 @@ public class WholeTests : Real
             Expect(code == 0, text);
             (code, text) = await Run("idle");
             Expect(code == 0, text);
+            // Asked to by the setup, it ends as with its own menu.
+            using var running = Process.GetProcessesByName(app).Single();
+            Expect((await Run("quit")).Code == 0 && await Until(() => Task.FromResult(running.HasExited)) && (await Run("ping")).Code == 1);
+            Expect((await Run("quit")).Code == 0);
         }
         finally { foreach (var p in Process.GetProcessesByName(app)) await End(p); }
     });

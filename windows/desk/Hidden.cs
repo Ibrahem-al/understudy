@@ -59,7 +59,8 @@ public sealed class HiddenPage : ISurface, IPatient
         const click=HTMLElement.prototype.click;HTMLInputElement.prototype.click=function(){if(this.type!='color')click.call(this)};
         window.print=()=>{};addEventListener('play',e=>{try{e.target.muted=true}catch{}},true)})();
         """;
-    private static Task<CoreWebView2Environment>? engine;
+    /// <summary>It belongs to the thread that has started it. The app has one such thread.</summary>
+    [ThreadStatic] private static Task<CoreWebView2Environment>? engine;
     /// <summary>The engine starts once, when it is first needed. Its folder holds nothing of the pages: each of them has a private profile of its own.</summary>
     public static Task<CoreWebView2Environment> Engine()
     {

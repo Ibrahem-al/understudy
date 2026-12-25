@@ -43,7 +43,21 @@ internal sealed class Practice : IAsyncDisposable
     public async Task<string> Text() => (await App.Read()).Text;
     /// <summary>What the app itself says has happened in it.</summary>
     public async Task<string> Said() => (await Real.Look()).SelectMany(n => n.All()).FirstOrDefault(n => n.Id == "said")?.Name ?? "";
-    public async Task<bool> Says(string what, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if ((await Said()).EndsWith(": " + what, StringComparison.Ordinal)) return true; return false; }
+    public async Task<bool> Says(string what, double limit = 5)
+    {
+        looked.Clear();
+        for (var began = Awake.Now; ; await Task.Delay(40))
+        {
+            var from = Awake.Now;
+            var said = await Said();
+            looked.Add($"{from - began:0.00} to {Awake.Now - began:0.00} s: {said}");
+            if (said.EndsWith(": " + what, StringComparison.Ordinal)) return true;
+            if (from - began > limit) return false;
+        }
+    }
+    private readonly List<string> looked = [];
+    /// <summary>What was seen while something was waited for.</summary>
+    public string Why() => string.Join('\n', looked.Count > 12 ? [.. looked.Take(6), "…", .. looked.TakeLast(6)] : looked);
     /// <summary>The number of the control with this name, as the model would find it.</summary>
     public async Task<int> Id(string name, string role = "[a-z ]+")
     {

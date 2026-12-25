@@ -220,6 +220,17 @@ public sealed class AppTests : Checks
         Expect(!(await s.Do([Do("set", title, "one line")])).Failed && t.App["title"].Value == "one line");
         await s.Close();
     });
+    /// <summary>Newer programs call their menu bar a menu.</summary>
+    [Fact] public void AMenuBarByAnotherName() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => new PretendApp(p, new()).WithMenus(Node.Menu) };
+        var s = t.Session("make a new file in Notepad");
+        await s.Open("Notepad");
+        Expect((await s.Do([Do("menu")])).Text.Contains("The menus: File, Help"));
+        Expect(!(await s.Do([Do("menu", text: "File > New")])).Failed && t.App.Calls[^1] == "press new");
+        Expect((await s.Do([Do("menu", text: "File > Rename…")])).Text.Contains("greyed out"));
+        await s.Close();
+    });
     /// <summary>They have clicked or typed in between: what was in front may not be there any more.</summary>
     [Fact] public void LooksAgainAfterTheUsersHand() => Loop.Run(async () =>
     {

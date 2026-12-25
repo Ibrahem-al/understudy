@@ -55,9 +55,9 @@ internal sealed class PretendApp : IApp
     private Thing? Find(string? key) => Windows.SelectMany(w => w.All()).FirstOrDefault(t => t.Key == key);
 
     /// <summary>"File" with a few commands, and "Help".</summary>
-    public PretendApp WithMenus()
+    public PretendApp WithMenus(int kind = Node.MenuBar)
     {
-        Windows[0].Inside.Insert(0, new("bar", Node.MenuBar, "", new Thing("file", Node.MenuItem, "File") { Can = Can.Open }, new("help", Node.MenuItem, "Help") { Can = Can.Open }) { Rect = new(100, 50, 300, 20) });
+        Windows[0].Inside.Insert(0, new("bar", kind, "", new Thing("file", Node.MenuItem, "File") { Can = Can.Open }, new("help", Node.MenuItem, "Help") { Can = Can.Open }) { Rect = new(100, 50, 300, 20) });
         menus["file"] = [new("new", Node.MenuItem, "New\tCtrl+N"), new("delete", Node.MenuItem, "Delete"), new("rename", Node.MenuItem, "Rename…") { IsEnabled = false }, new("export", Node.MenuItem, "Export") { Can = Can.Open }, new("cut", Node.MenuItem, "Cut"), new("exit", Node.MenuItem, "Exit")];
         menus["export"] = [new("pdf", Node.MenuItem, "As PDF…")];
         menus["help"] = [new("about", Node.MenuItem, "About")];

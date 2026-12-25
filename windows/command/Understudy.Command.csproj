@@ -8,6 +8,10 @@
     <AssemblyTitle>Understudy command</AssemblyTitle>
     <ApplicationIcon Condition="Exists('../app/understudy.ico')">../app/understudy.ico</ApplicationIcon>
     <ApplicationManifest>../app.manifest</ApplicationManifest>
+    <!-- It shows nothing, so what draws windows is left out, although the library it uses can also do that. -->
+    <DisableTransitiveFrameworkReferences>true</DisableTransitiveFrameworkReferences>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../desk/Understudy.Desk.csproj" />

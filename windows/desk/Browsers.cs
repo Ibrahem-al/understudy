@@ -140,6 +140,7 @@ public sealed class Browsers : IBrowser
         var (maker, file) = Chosen();
         var front = Win.Front;
         var before = Win.All().Select(Win.N).ToHashSet();
+        var ran = All().Any(f => f.Maker == maker);
         try { Process.Start(new ProcessStartInfo(file, [.. maker.New, url.AbsoluteUri]) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(file) ?? "" })?.Dispose(); }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException) { throw new Failure($"{maker.Name} can’t be opened: {e.Message.TrimEnd('.', ' ')}"); }
         double began = Awake.Now, first = double.PositiveInfinity;
@@ -150,8 +151,9 @@ public sealed class Browsers : IBrowser
                 try { if (await f.Look() is { Tabs.Count: > 0 } s && !s.IsPrivate) found.Add((f, s)); } catch (Exception e) when (e is Busy or Eyes.Gone) { }
             if (found.Count == 0) continue;
             first = Math.Min(first, Awake.Now);
-            // A browser that has just started can bring back the windows of last time as well. It is in this one when it is where it was sent, or on its way there.
-            var its = found.FirstOrDefault(x => Links.Parse(x.S.Address) is { } u && (u == url || Links.Host(u) == Links.Host(url)));
+            // A browser that has just started can bring back the windows of last time as well, also with pages of the same site. It is in this one when it is where it was sent, or on its way there.
+            var its = found.FirstOrDefault(x => Links.Parse(x.S.Address) == url);
+            if (its.F == null && (ran || Awake.Now - first > 1.5)) its = found.FirstOrDefault(x => Links.Parse(x.S.Address) is { } u && Links.Host(u) == Links.Host(url));
             if (its.F == null && Awake.Now - first > (found.Count == 1 ? 0.4 : 4)) its = found.FirstOrDefault(x => x.S.Tabs.Count == 1);
             if (its.F == null) continue;
             if (isBehind && !front.IsNull && Win.IsThere(front))
@@ -264,7 +266,8 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
             foreach (var e in Eyes.Inside(at))
             {
                 var (type, kind, id) = (Eyes.Number(e, Id.UIA_ControlTypePropertyId), Eyes.Text(e, Id.UIA_ClassNamePropertyId), Eyes.Text(e, Id.UIA_AutomationIdPropertyId));
-                if (type == Node.Document) { if (Eyes.Rect(e) is { IsEmpty: false }) pages.Add((e, at)); continue; }
+                // A question of the browser itself can be a small page too.
+                if (type == Node.Document) { if (dialog == null && Eyes.Rect(e) is { IsEmpty: false }) pages.Add((e, at)); continue; }
                 if (type == Node.Tab) { tabs.Add((e, at)); continue; }
                 if (type == Node.Button) { if (kind == "BackForwardButton" || id == "back-button") back ??= e; else if (kind == "ReloadButton" || id is "reload-button" or "stop-button") reload ??= e; continue; }
                 if (type is Node.Edit or Node.ComboBox) { if (kind == "OmniboxViewViews" || id == "urlbar-input") bar ??= e; continue; }
@@ -329,8 +332,10 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     {
         var s = await Look();
         // Firefox puts another button in the place of the one that loads the page again.
-        if (s.Reload is { } button && maker.Kind == "MozillaWindowClass") return await read.Do(() => Eyes.Text(button, Id.UIA_AutomationIdPropertyId) == "stop-button");
-        return s.Page is { } page && await read.Do(() => page.GetCurrentPropertyValue(Id.UIA_LegacyIAccessibleStatePropertyId) is int state && (state & 0x800) != 0); // STATE_SYSTEM_BUSY
+        if (s.Reload is not { } button) return false;
+        if (maker.Kind == "MozillaWindowClass") return await read.Do(() => Eyes.Text(button, Id.UIA_AutomationIdPropertyId) == "stop-button");
+        // In the others it is one button, always with the same name. Only the words that show under the cursor change, from "Reload this page" to "Stop loading this page", in the language of the browser.
+        return await read.Do(() => (button.GetCurrentPropertyValue(Id.UIA_FullDescriptionPropertyId) as string, button.CurrentName.ToString()) is ({ Length: > 0 } says, { Length: > 0 } name) && !says.Contains(name, StringComparison.CurrentCultureIgnoreCase));
     }
 }
 

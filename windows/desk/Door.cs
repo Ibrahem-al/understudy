@@ -25,8 +25,11 @@ public static class Door
         Wire.IsOurs = p => PInvoke.GetNamedPipeClientProcessId(p.SafePipeHandle, out var pid) && IsOneOfUs((int)pid);
         Wire.IsApp = p => PInvoke.GetNamedPipeServerProcessId(p.SafePipeHandle, out var pid) && IsOneOfUs((int)pid) && Win.File((int)pid) is { } f && f.Equals(App, StringComparison.OrdinalIgnoreCase);
     }
-    /// <summary>The app that belongs to this program: it lies in the same folder.</summary>
-    public static string App { get; } = Programs.Real(Path.Combine(AppContext.BaseDirectory, "UnderstudyApp.exe")) ?? Path.Combine(AppContext.BaseDirectory, "UnderstudyApp.exe");
+    /// <summary>The app that belongs to this program. Installed, the command has its folder to itself, so that it can stand in the PATH, and the app lies in one inside. A build has both in one place.</summary>
+    public static string App { get; } = Beside("app/UnderstudyApp.exe", "UnderstudyApp.exe");
+    /// <summary>The command that belongs to this app.</summary>
+    public static string Command { get; } = Beside("../understudy.exe", "understudy.exe");
+    private static string Beside(params string[] places) => places.Select(p => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, p))) is var all && (all.Select(Programs.Real).FirstOrDefault(p => p != null) ?? all.Last()) is var found ? found : "";
 
     private static NamedPipeServerStream Listen(string name, bool isFirst)
     {
