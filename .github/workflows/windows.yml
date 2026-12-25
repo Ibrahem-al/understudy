@@ -34,9 +34,11 @@ jobs:
         env:
           UNDERSTUDY_SHOTS: ${{ github.workspace }}/shots
         run: |
-          # A machine that has just been set up shows a page about privacy over everything.
-          Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          dotnet test windows --logger "console;verbosity=normal"
+          # The one that comes with Windows, because the other one has no command for its own certificates.
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows/desk.tests/site.ps1
+          dotnet build windows -v q
+          # A test that hangs is ended, and says which one it was.
+          dotnet test windows --no-build --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

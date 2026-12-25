@@ -126,6 +126,8 @@ internal static class Win
         finally { PInvoke.CloseHandle(t); }
     }
     private static readonly uint ours = Trust(Us) ?? 0x2000;
+    /// <summary>Whether this program itself runs as administrator.</summary>
+    public static bool IsAdmin => ours >= 0x3000;
     /// <summary>Whether it runs with more rights than this. Windows lets nobody use such a window from outside, and that stays so.</summary>
     public static bool IsAbove(int pid) => pid != 0 && (Trust(pid) is not { } t || t > ours);
     public static Failure Above(string title) => new($"{title} runs as administrator, and Windows lets no other program use such a window. The user has to do that part themselves");

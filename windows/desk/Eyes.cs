@@ -23,21 +23,32 @@ internal sealed class Eyes
         var mine = line = [];
         var t = new Thread(() =>
         {
-            var u = (IUIAutomation)new CUIAutomation8();
-            if (u is IUIAutomation2 two) { two.ConnectionTimeout = 2000; two.TransactionTimeout = 8000; }
-            IUIAutomationCacheRequest request(TreeScope scope, IEnumerable<Id> ids)
+            // When two threads ask for it in the same moment, Windows gives one of them something that doesn't work.
+            for (var tries = 0; ; tries++)
             {
-                var r = u.CreateCacheRequest();
-                foreach (var i in ids) r.AddProperty(i);
-                r.TreeScope = scope;
-                r.TreeFilter = u.ControlViewCondition;
-                return r;
+                try { lock (one) GetReady(); break; }
+                catch (COMException) when (tries < 20) { Thread.Sleep(50); }
+                catch (COMException e) { Later.Trouble(e); break; }
             }
-            (ui, all, alone, bare) = (u, request(TreeScope.TreeScope_Subtree, wanted), request(TreeScope.TreeScope_Element, wanted), request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, few));
             foreach (var a in mine.GetConsumingEnumerable()) a();
         }) { IsBackground = true, Name = "eyes: " + name };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
+    }
+    private static readonly Lock one = new();
+    private void GetReady()
+    {
+        var u = (IUIAutomation)new CUIAutomation8();
+        if (u is IUIAutomation2 two) { two.ConnectionTimeout = 2000; two.TransactionTimeout = 8000; }
+        IUIAutomationCacheRequest request(TreeScope scope, IEnumerable<Id> ids)
+        {
+            var r = u.CreateCacheRequest();
+            foreach (var i in ids) r.AddProperty(i);
+            r.TreeScope = scope;
+            r.TreeFilter = u.ControlViewCondition;
+            return r;
+        }
+        (ui, all, alone, bare) = (u, request(TreeScope.TreeScope_Subtree, wanted), request(TreeScope.TreeScope_Element, wanted), request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, few));
     }
     public void Close() => line.CompleteAdding();
 
@@ -76,10 +87,10 @@ internal sealed class Eyes
 
     // MARK: What it asks for
 
-    private static readonly Id[] few = [Id.UIA_ControlTypePropertyId, Id.UIA_NamePropertyId, Id.UIA_ClassNamePropertyId, Id.UIA_AutomationIdPropertyId, Id.UIA_RuntimeIdPropertyId, Id.UIA_BoundingRectanglePropertyId, Id.UIA_IsOffscreenPropertyId, Id.UIA_NativeWindowHandlePropertyId, Id.UIA_SelectionItemIsSelectedPropertyId, Id.UIA_ValueValuePropertyId, Id.UIA_IsValuePatternAvailablePropertyId];
+    private static readonly Id[] few = [Id.UIA_ControlTypePropertyId, Id.UIA_NamePropertyId, Id.UIA_ClassNamePropertyId, Id.UIA_AutomationIdPropertyId, Id.UIA_RuntimeIdPropertyId, Id.UIA_BoundingRectanglePropertyId, Id.UIA_IsOffscreenPropertyId, Id.UIA_NativeWindowHandlePropertyId, Id.UIA_SelectionItemIsSelectedPropertyId, Id.UIA_ValueValuePropertyId, Id.UIA_IsValuePatternAvailablePropertyId, Id.UIA_IsDialogPropertyId, Id.UIA_IsEnabledPropertyId];
     private static readonly Id[] wanted =
     [
-        .. few, Id.UIA_HelpTextPropertyId, Id.UIA_IsEnabledPropertyId, Id.UIA_HasKeyboardFocusPropertyId, Id.UIA_IsPasswordPropertyId, Id.UIA_IsDialogPropertyId, Id.UIA_AriaRolePropertyId, Id.UIA_CulturePropertyId, Id.UIA_ValueIsReadOnlyPropertyId,
+        .. few, Id.UIA_HelpTextPropertyId, Id.UIA_HasKeyboardFocusPropertyId, Id.UIA_IsPasswordPropertyId, Id.UIA_AriaRolePropertyId, Id.UIA_CulturePropertyId, Id.UIA_ValueIsReadOnlyPropertyId,
         Id.UIA_ToggleToggleStatePropertyId, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId, Id.UIA_IsInvokePatternAvailablePropertyId, Id.UIA_IsTogglePatternAvailablePropertyId, Id.UIA_IsSelectionItemPatternAvailablePropertyId,
         Id.UIA_IsExpandCollapsePatternAvailablePropertyId, Id.UIA_IsScrollPatternAvailablePropertyId, Id.UIA_IsTextPatternAvailablePropertyId, Id.UIA_IsLegacyIAccessiblePatternAvailablePropertyId, Id.UIA_LegacyIAccessibleDefaultActionPropertyId,
         Id.UIA_LegacyIAccessibleValuePropertyId, Id.UIA_WindowIsModalPropertyId, Id.UIA_IsWindowPatternAvailablePropertyId,
@@ -161,5 +172,5 @@ internal sealed class Eyes
         try { return (e.GetCurrentPattern(UIA_PATTERN_ID.UIA_TextPatternId) as IUIAutomationTextPattern)?.DocumentRange.GetText(200_000).ToString(); } catch (COMException) { return null; }
     }
     private static readonly ConcurrentDictionary<int, string> languages = [];
-    private static string Language(int id) => id is 0 or 0x1000 ? "" : languages.GetOrAdd(id, i => { try { return CultureInfo.GetCultureInfo(i).TwoLetterISOLanguageName; } catch (CultureNotFoundException) { return ""; } });
+    private static string Language(int id) => id is 0 or 0x7F or 0x1000 ? "" : languages.GetOrAdd(id, i => { try { return CultureInfo.GetCultureInfo(i).TwoLetterISOLanguageName; } catch (CultureNotFoundException) { return ""; } });
 }

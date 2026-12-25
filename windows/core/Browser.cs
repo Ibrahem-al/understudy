@@ -17,9 +17,9 @@ public interface IBrowser
     Task<List<OpenTab>> Tabs();
     /// <summary>What this tab is now. Null when it is gone.</summary>
     Task<OpenTab?> At(TabId tab);
-    /// <summary>Another page in the same tab. False when the browser doesn't let us from here.</summary>
-    Task<bool> Go(Uri url, TabId tab);
-    Task<bool> Back(TabId tab);
+    /// <summary>Another page in the same tab. False when the browser doesn't let us from here: some of it needs the task's turn at the keyboard.</summary>
+    Task<bool> Go(Uri url, TabId tab, Pass pass);
+    Task<bool> Back(TabId tab, Pass pass);
     /// <summary>Makes it the one on show in its window, and leaves that window where it lies.</summary>
     Task<bool> Turn(TabId tab);
     /// <summary>Puts it before the user, and looks whether it came.</summary>
@@ -330,7 +330,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         if (!IsLetIn(u)) return "another page has come up in the tab, which the user hasn't let you see yet, so nothing was done. Look first";
         if (a.Kind == "goto")
         {
-            if (a.Text?.ToLowerInvariant() == "back") return await browser.Back(Tab) ? null : "there is no page before this one, or the browser isn't in front";
+            if (a.Text?.ToLowerInvariant() == "back") return await browser.Back(Tab, Pass) ? null : "there is no page before this one, or the browser isn't in front";
             if (Links.Parse(a.Text) is not { Scheme: "https" } to) return "goto needs a full https address, or back";
             if (Rules.Site(to, true, true) is { } off) return off;
             if (Logins.Site(to) != Site) return "use open for another site";
@@ -456,7 +456,7 @@ public sealed class BrowserSurface : ISurface, IBefore
     /// <summary>Another page in the same tab. It has to be let in anew.</summary>
     public async Task<bool> Go(Uri to)
     {
-        if (IsTheirs || await Here() == null || !await browser.Go(to, Tab)) return false;
+        if (IsTheirs || await Here() == null || !await browser.Go(to, Tab, Pass)) return false;
         (Site, IsAllowed, Messages, judged, current) = (null, false, false, null, "");
         if (await browser.At(Tab) is { } now) Take(now);
         return true;

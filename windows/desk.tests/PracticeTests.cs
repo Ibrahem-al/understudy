@@ -154,5 +154,11 @@ public class PracticeTests : Real
 internal static class Shots
 {
     private static readonly string? folder = Environment.GetEnvironmentVariable("UNDERSTUDY_SHOTS");
+    /// <summary>What a person would see there.</summary>
+    public static void Screen(string name, Box b)
+    {
+        if (folder == null) return;
+        Keep(name, Pictures.Png(Pictures.Screen(new(Math.Max(0, b.X), Math.Max(0, b.Y), b.Width, b.Height))));
+    }
     public static void Keep(string name, byte[]? bytes) { if (folder == null || bytes == null) return; Directory.CreateDirectory(folder); File.WriteAllBytes(Path.Combine(folder, name), bytes); }
 }

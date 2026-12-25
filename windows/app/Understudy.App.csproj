@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- UnderstudyApp.exe: the tray icon, the box, the pill and the window. What it does is in Core and desk. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.22000.0</SupportedOSPlatformVersion>
+    <AssemblyName>UnderstudyApp</AssemblyName>
+    <RootNamespace>Understudy.Shown</RootNamespace>
+    <AssemblyTitle>Understudy</AssemblyTitle>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>understudy.ico</ApplicationIcon>
+    <ApplicationManifest>../app.manifest</ApplicationManifest>
+    <!-- The theme that WPF has for Windows 11. It works, and Microsoft may still change how it is switched on. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <Content Include="understudy.ico" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../desk/Understudy.Desk.csproj" />
+    <InternalsVisibleTo Include="Understudy.Desk.Tests" />
+    <!-- Then fingers and pens come as the mouse does, with the mark that says whether a device or a program has sent them. -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
+  </ItemGroup>
+</Project>

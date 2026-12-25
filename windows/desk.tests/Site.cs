@@ -1,0 +1,106 @@
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Understudy.Tests;
+
+/// <summary>https://practice.example, on this machine and nowhere else: the practice pages, and a few that behave in a certain way. See site.ps1.</summary>
+internal static class Site
+{
+    private static readonly X509Certificate2? certificate = Certificate();
+    private static X509Certificate2? Certificate()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        using var s = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+        s.Open(OpenFlags.ReadOnly);
+        return s.Certificates.FirstOrDefault(c => c.FriendlyName == "Understudy practice site");
+    }
+    public static bool IsThere => certificate != null;
+    private static readonly Lazy<Task> running = new(Start);
+    public static Task Run() => running.Value;
+    /// <summary>What was asked for, without pictures.</summary>
+    public static List<string> Asked { get; } = [];
+    private static readonly string folder = Path.Combine(AppContext.BaseDirectory);
+    private static Task Start()
+    {
+        var b = WebApplication.CreateSlimBuilder();
+        b.Logging.ClearProviders();
+        b.WebHost.UseKestrelCore().UseKestrelHttpsConfiguration().ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 443, l => l.UseHttps(certificate!)));
+        var app = b.Build();
+        app.Run(Answer);
+        return app.StartAsync();
+    }
+    private static async Task Answer(HttpContext c)
+    {
+        var path = c.Request.Path.Value ?? "/";
+        lock (Asked) Asked.Add(c.Request.Host + path);
+        var r = c.Response;
+        async Task html(string s) { r.ContentType = "text/html; charset=utf-8"; await r.WriteAsync("<!DOCTYPE html><html lang=en><meta charset=utf-8>" + s); }
+        switch (path)
+        {
+            case "/page.html" or "/page2.html": r.ContentType = "text/html; charset=utf-8"; r.Headers.CacheControl = "no-store"; await r.SendFileAsync(Path.Combine(folder, path[1..])); return;
+            case "/slow":
+                r.ContentType = "text/html; charset=utf-8";
+                await r.WriteAsync("<!DOCTYPE html><html lang=en><title>Slow page</title><h1>First half</h1>" + new string(' ', 4000));
+                await r.Body.FlushAsync();
+                await Task.Delay(2500);
+                await r.WriteAsync("<p>Second half</p>");
+                return;
+            case "/late": await html("<title>Late page</title><h1>Late</h1><div id=a></div><script>setTimeout(()=>{document.getElementById('a').innerHTML='<p>Here it is at last, a text that came after the page.</p><button>Late button</button>'},900)</script>"); return;
+            case "/away": r.Redirect("https://other.example/there"); return;
+            case "/there": await html("<title>There</title><h1>Somebody else's page</h1><p>secret of the other site</p>"); return;
+            case "/signin": await html("<title>Sign in</title><h1>Sign in</h1><form><label>Email <input type=email name=email></label><label>Password <input type=password name=password></label><button>Sign in</button></form>"); return;
+            case "/links": await html("<title>Links</title><h1>Links</h1><a href=/file.txt download=notes.txt>Get the notes</a> <a href=/paper.pdf>Read the paper</a> <a href=/away>Go away</a> <a href=mailto:a@practice.example>Write</a> <a href=/page2.html target=_blank>New tab</a>"
+                + "<button onclick=\"document.title='asked';prompt('What is it called?','a name')\">Name it</button><iframe title=Other src=https://other.example/there width=400 height=120></iframe>"); return;
+            case "/file.txt": r.ContentType = "text/plain"; r.Headers.ContentDisposition = "attachment; filename=notes.txt"; await r.WriteAsync("notes"); return;
+            case "/paper.pdf": r.ContentType = "application/pdf"; await r.Body.WriteAsync(Paper("The paper says forty two")); return;
+            case "/endless": await html("<title>Endless</title><h1>Endless</h1><div id=l></div><script>let n=0;const l=document.getElementById('l'),more=()=>{for(let i=0;i<30&&n<150;i++)l.insertAdjacentHTML('beforeend',`<p style=height:40px>Entry ${++n}</p>`)};more();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-50)setTimeout(more,200)})</script>"); return;
+            default: r.StatusCode = 404; await html("<title>Not found</title><h1>Not found</h1>"); return;
+        }
+    }
+    /// <summary>A PDF with one line.</summary>
+    internal static byte[] Paper(string text)
+    {
+        var page = $"BT /F1 24 Tf 72 700 Td ({text}) Tj ET";
+        string[] parts = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>", $"<< /Length {page.Length} >>\nstream\n{page}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+        var s = new StringBuilder("%PDF-1.4\n");
+        List<int> at = [];
+        for (var i = 0; i < parts.Length; i++) { at.Add(s.Length); s.Append($"{i + 1} 0 obj\n{parts[i]}\nendobj\n"); }
+        var start = s.Length;
+        s.Append($"xref\n0 {parts.Length + 1}\n0000000000 65535 f \n");
+        foreach (var a in at) s.Append($"{a:D10} 00000 n \n");
+        s.Append($"trailer\n<< /Size {parts.Length + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n");
+        return Encoding.ASCII.GetBytes(s.ToString());
+    }
+}
+
+/// <summary>Only where the practice site can be reached.</summary>
+public sealed class WebFactAttribute : FactAttribute { public WebFactAttribute() { if (!Site.IsThere) Skip = "the practice site isn't set up on this machine (site.ps1)"; } }
+public sealed class WebTheoryAttribute : TheoryAttribute { public WebTheoryAttribute() { if (!Site.IsThere) Skip = "the practice site isn't set up on this machine (site.ps1)"; } }
+
+/// <summary>A web page as a task sees it.</summary>
+internal sealed class Web(ISurface s)
+{
+    public ISurface Surface => s;
+    public async Task<string> Text() => (await s.Read()).Text;
+    public async Task<int> Id(string name, string role = "[a-z ]+")
+    {
+        var text = await Text();
+        var m = Rx.Make($@"\[(\d+) {role} ""{System.Text.RegularExpressions.Regex.Escape(name)}").Match(text);
+        return m.Success ? int.Parse(m.Groups[1].Value) : throw new Failure($"no {role} {name} in\n{text}");
+    }
+    public async Task<string?> Do(params object[] act)
+    {
+        var a = Make.A(act);
+        await s.About(a);
+        return await s.Do(a);
+    }
+    public Task<string?> Click(string name, string role = "[a-z ]+") => On("click", name, role);
+    public async Task<string?> On(string action, string name, string role = "[a-z ]+", string? text = null) { var id = await Id(name, role); return text == null ? await Do("action", action, "id", id) : await Do("action", action, "id", id, "text", text); }
+    /// <summary>Whether the page says so within this time.</summary>
+    public async Task<bool> Says(string what, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if ((await Text()).Contains(what)) return true; return false; }
+}

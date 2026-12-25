@@ -71,6 +71,8 @@ public sealed class HiddenPage : ISurface, IPatient
             AreBrowserExtensionsEnabled = false,
         });
     }
+    /// <summary>Whether the engine is on this PC. Every Windows 11 has it, unless somebody has taken it away.</summary>
+    public static bool IsThere { get { try { return !string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()); } catch (WebView2RuntimeNotFoundException) { return false; } } }
     public static string DownloadsFolder { get; } = Registry() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
     private static string? Registry() => Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", "{374DE290-123F-4565-9164-39C4925E467B}", null) is string s && s != "" ? Environment.ExpandEnvironmentVariables(s) : null;
 

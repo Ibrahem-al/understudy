@@ -5,4 +5,6 @@
   <Project Path="desk.tests/Understudy.Desk.Tests.csproj" />
   <Project Path="look/look.csproj" />
   <Project Path="practice/Practice.csproj" />
+  <Project Path="command/Understudy.Command.csproj" />
+  <Project Path="app/Understudy.App.csproj" />
 </Solution>

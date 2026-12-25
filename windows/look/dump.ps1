@@ -82,3 +82,5 @@ foreach ($n in 'notepad', 'calc', 'explorer', 'mspaint') {
 }
 Look 'windows-at-the-end' @()
 Get-ChildItem $Out | Format-Table Name, Length
+# The page that takes its time still waits for somebody to ask, and would keep this open.
+[Environment]::Exit(0)

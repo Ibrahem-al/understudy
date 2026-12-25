@@ -5,16 +5,23 @@
     <RootNamespace>Understudy.Tests</RootNamespace>
     <UseWPF>true</UseWPF>
     <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <IsTestProject Condition="!$([MSBuild]::IsOSPlatform('Windows'))">false</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <!-- For the practice site. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Using Include="System.IO" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../core.tests/Checks.cs" />
+    <Compile Include="../core.tests/PretendClaude.cs" />
     <ProjectReference Include="../desk/Understudy.Desk.csproj" />
     <ProjectReference Include="../practice/Practice.csproj" />
+    <!-- The app and the command beside each other, as they are installed. -->
+    <ProjectReference Include="../app/Understudy.App.csproj" />
+    <ProjectReference Include="../command/Understudy.Command.csproj" />
   </ItemGroup>
 </Project>

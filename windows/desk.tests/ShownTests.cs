@@ -1,0 +1,243 @@
+using System.Runtime.ExceptionServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Understudy.Shown;
+using Understudy.Windows;
+using Windows.Win32;
+
+namespace Understudy.Tests;
+
+using Knob = Understudy.Shown.Knob;
+
+/// <summary>The pill, the box and the window, with tasks that are only made up. Nothing of the app runs behind them.</summary>
+public class ShownTests : Real
+{
+    /// <summary>Colours and windows belong to one thread for as long as the program runs.</summary>
+    private static readonly Lazy<Dispatcher> home = new(() =>
+    {
+        var ready = new TaskCompletionSource<Dispatcher>();
+        var t = new Thread(() =>
+        {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+            ready.SetResult(app.Dispatcher);
+            app.Run();
+        }) { IsBackground = true, Name = "shown" };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        return ready.Task.Result;
+    });
+    private static void Shown(Func<Task> what)
+    {
+        ExceptionDispatchInfo? bad = null;
+        home.Value.InvokeAsync(async () => { try { await what().WaitAsync(TimeSpan.FromSeconds(60)); } catch (Exception e) { bad = ExceptionDispatchInfo.Capture(e); } }).Task.Unwrap().Wait();
+        bad?.Throw();
+    }
+    private static void Dress(bool isDark) { Look.Fixed = isDark; Look.Follow(); Application.Current.ThemeMode = isDark ? ThemeMode.Dark : ThemeMode.Light; }
+    /// <summary>What is on the screen there, with a little around it.</summary>
+    private static async Task Shot(string name, Window w)
+    {
+        await Task.Delay(400);
+        var f = Win.Frame(Win.H(new WindowInteropHelper(w).Handle));
+        Shots.Screen(name, new(f.X - 24, f.Y - 24, f.Width + 48, f.Height + 48));
+    }
+    private static readonly Card ask = new(CardKind.Ask, "OK to go on?", "Send the message “See you at nine” to the hiking club?", "Allow click [12 button “Send”] on mail.example.") { Buttons = [new("Allow", new(Tap.Yes, 1), true), new("Don’t allow", new(Tap.No, 1))] },
+        good = new(CardKind.Good, "find out what a pen costs at shop.example", "The cheapest pen is 5 dollars.") { Buttons = [new("Copy", new(Tap.Copy, 2)), new("Open page", new(Tap.Page, 2)), new("", new(Tap.Dismiss, 2))] },
+        turn = new(CardKind.Screen, "Claude is using your screen", "testing the race track in Roblox Studio") { Buttons = [new("Stop", new(Tap.TakeBack))] },
+        quiet = new(CardKind.Hidden, "Understudy is working", "find a table for four · reading a page") { Count = 2 };
+
+    [Fact] public void ThePill() => Shown(async () =>
+    {
+        foreach (var isDark in new[] { true, false })
+        {
+            Dress(isDark);
+            var (look, front) = (isDark ? "dark" : "light", Win.Front);
+            var p = new Pill();
+            try
+            {
+                p.Show([quiet]);
+                await Shot($"pill-quiet-{look}.png", p);
+                Expect(p.Frame is { } small && small.Width < 160 && small.Height < 60, $"{p.Frame}");
+                p.Show([ask]);
+                await Shot($"pill-question-{look}.png", p);
+                Expect(p.Frame is { } f && Math.Abs(f.MidX - SystemParameters.PrimaryScreenWidth / 2 * Scale(p)) < 3, $"{p.Frame}");
+                p.Show([turn, good]);
+                await Shot($"pill-turn-result-{look}.png", p);
+                p.Show([new(CardKind.Bad, "write a poem about every single city", string.Concat(Enumerable.Repeat("Here is one more line of a very long answer, and it goes on for quite a while. ", 60))) { Buttons = [new("Copy", new(Tap.Copy, 2)), new("", new(Tap.Dismiss, 2))] }]);
+                await Shot($"pill-long-{look}.png", p);
+                Expect(p.Frame is { } l && l.Bottom <= SystemParameters.PrimaryScreenHeight * Scale(p), $"{p.Frame}");
+                p.Show([ask with { Picture = Picture() }, new(CardKind.Waits, "Waits for your answer", "x") { Count = 1 }]);
+                await Shot($"pill-picture-{look}.png", p);
+                // It never takes the keyboard.
+                Expect(Win.Front != Win.H(new WindowInteropHelper(p).Handle) && (front.IsNull || Win.Front == front), Win.Title(Win.Front));
+                p.Show([]);
+                Expect(!p.IsVisible);
+            }
+            finally { p.Hide(); p.Close(); }
+        }
+    });
+    private static double Scale(Visual v) => VisualTreeHelper.GetDpi(v).DpiScaleX;
+    private static byte[] Picture()
+    {
+        var v = new DrawingVisual();
+        using (var d = v.RenderOpen()) { d.DrawRectangle(Brushes.White, null, new(0, 0, 356, 252)); d.DrawRectangle(Brushes.RoyalBlue, null, new(120, 160, 120, 40)); d.DrawRectangle(null, new(Brushes.Red, 4), new(114, 154, 132, 52)); }
+        var t = new RenderTargetBitmap(356, 252, 96, 96, PixelFormats.Pbgra32);
+        t.Render(v);
+        return Pictures.Png(t);
+    }
+
+    /// <summary>What can be pressed in a window of ours.</summary>
+    private static Knob The(DependencyObject o, string name) => Pill.Knobs(o).First(k => AutomationProperties.GetName(k) == name);
+    private static async Task ClickOn(FrameworkElement e)
+    {
+        var p = e.PointToScreen(new(e.ActualWidth / 2, e.ActualHeight / 2));
+        Send.Click(p.X, p.Y, 1, false);
+        await Task.Delay(300);
+    }
+    /// <summary>Only the user's own hand says yes. Not a click that a program sends, not Enter that a program sends, and not what windows offer to screen readers.</summary>
+    [Fact] public void NoProgramCanSayYes() => Shown(async () =>
+    {
+        Dress(true);
+        using var guard = Knob.Guard = new Guard(SynchronizationContext.Current!);
+        guard.Listen(true);
+        List<Tag> pressed = [];
+        var p = new Pill { Pressed = pressed.Add };
+        try
+        {
+            p.Show([ask]);
+            await Task.Delay(1200);
+            Knob yes = The(p, "Allow"), no = The(p, "Don’t allow");
+            await ClickOn(yes);
+            Expect(pressed.Count == 0, "a click from a program said yes");
+            p.TakeKeyboard();
+            yes.Focus();
+            await Send.Press("enter", 0, () => { });
+            await Send.Press("space", 0, () => { });
+            await Task.Delay(300);
+            Expect(pressed.Count == 0, "a key from a program said yes");
+            Expect(UIElementAutomationPeer.CreatePeerForElement(yes).GetPattern(PatternInterface.Invoke) == null);
+            Expect(UIElementAutomationPeer.CreatePeerForElement(no).GetPattern(PatternInterface.Invoke) != null);
+            // The same through another program's eyes.
+            var h = Win.H(new WindowInteropHelper(p).Handle);
+            var window = new WindowInteropHelper(p).Handle;
+            bool? can(string name) => AutomationElement.FromHandle(window).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name))?.TryGetCurrentPattern(InvokePattern.Pattern, out _);
+            var (canYes, canNo) = await Task.Run(() => (can("Allow"), can("Don’t allow")));
+            Expect(canYes == false && canNo == true, $"{canYes} {canNo}");
+            // A message that somebody only puts into our line has no source.
+            var at = yes.TranslatePoint(new(yes.ActualWidth / 2, yes.ActualHeight / 2), p);
+            var l = (nint)((int)(at.Y * Scale(p)) << 16 | (int)(at.X * Scale(p)));
+            PInvoke.PostMessage(h, PInvoke.WM_LBUTTONDOWN, 1, l);
+            PInvoke.PostMessage(h, PInvoke.WM_LBUTTONUP, 0, l);
+            await Task.Delay(300);
+            Expect(pressed.Count == 0, "a message that was put in line said yes");
+            // No may be said by anybody.
+            await ClickOn(no);
+            Expect(pressed is [{ Tap: Tap.No }], string.Join(' ', pressed));
+            // And nobody else moves it, so that no button gets under the user's mouse.
+            var f = p.Frame;
+            PInvoke.SetWindowPos(h, default, 5, 300, 200, 100, 0);
+            await Task.Delay(100);
+            Expect(p.Frame == f, $"{f} {p.Frame}");
+        }
+        finally { p.Hide(); p.Close(); Knob.Guard = null; }
+    });
+    private static readonly List<TaskLine> lines = [new(1, "find a table for four on Friday evening", "reading a page", JobState.Working, true), new(2, "compare the three tents", "waiting for your answer", JobState.Asking, true), new(3, "export the race track as a file", "Claude, for Roblox Studio on your screen: next in line", JobState.Waiting, false, false, true, true), new(4, "write to the hiking club", "number 2 in line", JobState.Paused, true, true, false, true)];
+    [Fact] public void TheBox() => Shown(async () =>
+    {
+        using var guard = Knob.Guard = new Guard(SynchronizationContext.Current!);
+        guard.Listen(true);
+        var before = new Window { Title = "Before", Width = 300, Height = 200, Left = 20, Top = 500 };
+        before.Show();
+        before.Activate();
+        foreach (var isDark in new[] { true, false })
+        {
+            Dress(isDark);
+            List<string> entered = [];
+            var look = isDark ? "dark" : "light";
+            var b = new Entry { Entered = (s, i) => entered.Add($"{s}|{i}"), Earlier = () => ["the newest", "an older one"] };
+            var p = new Pill();
+            try
+            {
+                b.Open();
+                await Shot($"box-empty-{look}.png", b);
+                Expect(b.IsActive, "it has the keyboard");
+                b.Lines = () => lines;
+                b.Update();
+                await Send.Type("when does the last train leave? Grüße 你好", _ => { });
+                await Task.Delay(300);
+                Expect(b.Text == "when does the last train leave? Grüße 你好", b.Text);
+                await Shot($"box-tasks-{look}.png", b);
+                p.Show([ask], b.Frame);
+                await Shot($"box-question-{look}.png", p);
+                Expect(p.Frame is { } f && b.Frame is { } g && f.Y >= g.Bottom, $"{b.Frame} {p.Frame}");
+                p.Show([]);
+                // Enter that a program sends starts nothing, and what was typed is still there.
+                await Send.Press("enter", 0, () => { });
+                await Task.Delay(300);
+                Expect(entered.Count == 0 && b.Text != "" && b.IsVisible, string.Join(' ', entered));
+                await Shot($"box-refused-{look}.png", b);
+                b.Text = "";
+                await Send.Press("up", 0, () => { });
+                await Send.Press("up", 0, () => { });
+                await Task.Delay(200);
+                Expect(b.Text == "an older one", b.Text);
+                await Send.Press("escape", 0, () => { });
+                Expect(await Until(() => Task.FromResult(!b.IsVisible && before.IsActive)), $"{b.IsVisible} {Win.Title(Win.Front)}");
+                Expect(b.Text == "an older one", "what was typed stays");
+            }
+            finally { p.Hide(); p.Close(); b.Hide(); }
+        }
+        before.Close();
+        Knob.Guard = null;
+    });
+    [Fact] public void TheWindow() => Shown(async () =>
+    {
+        var ready = new Ready(false, true, "Google Chrome", true, true, false, false, "understudy");
+        var folder = Path.Combine(Path.GetTempPath(), $"us-shown-{Guid.NewGuid()}");
+        var pc = new Pc();
+        var e = new Engine(pc, folder, (_, _) => new PretendClaude(PretendClaude.Call(("done", """{"success":true,"answer":"The last train leaves at 23:40 from platform 4.\nThe one before that at 22:10."}"""))).Client());
+        try
+        {
+            var id = e.Desk.Add("when does the last train leave?", "You", true, background: true).Id;
+            Expect(await Until(() => Task.FromResult(e.Desk.Job(id)!.IsOver), 20), $"{e.Desk.Job(id)}");
+            e.Desk.Add("write to the hiking club that the tour is on Saturday", "You", true, later: true);
+            e.Desk.Add("export the race track as a file", "Claude", false, owner: "c", place: Place.Studio, after: id);
+            var asked = e.Desk.AskAlone(Asks.Help, "Claude", "Please sign in to the shop, then I can go on.", "", owner: "c");
+            foreach (var isDark in new[] { true, false })
+            {
+                Dress(isDark);
+                var look = isDark ? "dark" : "light";
+                List<PageAct> pressed = [];
+                var w = new MainWindow { Make = s => s switch { Section.Home => e.Home(), Section.Access => e.Access(), Section.Check => e.Check(ready), _ => e.Options(ready) }, Pressed = (a, _) => pressed.Add(a) };
+                foreach (var s in Enum.GetValues<Section>())
+                {
+                    w.Open(s);
+                    w.Come();
+                    await Shot($"window-{s}-{look}.png".ToLowerInvariant(), w);
+                }
+                // The list opens, and allowing more from now on takes the user's own hand too.
+                using var guard = Knob.Guard = new Guard(SynchronizationContext.Current!);
+                w.Open(Section.Access);
+                w.UpdateLayout();
+                await ClickOn(The(w, "Ask each time"));
+                await Shot($"window-list-{look}.png", w);
+                await Send.Press("down", 0, () => { });
+                await Send.Press("enter", 0, () => { });
+                await Task.Delay(200);
+                Expect(pressed.Count == 0, string.Join(' ', pressed));
+                await Send.Press("escape", 0, () => { });
+                w.Hide();
+                Knob.Guard = null;
+            }
+            e.Desk.Answer(e.Desk.Questions[0].Id, false);
+            await asked;
+        }
+        finally { e.ShutDown(); pc.Dispose(); Directory.Delete(folder, true); }
+    });
+}

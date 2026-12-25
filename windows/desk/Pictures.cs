@@ -26,6 +26,16 @@ public sealed class Pictures : IDrawing
         (cut.Width, cut.Height) = (Math.Clamp((int)f.Width, 1, w - cut.X), Math.Clamp((int)f.Height, 1, t - cut.Y));
         return new Picture(Png(new CroppedBitmap(all, cut)), cut.Width, cut.Height);
     });
+    /// <summary>A part of the main display, with everything that lies there. Only the tests use it: the model sees windows, and never what else the user has on the screen.</summary>
+    internal static BitmapSource Screen(Box b)
+    {
+        int w = (int)b.Width, t = (int)b.Height;
+        return BitmapSource.Create(w, t, 96, 96, PixelFormats.Bgr32, null, Draw(w, t, dc =>
+        {
+            var screen = PInvoke.GetDC(default);
+            try { return PInvoke.BitBlt(dc, 0, 0, w, t, screen, (int)b.X, (int)b.Y, ROP_CODE.SRCCOPY); } finally { _ = PInvoke.ReleaseDC(default, screen); }
+        }), w * 4);
+    }
     private static unsafe byte[] Draw(int w, int h, Func<HDC, BOOL> draw)
     {
         var screen = PInvoke.GetDC(default);

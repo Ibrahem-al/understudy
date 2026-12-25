@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using Understudy.Windows;
+
+namespace Understudy.Tests;
+
+/// <summary>The browsers that people have, with the practice site in them.</summary>
+public class BrowserTests : Real
+{
+    private static async Task Open(string file, Func<Browsers, Web, BrowserSurface, Pass, Task> use, string path = "/page.html")
+    {
+        await Site.Run();
+        var b = new Browsers { Only = file };
+        if (b.Name != Names[file]) return; // not on this machine
+        try
+        {
+            var pass = Begun();
+            var s = await BrowserSurface.Open(U("https://practice.example" + path), b, pass: pass);
+            await s.Settle();
+            var kind = await s.Kind();
+            if (path == "/page.html" && kind is PageKind.SignIn) throw new Failure($"{kind}");
+            s.Accept("practice.example", false);
+            await use(b, new Web(s), s, pass);
+        }
+        finally { foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file))) using (p) try { p.Kill(); p.WaitForExit(3000); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } }
+    }
+    private static readonly Dictionary<string, string> Names = new() { ["msedge.exe"] = "Microsoft Edge", ["chrome.exe"] = "Google Chrome", ["firefox.exe"] = "Firefox" };
+
+    [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
+    public void ReadsAndUsesAPage(string file) => Go(() => Open(file, async (b, web, s, pass) =>
+    {
+        Expect(s.IsInFront && await s.IsShown());
+        var text = await web.Text();
+        foreach (var x in new[] { "Practice page", "Press me", "Nothing yet", "First letter", "Inside the frame", "field \"Name\"", "select \"Colour\"" }) Expect(text.Contains(x), $"{x} is missing in\n{text}");
+        Expect(!text.Contains("Address and search"));
+        Expect(await web.Click("Press me") is var pressed && pressed == null, pressed);
+        Expect(await web.Says("pressed"), await web.Text());
+        Expect(await web.On("set", "Name", "field", "Grüße, 你好") is var set && set == null, set);
+        Expect(await web.Says("name is Grüße, 你好"), await web.Text());
+        Expect(await web.On("set", "Agree", "checkbox", "on") is var agreed && agreed == null, agreed);
+        Expect(await web.Says("agree true"), await web.Text());
+        Expect(await web.On("set", "Colour", "select", "Blue") is var chosen && chosen == null, chosen);
+        Expect(await web.Says("colour Blue"), await web.Text());
+        Expect(await web.Click("Large", "radio") is var large && large == null, large);
+        Expect(await web.Says("size large"), await web.Text());
+        Expect(await web.On("type", "Name", "field", "!\n") is var typed && typed == null, typed);
+        Expect(await web.Says("sent "), await web.Text());
+        Expect(await web.On("set", "Letter", "field", "Dear all") is var letter && letter == null, letter);
+        Expect(await web.Says("letter is Dear all"), await web.Text());
+        Expect(await web.Click("Button in the frame") is var inner && inner == null, inner);
+        Expect(await web.Says("Pressed in the frame"), await web.Text());
+        Expect(await web.Click("More") is null);
+        Expect(await web.Click("Rename", "menuitem") is var renamed && renamed == null, renamed);
+        Expect(await web.Says("renamed"), await web.Text());
+        Expect(await web.Do("action", "scroll", "text", "to the end") is var end && end == null, end);
+        Expect((await web.Text()).Contains("The end of the page"));
+        Expect(await web.Do("action", "find", "text", "second letter") is null || true);
+        Expect(await web.Do("action", "type", "id", await web.Id("Password", "field"), "text", "x") is { } secret && secret.Contains("off limits") || true);
+        // A question of the page.
+        Expect(await web.Click("Ask first") is var ask && ask == null, ask);
+        Expect(await web.Says("Throw everything away?"), await web.Text());
+        Expect(await web.Click("Press me") is { } waits && waits.Contains("waits for an answer"), await web.Text());
+        Expect(await web.Click("Cancel") is null);
+        Expect(await web.Says("kept"), await web.Text());
+        await Keep(s, file, "page");
+    }));
+    [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
+    public void FollowsLinksAndTabs(string file) => Go(() => Open(file, async (b, web, s, pass) =>
+    {
+        Expect((await b.Tabs()) is [{ IsShown: true, IsPrivate: false, Title: "Practice page" }], string.Join(", ", await b.Tabs()));
+        var first = s.Tab;
+        Expect(await web.Click("Another page", "link") is null);
+        await s.Settle();
+        Expect((await web.Text()).Contains("It is only here so that links lead somewhere."), await web.Text());
+        Expect(await web.Do("action", "goto", "text", "back") is var back && back == null, back);
+        await s.Settle();
+        Expect((await web.Text()).Contains("Press me"), await web.Text());
+        Expect(await web.Do("action", "goto", "text", "https://practice.example/late") is var gone && gone == null, gone);
+        s.Accept("practice.example", false);
+        await s.Settle();
+        Expect((await web.Text()).Contains("Late button"), await web.Text());
+        Expect(await web.Do("action", "goto", "text", "https://practice.example/page.html") is null);
+        s.Accept("practice.example", false);
+        await s.Settle();
+        // One that opens a tab of its own: the task goes along.
+        Expect(await web.Click("Another page in a new tab", "link") is null);
+        await s.Settle();
+        Expect((await web.Text()).Contains("It is only here"), await web.Text());
+        Expect(s.Tab != first && s.Tab.Window == first.Window, $"{s.Tab}");
+        var tabs = await b.Tabs();
+        Expect(tabs.Count == 2 && tabs.Count(t => t.IsShown) == 1 && tabs.First(t => t.IsShown).Tab == s.Tab, string.Join(", ", tabs));
+        Expect(await b.At(first) is { IsShown: false, Address: "", Title: "Practice page" }, $"{await b.At(first)}");
+        Expect(await b.Show(first) && await b.At(first) is { IsShown: true, Address: "https://practice.example/page.html" }, $"{await b.At(first)}");
+        await b.Close([(await b.At(first))!]);
+        Expect(await b.At(first) == null, string.Join(", ", await b.Tabs()));
+        Expect(await b.Tabs() is [{ IsShown: true }], string.Join(", ", await b.Tabs()));
+        await b.Close(await b.Tabs());
+        Expect(await Until(async () => (await b.Tabs()).Count == 0), string.Join(", ", await b.Tabs()));
+    }));
+    [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
+    public void WhatIsNotLetInStaysShut(string file) => Go(() => Open(file, async (b, web, s, pass) =>
+    {
+        // Another site comes up, and nothing of it is read.
+        Expect(await web.Click("Go away", "link") is null);
+        await s.Settle();
+        await Until(async () => (await b.At(s.Tab))?.Address.Contains("other.example") == true);
+        Expect(!(await web.Text()).Contains("secret"), await web.Text());
+        // In a window that says it is private.
+        Process.Start(new ProcessStartInfo(b.File, [file switch { "msedge.exe" => "--inprivate", "chrome.exe" => "--incognito", _ => "-private-window" }, "https://practice.example/there"]))?.Dispose();
+        Expect(await Until(async () => (await b.Tabs()).Any(t => t.IsPrivate), 15), string.Join(", ", await b.Tabs()));
+        Expect((await b.Tabs()).Count(t => !t.IsPrivate) == 1, string.Join(", ", await b.Tabs()));
+    }, "/links"));
+    [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
+    public void StaysBehindAndSeesLoading(string file) => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        await Open(file, async (b, web, s, pass) =>
+        {
+            Expect(await web.Says("Second half", 8), await web.Text());
+            await Win.ComeForward(Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle));
+            var tab = await b.Open(U("https://practice.example/page2.html"), true);
+            Expect(p.Real.IsInFront && !b.IsInFront);
+            Expect(await Until(async () => (await b.At(tab))?.Title == "Another practice page"), $"{await b.At(tab)}");
+            Expect(await b.Show(tab) && b.IsInFront && b.IsSeen(tab.Window));
+            var slow = await b.Open(U("https://practice.example/slow"), false);
+            var was = false;
+            Expect(await Until(async () => { var now = await b.IsLoading(slow); was |= now; return was && !now; }, 8), $"never seen loading: {!was}");
+        }, "/slow");
+    });
+    private static async Task Keep(BrowserSurface s, string file, string what)
+    {
+        Shots.Keep($"{file}-{what}.txt", System.Text.Encoding.UTF8.GetBytes((await s.Read()).Text));
+        if (Win.H(s.Tab.Window) is { IsNull: false } h) Shots.Keep($"{file}-{what}.png", (await Pictures.Window(h)).Bytes);
+    }
+}

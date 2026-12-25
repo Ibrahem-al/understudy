@@ -75,8 +75,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
     }
     public Task<List<OpenTab>> Tabs() => Task.FromResult(Windows.SelectMany(w => All.Where(p => p.Window == w)).Select(Of).ToList());
     public Task<OpenTab?> At(TabId tab) => Task.FromResult(On(tab) is { } p ? Of(p) : null);
-    public Task<bool> Go(Uri url, TabId tab) { if (On(tab) is not { } p) return Task.FromResult(false); Log.Add($"go {url.AbsoluteUri}"); Go(p, url.AbsoluteUri); return Task.FromResult(true); }
-    public Task<bool> Back(TabId tab) { if (On(tab) is not { Back.Count: > 0 } p) return Task.FromResult(false); var a = p.Back[^1]; Go(p, a); return Task.FromResult(true); }
+    public Task<bool> Go(Uri url, TabId tab, Pass pass) { if (On(tab) is not { } p) return Task.FromResult(false); Log.Add($"go {url.AbsoluteUri}"); Go(p, url.AbsoluteUri); return Task.FromResult(true); }
+    public Task<bool> Back(TabId tab, Pass pass) { if (On(tab) is not { Back.Count: > 0 } p) return Task.FromResult(false); var a = p.Back[^1]; Go(p, a); return Task.FromResult(true); }
     public Task<bool> Turn(TabId tab) { if (On(tab) == null) return Task.FromResult(false); Shown[tab.Window] = tab.Id; return Task.FromResult(true); }
     public Task<bool> Show(TabId tab)
     {

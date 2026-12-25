@@ -20,7 +20,7 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
     protected abstract bool IsHere(HWND h);
     protected bool IsFront => Win.Front is var f && !f.IsNull && IsHere(f);
     protected static IUIAutomationElement E(Node n) => (IUIAutomationElement)n.Handle!;
-    protected static T? Has<T>(IUIAutomationElement e, P id) where T : class { try { return e.GetCurrentPattern(id) as T; } catch (COMException) { return null; } }
+    internal static T? Has<T>(IUIAutomationElement e, P id) where T : class { try { return e.GetCurrentPattern(id) as T; } catch (COMException) { return null; } }
 
     // MARK: Without the cursor
 
