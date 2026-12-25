@@ -30,6 +30,8 @@ What Windows made different from the Mac:
 
 - Windows refuses to let a program in the background bring a window to the front. Understudy may once it has sent a piece of input itself, so it sends one that does nothing.
 - In Edge and Chrome, rich text fields take a value without telling the page. They are typed into.
+- Chrome sometimes shows screen readers no button to go back and none to load the page again, though nothing else has changed. Then going back is done with Alt+Left, and a tab without a page counts as loading.
+- On a slow machine Firefox, just started, shows screen readers what has changed only many seconds later.
 - Firefox calls everything pressable that lies in something pressable, and doesn't say what a closed list offers.
 - A window's place has an edge that one doesn't see. Places are counted from the edge that one does see, as in the picture.
 - The model gets pictures that are at most 1280 pixels wide. The places it names are turned back into places in the window before anything is judged or clicked.

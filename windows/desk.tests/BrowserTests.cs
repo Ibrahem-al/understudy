@@ -23,7 +23,7 @@ public class BrowserTests : Real
             s.Accept("practice.example", false);
             // The first time on a new machine a browser takes its time.
             await Until(async () => !(await s.Read()).Text.Contains("(the page is still loading)"), 25);
-            if (await b.Signs(s.Tab) is var signs && signs.Contains("button: none")) Shots.Note($"{file} shows no button to load the page again:\n{signs}");
+            if (await b.Signs(s.Tab) is var signs && signs.Contains("button: none") && !Frame.HidesButtons) Shots.Note($"{file} shows no button to load the page again:\n{signs}");
             await use(b, new Web(s), s, pass);
         }
         // Closed first, because one that was ended brings its tabs back the next time.
@@ -77,6 +77,13 @@ public class BrowserTests : Real
         Expect(await web.Says("kept"), await web.Text());
         await Keep(s, file, "page");
     }));
+    /// <summary>Chrome sometimes shows screen readers no button to go back and none to load the page again, on the same PC as before.</summary>
+    [WebFact] public void DoesWithoutChromesButtons()
+    {
+        Frame.HidesButtons = true;
+        try { FollowsLinksAndTabs("chrome.exe"); StaysBehindAndSeesLoading("chrome.exe"); }
+        finally { Frame.HidesButtons = false; }
+    }
     [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
     public void FollowsLinksAndTabs(string file) => Go(() => Open(file, async (b, web, s, pass) =>
     {

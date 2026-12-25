@@ -282,6 +282,8 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     private static bool Holds(int type) => type is Node.Pane or Node.Group or Node.Tabs or Node.Window or Node.ToolBar or Node.Custom or Node.List;
     /// <summary>What the browser puts behind the title for those who listen: "Page - Memory usage - 21 MB".</summary>
     private static string Plain(string tab) => Rx.Replace(tab, @"\s[-–—]\s[^-–—]{3,40}\s?[-–—:]\s?[\d.,]+\s?(KB|MB|GB|Ko|Mo|Go|КБ|МБ|ГБ)$", "");
+    /// <summary>For a test: as if the browser showed nobody its buttons to go back and to load the page again.</summary>
+    internal static bool HidesButtons { get; set; }
     private static bool IsDialog(IUIAutomationElement e) => Eyes.Flag(e, Id.UIA_IsDialogPropertyId);
     private Seen Whole(Seen? was)
     {
@@ -308,6 +310,7 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
             }
         }
         look(top, null, 0);
+        if (HidesButtons) back = reload = null;
         return Made(was, tabs, pages, asks, inner) with { Back = back, Reload = reload, Bar = bar };
     }
     /// <summary>The same with a few questions, when nothing around the page has moved. Null when that isn't enough.</summary>
@@ -359,8 +362,9 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     public async Task<bool> IsLoading()
     {
         var s = await Look();
+        // Chrome sometimes doesn't show this button to screen readers. Then a tab without a page is one that waits for it.
+        if (s.Reload is not { } button) return s.Page == null && s.Asks == null && s.Tabs.Any(t => t.IsShown);
         // Firefox puts another button in the place of the one that loads the page again.
-        if (s.Reload is not { } button) return false;
         if (maker.Kind == "MozillaWindowClass") return await read.Do(() => Eyes.Text(button, Id.UIA_AutomationIdPropertyId) == "stop-button");
         // In the others it is one button, always with the same name. Only the words that show under the cursor change, from "Reload this page" to "Stop loading this page", in the language of the browser.
         return await read.Do(() => (button.GetCurrentPropertyValue(Id.UIA_FullDescriptionPropertyId) as string, button.CurrentName.ToString()) is ({ Length: > 0 } says, { Length: > 0 } name) && !says.Contains(name, StringComparison.CurrentCultureIgnoreCase));

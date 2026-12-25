@@ -132,6 +132,6 @@ internal sealed class Web(ISurface s)
     }
     public Task<string?> Click(string name, string role = "[a-z ]+") => On("click", name, role);
     public async Task<string?> On(string action, string name, string role = "[a-z ]+", string? text = null) { var id = await Id(name, role); return text == null ? await Do("do", action, "id", id) : await Do("do", action, "id", id, "text", text); }
-    /// <summary>Whether the page says so within this time.</summary>
-    public async Task<bool> Says(string what, double limit = 5) { for (var end = Awake.Now + limit; ; await Task.Delay(40)) { var from = Awake.Now; if ((await Text()).Contains(what)) return true; if (from > end) return false; } }
+    /// <summary>Whether the page says so within this time. On a slow PC, Firefox shows screen readers what has changed only many seconds later when it has just been started.</summary>
+    public async Task<bool> Says(string what, double limit = 20) { for (var end = Awake.Now + limit; ; await Task.Delay(40)) { var from = Awake.Now; if ((await Text()).Contains(what)) return true; if (from > end) return false; } }
 }
