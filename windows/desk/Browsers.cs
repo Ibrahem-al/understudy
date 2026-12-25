@@ -60,8 +60,8 @@ public sealed class Browsers : IBrowser
         try
         {
             Seen s;
-            // One that has just been started can take longer than that to answer for the first time.
-            try { s = await f.Look(); } catch (Busy) when (f.IsNew) { s = await f.Look(); }
+            // One that has just been started can take that long to answer, also more than once.
+            for (var began = Awake.Now; ; await Task.Delay(100)) try { s = await f.Look(); break; } catch (Busy) when (Awake.Now - began < 12) { }
             // Before it is called gone, everything is read once more.
             return f.Tabs(s).FirstOrDefault(t => t.Tab == tab) ?? f.Tabs(await f.Look(true)).FirstOrDefault(t => t.Tab == tab);
         }
@@ -178,17 +178,25 @@ public sealed class Browsers : IBrowser
         if (s.Bar is not { } bar || s.Asks != null) return false;
         // With a space at the end a browser doesn't add the rest of an address that it knows from before.
         var text = url.AbsoluteUri + " ";
-        if (!await f.Do(() =>
+        for (var k = 0; ; k++)
         {
-            if (Reach.Has<IUIAutomationValuePattern>(bar, P.UIA_ValuePatternId) is not { } p) return false;
-            bar.SetFocus();
-            using var b = new SysFreeStringSafeHandle(Marshal.StringToBSTR(text), true);
-            p.SetValue(b);
-            return true;
-        })) return false;
-        await Press(f, "return", pass);
-        return await Left(f, tab, s, 8);
+            if (!await f.Do(() =>
+            {
+                if (Reach.Has<IUIAutomationValuePattern>(bar, P.UIA_ValuePatternId) is not { } p) return false;
+                bar.SetFocus();
+                using var b = new SysFreeStringSafeHandle(Marshal.StringToBSTR(text), true);
+                p.SetValue(b);
+                return true;
+            })) return false;
+            // The keyboard gets there a little later, and before that this key would press something in the page.
+            for (var end = Awake.Now + 1.5; !await HasKeyboard(f, bar); await Task.Delay(30)) if (Awake.Now > end) return false;
+            await Press(f, "return", pass);
+            if (await Left(f, tab, s, 3)) return true;
+            // It is on its way there, or that key got lost.
+            if (k > 0 || !await HasKeyboard(f, bar)) return await Left(f, tab, s, 5);
+        }
     }
+    private static async Task<bool> HasKeyboard(Frame f, IUIAutomationElement e) { try { return await f.Do(() => e.CurrentHasKeyboardFocus); } catch (Eyes.Gone) { return false; } }
     private static Task Press(Frame f, string key, Pass pass) => Send.Press(key, 0.03, () => { if (pass.Refusal is { } no) throw new Failure(no); if (Win.Root(Win.Front) != f.Window) throw new Failure("another window came to the front just now, so nothing was pressed"); });
     public async Task<bool> Back(TabId tab, Pass pass)
     {
@@ -243,8 +251,6 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     public Eyes Read => read;
     public Eyes Act => act;
     private Seen? last;
-    /// <summary>Whether nothing of it has been read yet.</summary>
-    public bool IsNew => last == null;
     /// <summary>What was called the only page while nothing but its question could be seen.</summary>
     private string? only;
 

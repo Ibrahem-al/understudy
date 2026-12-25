@@ -72,6 +72,11 @@ public sealed class FrontTests : BrowserTests
         var no = Click(Find(v, "Cancel"));
         Expect(Rules.Judge(no, await s.About(no)).Is != Is.Ask);
         await s.About(ok);
+        // A question that has just come up lets the first press go by.
+        browser.Deaf = 9;
+        Expect((await s.Do(ok))?.Contains("still there") == true && !browser.Last.Done.ContainsKey("delete"));
+        browser.Deaf = 1;
+        await s.About(ok);
         Expect(await s.Do(ok) == null && browser.Last.Done["delete"] == 1);
         // The user closes a tab of theirs.
         browser.Remove(browser.All[0]);

@@ -237,6 +237,8 @@ public class ShownTests : Real
                 using var guard = Knob.Guard = new Guard(SynchronizationContext.Current!);
                 w.Open(Section.Access);
                 w.UpdateLayout();
+                // The mouse is still where it was in the round before, and what lies under it now is only known a moment later.
+                await Task.Delay(200);
                 await ClickOn(The(w, "Ask each time"));
                 static bool isListed() => PresentationSource.CurrentSources.OfType<HwndSource>().Any(x => x.RootVisual is FrameworkElement { IsVisible: true } r && r.GetType().Name == "PopupRoot");
                 Expect(await Until(() => Task.FromResult(isListed())), $"no list, {Win.Title(Win.Front)}");

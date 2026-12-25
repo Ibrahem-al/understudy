@@ -25,11 +25,25 @@ public abstract class Real : Checks
         Rules.Apps = Programs;
         Session.Drawing = new Pictures();
     }
-    protected static void Go(Func<Task> what) => Loop.Run(async () => { await NoMenu(); await what(); });
-    /// <summary>On a machine that has just been set up, the Start menu opens by itself, over everything.</summary>
+    protected static void Go(Func<Task> what, [CallerMemberName] string name = "") => Loop.Run(async () =>
+    {
+        await NoMenu();
+        Shots.Note($"{name} begins with {InFront}");
+        try { await what(); } finally { Shots.Note($"{name} ends with {InFront}"); }
+    });
+    private static string InFront => Win.Front is { IsNull: false } f ? $"“{Win.Title(f)}” of {Path.GetFileName(Win.Program(Win.Pid(f)))} in front" : "nothing in front";
+    /// <summary>On a machine that has just been set up, the Start menu opens by itself, over everything, and on one of GitHub's it doesn't always go when it is told to.</summary>
     protected static async Task NoMenu()
     {
-        for (var k = 0; k < 5 && Win.Program(Win.Pid(Win.Front)) is { } p && Rx.Has(p, "StartMenuExperienceHost|SearchHost|StartExperiencesApp|ShellExperienceHost"); k++) { await Send.Press("escape", 0, () => { }); await Task.Delay(400); }
+        for (var k = 0; k < 8 && Win.Program(Win.Pid(Win.Front)) is { } p && Rx.Has(p, "StartMenuExperienceHost|SearchHost|StartExperiencesApp|ShellExperienceHost"); k++)
+        {
+            await Send.Press("escape", 0, () => { });
+            await Task.Delay(400);
+            if (k < 2 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") continue;
+            Shots.Screen("menu.png", new(0, 0, 1920, 1080));
+            foreach (var x in Process.GetProcesses()) using (x) if (Rx.Is(x.ProcessName, "^(StartMenuExperienceHost|SearchHost|StartExperiencesApp|ShellExperienceHost)$")) try { x.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            await Task.Delay(800);
+        }
     }
     /// <summary>What a task of the user's own has that is at work before them.</summary>
     protected static Pass Begun(bool hands = true) { var p = new Pass(); p.Begin(); p.Hands(hands); return p; }

@@ -163,5 +163,7 @@ internal static class Shots
         if (folder == null) return;
         Keep(name, Pictures.Png(Pictures.Screen(new(Math.Max(0, b.X), Math.Max(0, b.Y), b.Width, b.Height))));
     }
+    /// <summary>One line more of what went on.</summary>
+    public static void Note(string line) { if (folder == null) return; Directory.CreateDirectory(folder); File.AppendAllText(Path.Combine(folder, "notes.txt"), $"{DateTime.UtcNow:HH:mm:ss} {line}\n"); }
     public static void Keep(string name, byte[]? bytes) { if (folder == null || bytes == null) return; Directory.CreateDirectory(folder); File.WriteAllBytes(Path.Combine(folder, name), bytes); }
 }

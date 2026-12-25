@@ -16,6 +16,8 @@ public class BrowserTests : Real
             var pass = Begun();
             var s = await BrowserSurface.Open(U("https://practice.example" + path), b, pass: pass);
             await s.Settle();
+            // A browser can bring back what it had the last time.
+            if ((await b.Tabs()).Where(t => t.Tab != s.Tab).ToList() is { Count: > 0 } old) { await b.Close(old); await s.Settle(); }
             var kind = await s.Kind();
             if (path == "/page.html" && kind is PageKind.SignIn) throw new Failure($"{kind}");
             s.Accept("practice.example", false);
@@ -87,7 +89,7 @@ public class BrowserTests : Real
         s.Accept("practice.example", false);
         await s.Settle();
         Expect(await web.Says("Late button"), await web.Text());
-        Expect(await web.Do("do", "goto", "text", "https://practice.example/page.html") is null);
+        Expect(await web.Do("do", "goto", "text", "https://practice.example/page.html") is var there && there == null, there);
         s.Accept("practice.example", false);
         await s.Settle();
         // One that opens a tab of its own: the task goes along.

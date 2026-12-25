@@ -175,7 +175,8 @@ function Install-Sdk {
     try { Invoke-WebRequest 'https://dot.net/v1/dotnet-install.ps1' -OutFile $script -UseBasicParsing } catch { Stop-Setup "the .NET SDK couldn't be downloaded: $($_.Exception.Message)" }
     $s = Get-AuthenticodeSignature -LiteralPath $script
     if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { Stop-Setup "what came from https://dot.net/v1/dotnet-install.ps1 isn't signed by Microsoft, so it wasn't run." }
-    Invoke-Step 'Downloading the .NET SDK from Microsoft' (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Channel', '10.0', '-InstallDir', $OwnSdk, '-NoPath')
+    # Said from this folder on, because Microsoft's script takes a [ in the whole path for a pattern and then finds nothing.
+    Invoke-Step 'Downloading the .NET SDK from Microsoft' (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Channel', '10.0', '-InstallDir', '.dotnet', '-NoPath')
 }
 function Build-All {
     [void][IO.Directory]::CreateDirectory($Out)
@@ -283,9 +284,12 @@ function Uninstall-All {
             if (Test-Program has-key) { if (Test-Program forget-key) { Write-Host '  the API key in the Windows Credential Manager' } else { Write-Host '  could not remove the API key from the Windows Credential Manager ("Understudy: Anthropic API key")' } }
         }
         elseif ($all) {
-            # Without the program, Windows's own command does it.
-            $null = & (Join-Path $env:SystemRoot 'System32\cmdkey.exe') '/delete:Understudy: Anthropic API key'
-            if ($LASTEXITCODE -eq 0) { Write-Host '  the API key in the Windows Credential Manager' }
+            # Without the program, Windows does it. Its command cmdkey says that it has, but the key stays.
+            $code = -1
+            try { $code = (Add-Type -PassThru -Namespace UnderstudySetup -Name Vault -MemberDefinition '[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredDeleteW(string name, uint type, uint flags); public static int Delete(string name) { return CredDeleteW(name, 1, 0) ? 0 : Marshal.GetLastWin32Error(); }')::Delete('Understudy: Anthropic API key') } catch { }
+            # 1168: there is none.
+            if ($code -eq 0) { Write-Host '  the API key in the Windows Credential Manager' }
+            elseif ($code -ne 1168) { Write-Host '  could not remove the API key from the Windows Credential Manager ("Understudy: Anthropic API key")' }
         }
         Remove-Things 'its entry in the Start menu' @($Shortcut)
         $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)

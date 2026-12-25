@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Understudy.Windows;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -87,11 +88,15 @@ internal abstract class Floating : Window
         finally { isPlacing = false; }
         return at;
     }
-    /// <summary>Shows it, and draws all of it once more when that is over. A window that has just got its size may otherwise only have the parts in it that changed afterwards.</summary>
+    /// <summary>Shows it, and draws all of it again when that is over, and twice more soon after. A window that has just got its size may otherwise be empty, or only have the parts in it that changed afterwards.</summary>
     protected void Appear()
     {
         Show();
-        Dispatcher.BeginInvoke(() => PInvoke.InvalidateRect(Handle, default(RECT?), false), System.Windows.Threading.DispatcherPriority.ContextIdle);
+        void draw() => PInvoke.InvalidateRect(Handle, default(RECT?), false);
+        Dispatcher.BeginInvoke(draw, DispatcherPriority.ContextIdle);
+        var (again, left) = (new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) }, 2);
+        again.Tick += (_, _) => { draw(); if (--left == 0 || !IsVisible) again.Stop(); };
+        again.Start();
     }
     /// <summary>How high something would be, in pixels.</summary>
     protected static double HeightOf(FrameworkElement e, Screen on) { e.Measure(new(on.Work.Width / on.Scale - 16, double.PositiveInfinity)); return e.DesiredSize.Height * on.Scale; }

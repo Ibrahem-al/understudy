@@ -38,6 +38,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
     /// <summary>So many times a window doesn't come to the front.</summary>
     public int Misses { get; set; }
     public bool IsStuck { get; set; }
+    /// <summary>So many presses on a button of a question do nothing.</summary>
+    public int Deaf { get; set; }
     /// <summary>Whether a page scrolls when it is asked to. Null: it says so, and nothing moves.</summary>
     public bool? Scrolls { get; set; } = true;
     /// <summary>New windows don't come to the front.</summary>
@@ -157,6 +159,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         public Task<bool> Press(Node n)
         {
             var p = P;
+            if (n.Key.Contains('?') && b.Deaf-- > 0) return Task.FromResult(true);
             if (n.Key.EndsWith("?ok")) { var does = p.Asks!.Value.Does; p.Asks = null; p.Done[does] = p.Done.GetValueOrDefault(does) + 1; return Task.FromResult(true); }
             if (n.Key.EndsWith("?no")) { p.Asks = null; return Task.FromResult(true); }
             if (n.Handle is not XElement e) return Task.FromResult(false);

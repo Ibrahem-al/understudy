@@ -364,6 +364,7 @@ public sealed class BrowserSurface : ISurface, IBefore
             case "click" or "double_click":
                 if (n == null) return a.X != null ? "nothing is at that point" : "click needs an id";
                 if (a.Kind == "click" && role is "select") return $"use set with [{a.Id}] and one of its options";
+                if (a.Kind == "click" && Asked is { } question && n.IsIn(question)) return await Answer(question, n, a.Id ?? 0);
                 if (a.Kind == "click" && (role == "field" ? await page.Focus(n) : await page.Press(n) || role is "option" or "tab" && await page.Select(n))) return null;
                 // Only where one sees it, because whatever lies there gets a real click.
                 if (!await page.IsSeen(n)) return $"[{a.Id}] is covered by something else, or out of sight. Scroll to it, or close what lies over it";
@@ -373,6 +374,18 @@ public sealed class BrowserSurface : ISurface, IBefore
             case "type" or "key": return a.Text == null ? $"{a.Kind} needs text" : await Press(a, n, role);
             default: return $"unknown action \"{a.Kind}\" on a page";
         }
+    }
+    /// <summary>Presses a button in a question of the page. A question that has only just come up takes no presses yet, so that nobody hits a button by accident, and it doesn't say so. When it is still there, it is pressed once more.</summary>
+    private async Task<string?> Answer(Node question, Node button, int i)
+    {
+        var (words, says) = (Reading.TextOf(question, 1500), reading.Label(button));
+        for (var k = 0; k < 2; k++)
+        {
+            if (!await page.Press(button)) return $"[{i}] can't be pressed";
+            for (var end = Awake.Now + 0.8; Awake.Now < end; await Task.Delay(40))
+                if (await Look() == null || Asked is not { } q || q.Key != question.Key || Reading.TextOf(q, 1500) != words || reading.Same(button) is not { } now || reading.Label(now) != says) return null;
+        }
+        return "the question is still there. Look again";
     }
     private async Task<string?> Scroll(Act a)
     {
