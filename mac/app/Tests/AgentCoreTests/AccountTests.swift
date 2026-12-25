@@ -280,7 +280,7 @@ import WebKit
         var asked: [Question.Kind] = []
         for _ in 0..<2 {
             let s = p.session(byUser: true, spoken: true) { k, _, _ in asked.append(k); return true }
-            for _ in 0..<2 { #expect(try await !s.open("web.snapchat.com/account", keep: true, account: true).failed) } // one task
+            for _ in 0..<2 { let r = try await s.open("web.snapchat.com/account", keep: true, account: true); #expect(!r.failed, "\(r.text) \(p.server.seen) \(s.log)") } // one task
             await s.close()
         }
         #expect(asked == [.loginOnce, .loginOnce])

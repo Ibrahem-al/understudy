@@ -43,7 +43,7 @@ package enum Named: Equatable, Sendable {
             return nil
         }
         // Where there is an app and a site of that name, nobody can tell which one they mean.
-        let own = kind == .site || everyday.contains(key) ? nil : app(name)
+        let own = kind == .site || kind != .app && everyday.contains(key) ? nil : app(name)
         // "Show me the numbers", "open my photos", "open the preview" are rarely about the app of that name.
         guard own == nil || kind == .app || isBare else { return nil }
         switch (site, own) { case (let u?, nil): return .page(u); case (nil, _?): return .app(name); default: return nil }

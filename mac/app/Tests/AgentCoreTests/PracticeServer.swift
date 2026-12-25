@@ -123,9 +123,12 @@ final class PracticeServer: @unchecked Sendable {
         return kept
     }
     static func load(_ p: SignInPage, _ u: String) async throws {
-        p.go(URL(string: u)!)
-        for _ in 0..<200 { try await Task.sleep(for: .milliseconds(20)); if p.web.url?.absoluteString == u, !p.web.isLoading, p.host == p.web.url?.host() { return } }
-        throw Failure("\(u) did not load: \(p.note)")
+        // With many tests at once WebKit sometimes starts its network process anew, and what was loading then never comes. So it is tried again.
+        for _ in 0..<3 {
+            p.go(URL(string: u)!)
+            for _ in 0..<400 { try await Task.sleep(for: .milliseconds(20)); if p.web.url?.absoluteString == u, !p.web.isLoading, p.host == p.web.url?.host() { return } }
+        }
+        throw Failure("\(u) did not load: \(p.note.isEmpty ? "it isn't there after three tries" : p.note)")
     }
     func open(_ u: String, byUser: Bool = false) async throws -> WebSurface {
         let url = URL(string: u)!, w = WebSurface(url, askedByUser: byUser, login: try await accounts.pass(for: Logins.site(url.host()!)), downloads: folder.appendingPathComponent("Downloads"))

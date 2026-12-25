@@ -24,7 +24,7 @@ package final class Front {
     /// The programs it works in.
     private var pids: Set<pid_t> = []
     /// They have pressed something while another app was in front. It may have been the click that brought one of these to the front, and that one can have opened something here.
-    private var wasElsewhere = false
+    private var wasElsewhere = false, elsewhereAt = 0.0
     /// Called before the first step in an app.
     package var startsInApps: () -> Void = {}
 
@@ -66,11 +66,11 @@ package final class Front {
         if scene != nil, await !w.isShown() { return }
         try await letGo()
     }
-    /// Before something comes to the front, wherever the user is typing right now.
-    func letGo() async throws {
+    /// Before something comes to the front, wherever the user is typing right now. `isStep`: before a step in an app, which brings nothing there.
+    func letGo(isStep: Bool = false) async throws {
         try await idling(free)
         arrived()
-        wasElsewhere = false // what they did a moment ago hasn't brought them here, so if this app comes to the front now, it was us
+        if !isStep { wasElsewhere = false } // what they did a moment ago hasn't brought them here, so if this app comes to the front now, it was us
         passes.forEach { $0.resume() }
     }
 
@@ -148,25 +148,36 @@ package final class Front {
     }
     /// The user has moved the mouse or pressed something. What is being typed or dragged in an app stops there.
     package func touched() { passes.forEach { $0.pause() } }
-    /// Not only moved the mouse, so something else may be in front or selected now. What they type in another app changes nothing here.
+    /// Not only moved the mouse, so something else may be in front or selected now. What they type in another app changes nothing here, and neither does what they press in
+    /// a window of ours, such as Allow: that isn't told here at all.
     package func pressed() {
-        if let p = apps.who(), !pids.isEmpty, !pids.contains(p) { return wasElsewhere = true }
+        if let p = apps.who(), !pids.isEmpty, !pids.contains(p) { return (wasElsewhere, elsewhereAt) = (true, Awake.now) }
         arrived()
         (touches, lastPress) = (touches + 1, Awake.now)
     }
     /// Counts what they pressed elsewhere if it can have brought them here. Called whenever another app comes to the front, too, because this one may be behind again before anybody looks.
     package func arrived() {
         guard wasElsewhere, isHere else { return }
-        (wasElsewhere, touches, lastPress) = (false, touches + 1, Awake.now)
+        wasElsewhere = false
+        // A step that needs the keyboard has brought it here since, and not they.
+        if passes.contains(where: { $0.broughtAt > elsewhereAt }) { return }
+        (touches, lastPress) = (touches + 1, Awake.now)
     }
     private var lastPress = -Double.infinity
     /// An app takes a moment to show what they have just opened in it. Read sooner, it would still show what was there before, and that would pass for what is there now.
-    func redrawn() async throws {
+    /// `isSure`: for a yes, which nobody can take back. Then even a slow app has had the time.
+    func redrawn(isSure: Bool = false) async throws {
         arrived()
-        guard Awake.now - lastPress < redraw else { return }
-        try await idling { while Awake.now - lastPress < redraw { try await Task.sleep(for: .milliseconds(20)) } }
+        let wait = isSure ? slowest : redraw
+        guard Awake.now - lastPress < wait else { return }
+        // They are told why nothing happens: it goes on as soon as they pause there.
+        if isSure, wait - (Awake.now - lastPress) > 1 { scene?.desk.doing(id, "waiting until you pause in the app it works in") }
+        try await idling { while Awake.now - lastPress < wait { try await Task.sleep(for: .milliseconds(20)) } }
     }
+    /// They have pressed something so lately that a slow app may not have shown it yet.
+    var isFresh: Bool { Awake.now - lastPress < slowest }
     var redraw = 0.5
+    private var slowest: Double { redraw * 10 }
     /// Whether an app of this task is in front.
     var isHere: Bool { apps.who().map(pids.contains) ?? true }
     /// This task has its app or its tab back, in which another one of theirs has worked meanwhile. The same field may show another note by now.
@@ -289,7 +300,7 @@ package final class Front {
         return (some.first(where: \.isShown) ?? some[0], some.count)
     }
 
-    package enum Tabs: String, CaseIterable { case show, close, closeAll = "close_all", next, previous, list }
+    package enum Tabs: String, CaseIterable { case show, close, closeOthers = "close_others", closeAll = "close_all", next, previous, list }
     /// `words` name the tabs, as the user says it. Nothing about a tab is in the answer that the user hasn't said themselves.
     package func tabs(_ what: Tabs, _ words: String = "", goal: String) async throws -> Session.Result {
         do {
@@ -312,6 +323,13 @@ package final class Front {
                 let some = try await matching(words, goal), n = some.count
                 if !Words.isNamed(words, in: said, tab: true, count: n), try await !sure("Close \(n == 1 ? "the tab" : "the \(n) tabs") with \(Words.quote(words)) in the title or address?", "closes \(n == 1 ? "it" : "them") in Safari") { throw Failure("the user doesn't want that") }
                 return .init(text: Self.told(try await close(some), of: n) + " Those with \(Words.quote(words)) in their title or address.")
+            case .closeOthers:
+                guard Words.mentionsClosing(goal) else { throw Failure("the user hasn't said that tabs should close") }
+                // What they have said plainly counts, whatever the model has made of it.
+                var plain: (keep: [String], everywhere: Bool)?
+                for c in Words.closings(goal) { if case .others(let k, let e) = c { plain = (k, e) } }
+                let names = plain?.keep ?? words.components(separatedBy: CharacterSet(charactersIn: ",;")).flatMap { $0.components(separatedBy: " and ") }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                return try await .init(text: closeOthers(but: names, everywhere: plain?.everywhere ?? !names.isEmpty, isSaid: plain != nil, goal: goal))
             case .closeAll:
                 guard Words.mentionsClosing(goal) else { throw Failure("the user hasn't said that tabs should close") }
                 return try await .init(text: closeAll(isSaid: Words.closings(goal).contains(.allTabs)))
@@ -354,6 +372,19 @@ package final class Front {
         if !isSaid, try await !sure("Close \(all.count == 1 ? "the one tab" : "all \(all.count) tabs") in Safari?", "closes them in every window. Those of private windows can’t be opened again") { return "I closed nothing." }
         return Self.told(try await close(all), of: all.count)
     }
+    /// All but the tabs with these names, or but the one in front. When one of the names fits no tab, nothing closes: it may have been heard wrong.
+    private func closeOthers(but names: [String], everywhere: Bool, isSaid: Bool, goal: String) async throws -> String {
+        let all = try await safari.tabs(), front = names.isEmpty ? try await shown() : nil
+        for n in names {
+            if !isSaid { try Self.check(n, goal) }
+            guard all.contains(where: { Self.matches($0, n) }) else { throw Failure("no open tab has \(Words.quote(n)) in its title or address, so nothing was closed") }
+        }
+        let some = all.filter { t in front.map { t.tab != $0.tab && (everywhere || t.tab.window == $0.tab.window) } ?? !names.contains { Self.matches(t, $0) } }
+        let kept = front != nil ? "the one in front of you" : names.map { Words.quote($0) }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+        guard !some.isEmpty else { return "No other tab is open." }
+        if !isSaid, try await !sure("Close \(some.count == 1 ? "1 tab" : "\(some.count) tabs") and keep \(kept)?", front == nil || everywhere ? "closes \(some.count == 1 ? "it" : "them") in every window. Those of private windows can’t be opened again" : "closes \(some.count == 1 ? "it" : "them") in Safari") { return "I closed nothing." }
+        return Self.told(try await close(some), of: some.count) + " I kept \(kept)."
+    }
     /// Never a bank, a password page or a private window. Of mail and messages only the site, because their titles tell what is in them.
     static func mayBeTold(_ t: OpenTab) -> Bool { !t.isPrivate && URL(string: t.address).map { ["http", "https"].contains($0.scheme) && Rules.site($0, askedByUser: true, signedIn: true) == nil } == true }
     static func told(_ t: OpenTab) -> String {
@@ -366,10 +397,17 @@ package final class Front {
         if case .media(let m) = q { return (true, try await media(m)) }
         if case .knob(let k) = q { let r = knobs.turn(k); return (r.isDone, r.text) }
         // The one that is in front while they say it, whatever another task puts there before this one gets its turn.
-        let one = q == .closeTab ? try await shown() : nil
+        let one = [.closeTab, .closeOthers].contains(q) ? try await shown() : nil
+        // Tabs move while this waits. Safari closes only those that are still where they are on this list.
+        let others = q == .closeOthers ? try await safari.tabs().filter { $0.tab.window == one?.tab.window && $0.tab != one?.tab } : []
         try await started()
         if case .settings(let p) = q { return (try await open(p), "Here you are.") }
         if q == .closeAll { return (true, try await closeAll()) }
+        if q == .closeOthers {
+            guard !others.isEmpty else { return (true, "No other tab is open here.") }
+            let n = try await close(others)
+            return (n == others.count, Self.told(n, of: others.count))
+        }
         if let one { let n = try await close([one]); return (n == 1, Self.told(n, of: 1)) }
         let r = try await tabs(q == .nextTab ? .next : .previous, goal: goal)
         return (!r.failed, r.text)
@@ -464,19 +502,23 @@ package final class Front {
 @MainActor
 package final class PatientSafari: SafariBridge {
     private let real: () throws -> SafariBridge, turnOn: (Switch, @escaping @MainActor () async -> Bool) async throws -> Bool
-    private var refused: Set<Switch> = []
+    /// When a switch looked as if it were on and wasn't. That can only be told with Safari open, so without it the next try comes a while later.
+    private var wrong: [Switch: Date] = [:]
+    var looksAgainAfter = 20.0
     package init(_ real: @escaping () throws -> SafariBridge, turnOn: @escaping (Switch, @escaping @MainActor () async -> Bool) async throws -> Bool) { (self.real, self.turnOn) = (real, turnOn) }
 
     private func go<T>(probing tab: SafariTab? = nil, _ f: (SafariBridge) async throws -> T) async throws -> T {
         while true {
             do { return try await f(real()) } catch let m as Missing {
-                let isOn = { @MainActor [real] () async -> Bool in
+                let isOn = { @MainActor [real, wrong, looksAgainAfter] () async -> Bool in
                     guard let b = try? real() else { return false }
+                    if m.what == .automation, let w = wrong[m.what], -w.timeIntervalSinceNow < looksAgainAfter { return (try? await b.tabs())?.isEmpty == false }
                     // The tab may have gone meanwhile. Only this one error means that the switch is off.
                     if m.what == .javascript, let tab { do { _ = try await b.run("'1'", in: tab); return true } catch { return !(error is Missing) } }
                     return (try? await b.tabs()) != nil
                 }
-                guard !refused.contains(m.what), try await turnOn(m.what, isOn) else { refused.insert(m.what); throw Failure("“\(m.what.name)” isn’t switched on yet") }
+                guard try await turnOn(m.what, isOn) else { throw Failure("“\(m.what.name)” isn’t switched on yet") }
+                wrong[m.what] = Date()
             }
         }
     }
@@ -493,6 +535,21 @@ package final class PatientSafari: SafariBridge {
     package func isSeen(_ window: Int) -> Bool { (try? real())?.isSeen(window) ?? false }
     package func isNear(_ window: Int) -> Bool { (try? real())?.isNear(window) ?? false }
     package var sincePressed: Double { (try? real())?.sincePressed ?? .infinity }
+}
+
+/// Asks the user for a switch that is off. After a "not now" nobody asks for the same one again, whoever goes on with the task, until they have said something new.
+@MainActor
+package final class Switches {
+    private let ask: (Switch, @escaping @MainActor () async -> Bool) async throws -> Bool, said: () -> Int
+    private var refused: [Switch: Int] = [:]
+    /// `said`: how often the user has added something to the task.
+    package init(said: @escaping () -> Int, ask: @escaping (Switch, @escaping @MainActor () async -> Bool) async throws -> Bool) { (self.said, self.ask) = (said, ask) }
+    package func turnOn(_ w: Switch, _ isOn: @escaping @MainActor () async -> Bool) async throws -> Bool {
+        guard refused[w] != said() else { return false }
+        let yes = try await ask(w, isOn)
+        refused[w] = yes ? nil : said()
+        return yes
+    }
 }
 
 /// Which windows of Safari are private. Its commands for other programs don't say, only the window's name does: "Page, Private Browsing", in the language Safari is in.

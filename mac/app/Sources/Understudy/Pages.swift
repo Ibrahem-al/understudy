@@ -5,13 +5,12 @@ import ServiceManagement
 /// What each section of the window shows right now.
 extension Engine {
     func home(_ asks: [Card]) -> Page {
-        let lines = desk.lines, later = Set(desk.waiting.map(\.id)), more = desk.questions.count - asks.count
+        let lines = desk.lines, later = Set(desk.waiting.map(\.id))
         let others = commands.busy.filter { b in !desk.jobs.contains { !$0.byUser && $0.owner == b.session && !$0.state.over } }
             .map { Page.Row(id: "agent \($0.session)", mark: .working, title: "\($0.who) is using a hidden window", acts: [.init(title: "Stop", tag: .card(.stopAgent($0.session)))]) }
         let old = desk.jobs.filter { $0.state.over && !$0.isUnnamed }.suffix(40).reversed(), midnight = Calendar.current.startOfDay(for: Date())
         let isToday: (Job) -> Bool = { ($0.ended ?? $0.created) >= midnight }
-        var n = asks.count + max(more, 0)
-        if asks.isEmpty { n = 0 }
+        let n = asks.count
         return Page(title: n == 0 ? lines.isEmpty && others.isEmpty ? "Nothing is going on" : "Nothing needs you" : n == 1 ? "One thing needs you" : "\(n) things need you", act: lines.count + others.count > 1 ? .init(title: "Stop all", tag: .card(.stopAll)) : nil, asks: asks, parts: [
             .init(title: "Now", rows: lines.filter { !later.contains($0.id) }.map(Self.line) + others),
             .init(title: "In line", rows: lines.filter { later.contains($0.id) }.map(Self.line)),
@@ -29,7 +28,7 @@ extension Engine {
     /// A task that is over. An agent's words are never without its name.
     static func over(_ j: Job) -> Page.Row {
         let answer = j.answer.trimmingCharacters(in: .whitespacesAndNewlines), first = answer.split(separator: "\n").first.map(String.init) ?? "", who = j.byUser ? "" : "\(j.from): "
-        let text = who + (j.state == .stopped ? j.cut == true ? first : "Stopped." : j.state == .failed ? "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
+        let text = who + (j.state == .stopped ? j.cut == true ? first : "Stopped." : j.state == .failed ? first.isEmpty ? "Didn’t work." : first.hasPrefix("It didn") ? first : "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
         var acts: [Page.Act] = [.init(title: "Copy", tag: .card(.copy(j.id)))]
         if j.byUser { acts.append(.init(title: "Do it again", tag: .again(j.id))) }
         let page = j.page.flatMap(Session.shown) != nil

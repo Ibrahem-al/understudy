@@ -29,7 +29,7 @@ package enum Knob: Equatable, Sendable {
     /// Whether the user has said anything about it. A page has no business in how loud it is here.
     func isMeant(in goal: String) -> Bool {
         let words = switch self {
-        case .volume: "volume|sounds?|audio|loud(er|ly)?|quiet(er|ly)?|(un)?mute|silen(t|ce)|hear|noise|speakers?|music|turn (it|that|this)"
+        case .volume: "volume|sounds?|audio|loud(er|ly)?|quiet(er|ly)?|(un)?mute|silen(t|ce)|hear|noise|speakers?|music|(turn|lower|raise|bring) (it|that|this)"
         case .brightness: "bright(er|ness|en)?|dark(er|ness)?|dim(mer)?|screen|display|glare"
         case .dark: "dark|light|theme|appearance|night"
         }
@@ -235,5 +235,24 @@ package enum SettingsPage: String, CaseIterable, Sendable {
         self = p
     }
     /// Whether the user's words are about it, or about settings at all.
-    func isMeant(in goal: String) -> Bool { !Words.matches(#"\b("# + (["settings?", "preferences"] + ([rawValue] + others).map(NSRegularExpression.escapedPattern)).joined(separator: "|") + #")\b"#, goal).isEmpty }
+    func isMeant(in goal: String) -> Bool {
+        // What people say about a thousand other things.
+        let names = ([rawValue] + others).filter { !["about", "general", "time", "date", "background", "power", "output", "accounts"].contains($0) }.map(NSRegularExpression.escapedPattern)
+        return !Words.matches(#"\b("# + (["settings?", "preferences"] + names + also).joined(separator: "|") + #")\b"#, goal.replacingOccurrences(of: "’", with: "'")).isEmpty
+    }
+    /// What they speak of when they mean it.
+    private var also: [String] {
+        switch self {
+        case .bluetooth: ["air ?pods?", "headphones?", "earbuds?", "headset", "pair(ing)?"]
+        case .storage: ["(disk|free|enough|hard drive) (space|storage)", "(space|storage)\\b.{0,30}\\b(left|free|full)", "how much (space|storage)", "disk", "(is|computer|mac|macbook|laptop|hard drive|drive)('?s)?( almost| nearly)? full", "(out of|low on) (space|storage)"]
+        case .wallpaper: ["(desktop|mac|mac's|screen|computer|laptop|my|new|different) background", "background (picture|image|photo|of (my|the) (desktop|screen|mac|computer))"]
+        case .battery: ["low power", "power (mode|saving|saver|use|usage|consumption)", "sav(e|ing) power"]
+        case .sound: ["(output|input)( device)?", "microphones?", "mic"]
+        case .about: ["about (this|my|the) (mac|computer|macbook|laptop)", "(mac ?os|os|system|which|what) version", "version of mac ?os", "serial number", "what mac", "which mac", "how much (ram|memory)"]
+        case .clock: ["(date|time) (and|&) (date|time)", "(12|24|twelve|twenty.four).hour", "(my|the) time'?s wrong", "clock", "(wrong|change|set|fix|adjust|correct)( the| my)?( \\w+)? (time|date)", "(time|date) (is |on (my|this|the) (mac|computer|laptop)|shown)"]
+        case .accounts: ["(mail|google|icloud|e-?mail|internet|outlook|exchange|my) accounts?", "accounts? (on|of|in) (this|my|the) (mac|computer|laptop)"]
+        case .updates: ["up to date", "updates?"]
+        default: []
+        }
+    }
 }

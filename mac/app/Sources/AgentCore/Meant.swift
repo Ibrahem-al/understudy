@@ -13,8 +13,13 @@ enum Meant {
         Words.clean(line).replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: #"\bnever-?mind\b"#, with: "never mind", options: [.regularExpression, .caseInsensitive]).replacingOccurrences(of: #"(n't|\b(dont|do not|not|never)) forget (to |about )?"#, with: " ", options: [.regularExpression, .caseInsensitive])
     }
     private static let no = #"(?:n't|\b(?:dont|do not|not|never|without|except|besides|ignore|skip|forget|leave out|stay out|keep out|stay away|keep away|nvm+(?= [\p{L}\p{N}])))\b"#
-    /// How far a "no" goes: to the end of the sentence, or to ", just …".
-    private static let rest = #"(?:(?!, ?(?:just|only|but|instead)\b)[^.;!?])*"#
+    /// How far a "no" goes: to the end of the sentence, or to ", just …". It also ends after one whole wish, where the next and last one begins: "don't check Gmail, check Outlook".
+    /// "Don't read my mail, open my messages or look at my photos" is all one "no", and so is "do not, under any circumstances, open my mail".
+    private static let rest: String = {
+        let verb = "(?:check|open|use|look|read|try|search|go|touch|answer|reply|send|write|see|show)", next = #"(?=, ?(?:please )?"# + verb + #"\b(?![^.;!?]*(?:[,&/]|\b(?:or|and|nor|either|without|unless|until|before|under|ever|at all|any|anymore|whatsoever|no matter|plus)\b)))"#
+        let one = #"(?<!\bnever) "# + "(?:(?:please|even|ever|really|just|go|go and) )?(?:" + verb + #") (?:(?:at|in|into|on|through|to) )?(?!(?:or|and|nor)\b)[^.,;!?]{2,40}"# + next
+        return "(?:" + one + #"|(?:(?!, ?(?:just|only|but|instead)\b)[^.;!?])*)"#
+    }()
     private static let against = #"(?:\bleave (?:my|the|his|her|their) [^.;!?,]{1,40} alone\b|\bleave [^.;!?,]{1,40} out\b|\b(?:instead of|rather than)\b[^.,;!?]*|"# + no + rest + ")"
     /// Whether their words still ask for something after everything they have said. Each line is said later than the one before it, and what is said last wins:
     /// "never mind Gmail, just the weather" takes back the Gmail of the first line. `isNo`: whether a part with a "no" in it takes it back.
@@ -76,19 +81,33 @@ enum Meant {
 
     /// Words for mail, and words for messages of any kind.
     private static let mail = #"\b(e-?mail(s|ed|ing|box)?|mails?|mailbox(es)?|inbox(es)?|gmail|outlook|hotmail)\b"#
-    private static let chat = #"\b(messag(e|es|ed|ing)|dm'?(s|ed|d)?|chats?|conversations?|inbox(es)?|texted|texting|text messages?|texts|repl(y|ies) to|text (him|her|them|back|my))\b"#
+    private static let chat = #"\b(messag(e|es|ed|ing)|dm'?(s|ed|d)?|chats?|conversations?|inbox(es)?|texted|texting|text messages?|texts|repl(y|ies) to|text (him|her|them|back|my)|(send|write|shoot) (?!(?:an?|the)\b)([\p{L}'’-]+ ){1,3}an? (quick |short )?text(?! (file|document|field|box))|(send|write|shoot) an? (quick |short )?text to|(send|shoot) an? (quick |short )?text(?! (file|document|field|box|editor)))\b"#
+    /// "Did he write back", "what Sam wrote me": mail or messages, whichever it is. What somebody has written or said without a word that it was to them may just as well be in the news.
+    private static func tells(_ w: String) -> Bool {
+        let end = #"(?=\s*(?:[.,;:!?]|$|(?:and|about|please|yet|already|today|yesterday|earlier|on|this morning|last night|tonight)\b))"#, me = "(?: to)? (?:me|us)(?: back)?"
+        let done = "(?:wrote|written|write|answered|answer|repl(?:y|ied)|responded|respond|texted|text|messaged|message|e?mailed|e?mail)"
+        return has(w, #"\b(?:wrote|written|writes?|writing|answered|repl(?:y|ied)|responded|respond) back(?: to)? (?:me|us)\b|\b(?:wrote|written|writes?|write) back"# + end + #"|\b(?:wrote|written|said|answered|replied)"# + me + #"\b|\b(?:what|whatever|anything|something|everything) [^.,;:!?]{1,30} sent"# + me + #"\b"#)
+            // "The link Sam sent me", and not "Amazon sent me the wrong size".
+            || has(w, #"\b(?:links?|files?|attachments?|photos?|pictures?|pics?|images?|documents?|docs?|pdfs?|invoices?|videos?|articles?|address|forms?|contracts?|lists?|things?|stuff|notes?|invites?|invitations?|resumes?|slides?|spreadsheets?|recipes?|songs?|code) (?:that |which )?[^.,;:!?]{1,25} sent"# + me + #"\b"#)
+            // Only messages are texted.
+            || has(w, #"\b(?:did|has|have) (?!(?:the|a|an|this|that|these|those|your|our|its)\b)[\p{L}'’-]+(?: [\p{L}'’-]+)? (?:just |ever |already )?text(?:ed)?"# + end)
+            // "Did he reply about the lease" is about a message. "Did they write about the war" is in the news as well.
+            || has(w, #"\b(?:did|has|have) (?:he|she|they|my [\p{L}'’-]+) (?:just |ever |already )?(?!writ(?:e|ten) about\b)"# + done + "(?:" + me + ")?" + end)
+            // Somebody by name, and then it takes the "me".
+            || has(w, #"\b(?:did|has|have) [\p{L}'’-]+(?: [\p{L}'’-]+)? (?:just |ever |already )?"# + done + me + end)
+    }
     /// With the same words in them, and about something else.
-    private static let otherwise = #"\b(e-?mail address(es)?|(error|warning|status|log|commit|success|failure|system|secret|hidden|welcome|pop-?up) messages?|chat ?gpt|chat ?bots?|(weather|market|economic|job|earnings) outlook|outlook (for|on|is)|street view)\b"#
+    private static let otherwise = #"\b(e-?mail address(es)?|(error|warning|status|log|commit|success|failure|system|secret|hidden|welcome|pop-?up) messages?|chat ?gpt|chat ?bots?|(weather|market|economic|job|earnings) outlook|(?<!\b(check|open|use|read|search|try|to|in|on|my|with|from|via|through) )outlook (for|on|is)|street view)\b"#
     /// Whether they ask for something, by what they have said last: "don't look in my mail" takes back what they said before. What they leave out of it, such as the
     /// mails from somebody, takes nothing back, and neither does what isn't to be done with them, such as sending one.
     private static func asks(_ wish: String, _ says: (String) -> Bool) -> Bool {
         func isNo(_ t: String) -> Bool {
-            says(t) && has(t, #"\b(look|read|open|use|check|touch|search|see|access|peek|scan|browse|mind|forget|go (in|into|to|through|near)|alone)\b|\bout$|^(n't|dont|do not|not|never|stay out|keep out|stay away|keep away|skip|ignore|nvm+) (even )?(in|into|of|from|my|the|any|that|those|with)\b"#) && !has(t, #"\b(mails?|e-?mails?|messages?|chats?|ones?) (from|about|with|of|that|by|to)\b"#)
+            says(t) && has(t, #"\b(look|read|open|use|check|touch|search|see|access|peek|scan|browse|mind|forget|go (in|into|to|through|near)|alone)\b|\bout$|^(n't|dont|do not|not|never|stay out|keep out|stay away|keep away|skip|ignore|nvm+) (even )?(in|into|of|from|my|the|any|that|those|with)\b|^((n't|dont|do not|not|never) (bother|worry|deal|mess) ((with|about) )?|not |skip |ignore |nvm+ )(my |the )?[^\s,]+ *$"#) && !has(t, #"\b(mails?|e-?mails?|messages?|chats?|ones?) (from|about|with|of|that|by|to)\b"#)
         }
         return stands(wish, isNo: { isNo($0) }) { says($0.replacingOccurrences(of: otherwise, with: " ", options: [.regularExpression, .caseInsensitive])) }
     }
     /// These hold nothing but messages, so their name says it all. Elsewhere, such as on Instagram, it takes a word for the messages themselves.
-    private static let onlyMessages: [(host: String, names: [String])] = [("mail.google.com", ["gmail", "google mail"]), ("outlook.live.com", ["outlook"]), ("outlook.office.com", ["outlook"]), ("outlook.office365.com", ["outlook"]), ("outlook.cloud.microsoft", ["outlook"]), ("mail.yahoo.com", ["yahoo mail"]), ("mail.proton.me", ["proton", "protonmail"]), ("icloud.com", ["icloud"]),
+    private static let onlyMessages: [(host: String, names: [String])] = [("mail.google.com", ["gmail", "google mail"]), ("outlook.live.com", ["outlook", "hotmail"]), ("outlook.office.com", ["outlook"]), ("outlook.office365.com", ["outlook"]), ("outlook.cloud.microsoft", ["outlook"]), ("mail.yahoo.com", ["yahoo mail"]), ("mail.proton.me", ["proton", "protonmail"]), ("icloud.com", ["icloud"]),
         ("web.whatsapp.com", ["whatsapp"]), ("messages.google.com", ["google messages"]), ("chat.google.com", ["google chat"]), ("voice.google.com", ["google voice"]), ("messenger.com", ["messenger"]), ("web.telegram.org", ["telegram"]), ("web.snapchat.com", ["snapchat"]), ("slack.com", ["slack"]), ("discord.com", ["discord"]), ("teams.microsoft.com", ["teams"]), ("teams.live.com", ["teams"]), ("teams.cloud.microsoft", ["teams"])]
     /// Whether their words send a task to this page with their mail or messages.
     static func messages(at u: URL, in wish: String) -> Bool {
@@ -96,12 +115,14 @@ enum Meant {
         return asks(wish) { w in
             // The very address.
             if w.lowercased().contains(host + (path.isEmpty ? "" : "/" + path)), !host.isEmpty { return true }
-            return names.contains { Front.has(w, $0) } || has(w, isMail(host + "/" + path) ? mail : chat)
+            // "Outlook" is a word for mail, but not for the mail that is at Google.
+            let others = names.isEmpty ? [] : ["gmail", "outlook", "hotmail"].filter { !names.contains($0) }, w = others.reduce(w) { $0.replacingOccurrences(of: #"\b\#($1)\b"#, with: " ", options: [.regularExpression, .caseInsensitive]) }
+            return names.contains { Front.has(w, $0) } || has(w, isMail(host + "/" + path) ? mail : chat) || tells(w)
         }
     }
     private static func isMail(_ place: String) -> Bool { has(place, #"(mail|outlook|inbox|owa|exchange|zimbra|roundcube|mailbox|postfach|app\.hey\.com|icloud)"#) && !has(place, #"messag|chat|direct"#) }
     static func messages(app title: String, in wish: String) -> Bool {
-        asks(wish) { w in Front.isNamed(title, in: w) || has(w, has(title, #"^(mail|.*outlook|spark|mimestream|airmail.*|superhuman|canary mail|thunderbird)$"#) ? mail : chat) || has(title, "^messages$") && w.range(of: #"\b[Tt]ext \p{Lu}"#, options: .regularExpression) != nil }
+        asks(wish) { w in Front.isNamed(title, in: w) || has(w, has(title, #"^(mail|.*outlook|spark|mimestream|airmail.*|superhuman|canary mail|thunderbird)$"#) ? mail : chat) || tells(w) || has(title, "^messages$") && w.range(of: #"\b[Tt]ext \p{Lu}"#, options: .regularExpression) != nil }
     }
 
     /// Whether they have asked for this app, by its name or by what it is there for.

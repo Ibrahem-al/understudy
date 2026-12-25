@@ -191,10 +191,14 @@ class ShapeButton: NSButton {
     override func draw(_ r: NSRect) {
         let fill: NSColor? = if let look { (kind != .bare || isOn ? look.fill : isInside ? look.hover : nil)?.usingColorSpace(.sRGB) } else { switch kind { case .main: .white; case .soft: Look.soft; case .bare: isInside ? Look.soft : nil } }
         if let fill {
-            (isInside && isEnabled && kind != .bare ? fill.blended(withFraction: 0.14, of: kind == .main ? .black : .white) ?? fill : fill).withAlphaComponent(isEnabled ? 1 : 0.55).setFill()
+            (isInside && isEnabled && kind != .bare ? fill.blended(withFraction: 0.14, of: kind == .main ? .black : .white) ?? fill : fill).withAlphaComponent(isEnabled ? 1 : 0.7).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: radius ?? bounds.height / 2, yRadius: radius ?? bounds.height / 2).fill()
         }
-        super.draw(r)
+        guard !isEnabled, image == nil else { return super.draw(r) }
+        // macOS greys out the words of a button that waits, until nobody can read them.
+        let t = NSMutableAttributedString(attributedString: attributedTitle), size = t.size()
+        if let c = t.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor { t.addAttribute(.foregroundColor, value: c.withAlphaComponent(0.75), range: NSRange(location: 0, length: t.length)) }
+        t.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
     }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: radius ?? bounds.height / 2, yRadius: radius ?? bounds.height / 2).fill() }

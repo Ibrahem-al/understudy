@@ -43,7 +43,7 @@ import Testing
         // The rules are asked each time.
         #expect(find("open my bank", [job(1, "open my bank", page: "https://www.chase.com/", "show \"https://www.chase.com\"")]) == nil)
         // The app of that name isn't the site.
-        #expect(find("open the mail app", [mail]) == nil)
+        #expect(find("open the mail app", [mail]) == .app("mail") && find("open mail") == nil)
     }
     @Test func everySiteInTheListMayBeOpened() { for (n, a) in Named.sites { #expect(Session.shown("https://" + a) != nil && find("open the \(n) website") == page(a), "\(n)") } }
 }

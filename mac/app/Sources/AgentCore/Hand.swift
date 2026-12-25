@@ -22,6 +22,10 @@ package final class Pass: @unchecked Sendable {
     private var hasHands = false
     package func hands(_ isOn: Bool) { lock.withLock { hasHands = isOn } }
     var mayTouch: Bool { lock.withLock { hasHands } }
+    /// When a step of ours has last brought an app to the front that wasn't there. That isn't the user who comes back to it.
+    private var brought = -Double.infinity
+    var broughtAt: Double { lock.withLock { brought } }
+    func brings() { lock.withLock { brought = Awake.now } }
     /// Why nothing may be pressed now, or nil.
     var refusal: String? {
         lock.withLock { switch state {
@@ -53,7 +57,7 @@ package final class Hand: Reach, @unchecked Sendable {
     }
     var refusal: String? { isTheirs ? pass.isOver ? "it was stopped" : pass.lasts ? nil : "the user used the mouse or the keyboard at that moment, so it stopped there. Look what is done already, and go on from that" : pass.refusal }
     /// Brings the app to the front, if it isn't there.
-    func show() throws { if isTheirs, !pass.mayTouch, !isInFront { throw NeedsHands() }; _ = Self.bringForward(pid, while: { pass.lasts }) }
+    func show() throws { if isTheirs, !pass.mayTouch, !isInFront { throw NeedsHands() }; _ = Self.bringForward(pid, for: pass) }
     var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     /// After the app has gone from the screen: the app from before comes back to the front, and the cursor to its place. Not if the user has gone on meanwhile.
     func giveBack() {
@@ -120,10 +124,11 @@ package final class Hand: Reach, @unchecked Sendable {
     package static func hasWindow(_ pid: pid_t) -> Bool { onScreen().contains { $0.pid == pid && $0.layer == 0 && $0.alpha > 0 && $0.frame.width > 40 && $0.frame.height > 40 } }
 
     /// The user let this app to the front when they said yes to the turn.
-    static func bringForward(_ pid: pid_t, while lasts: () -> Bool = { true }) -> Bool {
+    static func bringForward(_ pid: pid_t, for pass: Pass? = nil) -> Bool {
         for n in 0..<40 {
-            guard lasts() else { return false }
+            guard pass?.lasts != false else { return false }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+            if n == 0 { pass?.brings() }
             if n % 10 == 0, isReal { AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
             usleep(50_000)
         }
@@ -133,7 +138,7 @@ package final class Hand: Reach, @unchecked Sendable {
         if let no = refusal { throw Failure(no) }
         if isTheirs, !pass.mayTouch { throw NeedsHands() }
         _ = Self.away() // so that what the user did before our first event isn't forgotten
-        guard Self.bringForward(pid, while: { pass.lasts }) else { throw Failure(refusal ?? "the window can't be brought to the front, so nothing was pressed") }
+        guard Self.bringForward(pid, for: pass) else { throw Failure(refusal ?? "the window can't be brought to the front, so nothing was pressed") }
     }
 
     private func window(_ a: [String: Any]) throws -> Window {

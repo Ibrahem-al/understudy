@@ -1,4 +1,4 @@
-import AgentCore
+@testable import AgentCore
 @testable import understudy
 import AppKit
 import Testing
@@ -117,5 +117,10 @@ import Testing
         let done = e.home([]), access = e.access()
         #expect(done.title == "Nothing is going on" && access.parts.count == 4 && access.parts[0].rows.map(\.id).prefix(2) == ["microphone", "screen"])
         #expect(e.home([ask]).title == "One thing needs you")
+        var j = Job(id: 1, goal: "x", from: "You", byUser: true)
+        (j.state, j.answer) = (.failed, "It didn't work: no page.")
+        #expect(Engine.over(j).text == "It didn't work: no page.")
+        j.answer = "The page is gone."
+        #expect(Engine.over(j).text == "Didn’t work. The page is gone.")
     }
 }

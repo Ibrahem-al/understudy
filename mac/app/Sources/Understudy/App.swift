@@ -42,6 +42,7 @@ final class Engine {
         desk.isPlaying = Playing.isOn
         desk.isFront = { [weak self] in self?.isInFront($0) == true }
         theirHand.touched = { [weak self] in self?.minesAt = Date(); self?.inApps.values.forEach { $0.touched() } }
+        theirHand.isOurs = { [weak self] e, isKey in Press.isInOurWindow(e, isKey) || isKey && [self?.settings.shortcut, Hotkey.takeBack].contains { $0.map { Hotkey.isIt($0, e) } == true } }
         theirHand.pressed = { [weak self] in self?.inApps.values.forEach { $0.pressed() } }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.inApps.values.forEach { $0.arrived() } } }
         // Esc twice ends everything that is at work in front of them.
@@ -208,10 +209,10 @@ final class Engine {
     /// The user's own screen, for this task of theirs.
     private func front(_ j: Job) -> Front {
         let d = desk!, isTest = Home.test != nil
-        func turnOn(_ w: Switch, _ isOn: @escaping @MainActor () async -> Bool) async throws -> Bool {
+        let switches = Switches(said: { d.job(j.id)?.added?.count ?? 0 }) { w, isOn in
             d.doing(j.id, "waiting until “\(w.name)” is switched on")
             return try await d.ask(.turnOn, who: Home.name, w.reason, w.place, for: j.id, needs: w, until: isOn)
-        }
+        }, turnOn = switches.turnOn
         var apps = Front.Apps()
         if isTest {
             apps = .init(running: { [] }, open: { [weak self] in self?.wouldDo("app \($0)") })
@@ -274,7 +275,7 @@ final class Engine {
             let r = try await f.quick(q, goal: j.goal) {
                 self.desk.inFront(j.id)
                 try await self.desk.takeHands(j.id)
-                self.desk.doing(j.id, [.closeAll, .closeTab].contains(q) ? "closing tabs" : [.nextTab, .previousTab].contains(q) ? "switching to a tab" : "opening System Settings")
+                self.desk.doing(j.id, [.closeAll, .closeOthers, .closeTab].contains(q) ? "closing tabs" : [.nextTab, .previousTab].contains(q) ? "switching to a tab" : "opening System Settings")
             }
             if r.text == Media.nothing { return nil }
             _ = await scene.ended(j.id)
@@ -376,7 +377,8 @@ final class Engine {
             var isOpen = isThere
             if mayCome || page == nil, !isThere || wanted != nil && wanted?.absoluteString != page { isOpen = await show(wanted, for: j) || isThere }
             if isFront, await scene.ended(j.id, isStopped: o.problem == "stopped") { isOpen = false }
-            if isFront, !isOpen, !mayCome || isThere, let again { behind[j.id] = again }
+            // Also when they are elsewhere by now and only wanted to know something: the page it is from is one press away.
+            if isFront, !isOpen, !mayCome || isThere || behind[j.id] == nil && o.problem != "stopped", let again { behind[j.id] = again }
             var log = Array(s.log.dropFirst(before.count))
             if o.problem != "", o.problem != "stopped" { log.append("problem: \(o.problem)") }
             let isMissing = o.isDirect && !isOpen && isFront && behind[j.id] == nil
@@ -395,7 +397,7 @@ final class Engine {
             if Home.test != nil { wouldDo(page.absoluteString) }
             if !isThere { behind[j.id] = way }
             return isThere
-        } catch is CancellationError { return false } catch { return await inBrowser(page) }
+        } catch is CancellationError { return false } catch is Withdrawn { return false } catch { return await inBrowser(page) } // they have just said something new, and the task goes on with that
     }
     /// Opens the page with the switch that a task waits for. It allows nothing by itself.
     @discardableResult func openSwitch(_ id: Int) -> Bool {
@@ -460,21 +462,29 @@ final class Engine {
         }
     }
 
+    /// A question the way it is asked, at the notch and in the window.
+    func card(_ q: Question) -> Card {
+        let mine = q.job.flatMap(desk.job)?.byUser == true
+        return signIns.card(q, for: mine ? nil : q.who) ?? Self.front(q, isBehind: isBehind(q)) ?? (q.kind == .login
+            ? Card(kind: .ask, title: !q.isApp ? "\(mine ? "May I" : "May \(q.who)") use your \(q.detail) login?" : "May \(q.who) use \(q.detail), signed in as you?", text: q.text, detail: (!q.isApp ? settings.logins ? "You signed in to it in \(Home.name)." : "In your Safari." : "In a copy of its own that you don’t see, not in yours.") + " Asked once, for all agents; you can take it back under Access. Risky steps are still asked every time.", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Don’t allow", tag: .no(q.id))])
+            : q.kind == .screen
+            ? Card(kind: .ask, title: "\(q.who) would like to use your screen and cursor", text: q.text, detail: q.app.map { "Its own \($0) comes to the front and moves your cursor, \(q.detail). It is saved and reopened for this, so its undo history and a running play test are lost. Move the mouse to pause it, or press Stop." } ?? "It lasts \(q.detail). It uses tools of its own, so Stop tells it to stop but can’t hold it back.", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Allow for 1 hour", tag: .giveHour(q.id)), .init(title: "Not now", tag: .no(q.id))])
+            : q.kind == .help
+            ? Card(kind: .ask, title: "\(q.who) needs you", text: q.text, detail: "It waits for you. Never give a password to an agent: only type one into the site or app itself.", buttons: (q.link.map { [.init(title: "Open \($0.host() ?? "")", tag: .link(q.id), strong: true)] } ?? []) + [.init(title: "I’ve done it", tag: .yes(q.id), strong: q.link == nil), .init(title: "Not now", tag: .no(q.id))])
+            : Card(kind: .ask, title: mine ? "OK to go on?" : "\(q.who) needs your OK", text: q.text, detail: "Allow " + q.detail + ".", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Don’t allow", tag: .no(q.id))] + (isBehind(q) ? q.job.map { [.init(title: "Show it first", tag: .show($0))] } ?? [] : []), picture: q.picture))
+    }
+    /// macOS doesn't let agents have the cursor yet.
+    var blocked: Card? {
+        guard let b = commands.blocked, !Access.isAllowed else { return nil }
+        return Card(kind: .ask, title: "\(b.who) needs your cursor, but macOS doesn’t allow it yet", text: b.reason, detail: "Switch on \(Home.name) under “\(Access.pageName)” once. After that, every turn at your screen is still asked for here.", buttons: [.init(title: "Open Settings", tag: .settings, strong: true), .init(title: "Not now", tag: .later)])
+    }
+
     /// What waits for the user, each thing by a name of its own.
     var waiting: Set<String> { Set(desk.questions.map { "question \($0.id)" } + (commands.blocked.map { ["cursor \($0.who)"] } ?? []) + desk.jobs.filter { $0.state == .paused && !desk.isKept($0.id) }.map { "paused \($0.id)" }) }
     /// What the pill shows. `unread` are results that have just come.
     func cards(unread: [Int], isBoxOpen: Bool = false) -> [Card] {
         var out: [Card] = []
-        if let q = desk.question {
-            let mine = q.job.flatMap(desk.job)?.byUser == true
-            out.append(signIns.card(q, for: mine ? nil : q.who) ?? Self.front(q, isBehind: isBehind(q)) ?? (q.kind == .login
-                ? Card(kind: .ask, title: !q.isApp ? "\(mine ? "May I" : "May \(q.who)") use your \(q.detail) login?" : "May \(q.who) use \(q.detail), signed in as you?", text: q.text, detail: (!q.isApp ? settings.logins ? "You signed in to it in \(Home.name)." : "In your Safari." : "In a copy of its own that you don’t see, not in yours.") + " Asked once, for all agents; you can take it back under Access. Risky steps are still asked every time.", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Don’t allow", tag: .no(q.id))])
-                : q.kind == .screen
-                ? Card(kind: .ask, title: "\(q.who) would like to use your screen and cursor", text: q.text, detail: q.app.map { "Its own \($0) comes to the front and moves your cursor, \(q.detail). It is saved and reopened for this, so its undo history and a running play test are lost. Move the mouse to pause it, or press Stop." } ?? "It lasts \(q.detail). It uses tools of its own, so Stop tells it to stop but can’t hold it back.", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Allow for 1 hour", tag: .giveHour(q.id)), .init(title: "Not now", tag: .no(q.id))])
-                : q.kind == .help
-                ? Card(kind: .ask, title: "\(q.who) needs you", text: q.text, detail: "It waits for you. Never give a password to an agent: only type one into the site or app itself.", buttons: (q.link.map { [.init(title: "Open \($0.host() ?? "")", tag: .link(q.id), strong: true)] } ?? []) + [.init(title: "I’ve done it", tag: .yes(q.id), strong: q.link == nil), .init(title: "Not now", tag: .no(q.id))])
-                : Card(kind: .ask, title: mine ? "OK to go on?" : "\(q.who) needs your OK", text: q.text, detail: "Allow " + q.detail + ".", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Don’t allow", tag: .no(q.id))] + (isBehind(q) ? q.job.map { [.init(title: "Show it first", tag: .show($0))] } ?? [] : []), picture: q.picture)))
-        }
+        out += desk.shown.map(card)
         // While the microphone is on, that is always to be seen somewhere.
         if let c = voice?.call, !isBoxOpen, !c.isOpen {
             // It is off. The ring shows that something is being done, so this is only there while the voice says something.
@@ -483,9 +493,7 @@ final class Engine {
             let state = switch c.state { case .starting: "Starting…"; case .listening: "Listening"; case .thinking: "Thinking…"; case .speaking: "Speaking"; default: "Ending…" }
             out.append(Card(kind: .call, title: state, text: "Microphone on", buttons: [.init(title: "End", tag: .hangUp)]))
         }
-        if let b = commands.blocked, !Access.isAllowed {
-            out.append(Card(kind: .ask, title: "\(b.who) needs your cursor, but macOS doesn’t allow it yet", text: b.reason, detail: "Switch on \(Home.name) under “\(Access.pageName)” once. After that, every turn at your screen is still asked for here.", buttons: [.init(title: "Open Settings", tag: .settings, strong: true), .init(title: "Not now", tag: .later)]))
-        }
+        if let blocked { out.append(blocked) }
         if let t = desk.turn {
             if !desk.isTurnAside { out.append(t.isPaused
                 ? Card(kind: .screen, title: "Paused, the Mac is yours", text: "\(t.who) waits", buttons: [.init(title: "Go on", tag: .goOn), .init(title: "Stop", tag: .takeBack)])
@@ -500,7 +508,7 @@ final class Engine {
             let n = desk.jobs.filter { !$0.state.over && !desk.isKept($0.id) }.count + others.count - 1
             out.append(Card(kind: .hidden, title: "\(first.byUser ? Home.name : first.from) is working\(isInFront(first) ? "" : ", hidden")", text: first.doing.isEmpty ? first.goal : first.goal.prefix(40) + (first.goal.count > 40 ? "…" : "") + " · " + first.doing, detail: n > 0 ? "+\(n) more" : "", buttons: [n > 0 ? .init(title: "Stop all", tag: .stopAll) : .init(title: "Stop", tag: .stop(first.id))], count: n + 1))
         } else if let (session, who) = others.first {
-            out.append(Card(kind: .hidden, title: "\(who) is using a hidden window", text: "", detail: others.count > 1 ? "+\(others.count - 1) more" : "", buttons: [others.count > 1 ? .init(title: "Stop all", tag: .stopAll) : .init(title: "Stop", tag: .stopAgent(session))]))
+            out.append(Card(kind: .hidden, title: "\(who) is using a hidden window", text: "", detail: others.count > 1 ? "+\(others.count - 1) more" : "", buttons: [others.count > 1 ? .init(title: "Stop all", tag: .stopAll) : .init(title: "Stop", tag: .stopAgent(session))], count: others.count))
         } else if let first = held.first {
             out.append(Card(kind: .hidden, title: held.count == 1 ? "Paused" : "\(held.count) tasks are paused", text: (first.byUser ? "" : "\(first.from): ") + first.goal, buttons: [.init(title: "Go on", tag: .resume), held.count > 1 ? .init(title: "Stop all", tag: .stopAll) : .init(title: "Stop", tag: .stop(first.id))]))
         }
@@ -576,14 +584,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The shortcut: the box and the microphone together, or both off again. `isReal`: a finger pressed it, and not a program, which must not be able to
     /// switch the microphone on.
     private func summon(_ isReal: Bool) {
+        // A finger that comes down twice wants it on, not on and off again: they are talking already. Esc, End and the locked screen still end it at once.
         let v = engine.voice
+        guard Awake.now - summoned > 0.4 || v?.call?.isOpen != true && !box.isOpen else { return }
         if v?.call?.isOpen == true { v?.endCall(); return box.close() }
         // Open without the microphone, such as from the menu: the key switches it on. When that has just failed, the key closes the box.
         // With a task given and the microphone off, the key opens it again, in the same conversation.
         if box.isOpen, !isReal || v?.problem.isEmpty != true { return box.close() }
+        if isReal { summoned = Awake.now }
         if !box.isOpen { box.open() }
         if isReal, engine.canTalk { v?.startCall() }
     }
+    /// When the key last opened the box or switched the microphone on.
+    private var summoned = -Double.infinity
     @objc private func nobodyLooks() { engine.voice?.endCall() }
     private var wasCalling = false
     private func callChanged() {
@@ -641,7 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private func page(_ s: MainWindow.Section) -> Page {
         switch s {
-        case .home: return engine.home(engine.cards(unread: []).filter { $0.kind == .ask })
+        case .home: return engine.home(engine.desk.asking.map(engine.card) + (engine.blocked.map { [$0] } ?? []))
         case .conversations: return conversations.page()
         case .access: return engine.access()
         case .settings:

@@ -331,7 +331,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
         hand = pass.map { Hand(pid: p, pass: $0, before: before) }
         reach = hand ?? stage
         file = isStudio ? files.first : document()
-        if let pass { _ = Hand.bringForward(p) { pass.lasts } }
+        if let pass { _ = Hand.bringForward(p, for: pass) }
     }
 
     /// One that is open on the user's screen. `pass` ends with the task, and pauses while the user has the mouse or the keyboard.
@@ -399,6 +399,9 @@ package final class AppSurface: Surface, @unchecked Sendable {
 
     private static let controls: [String: String] = ["AXButton": "button", "AXCheckBox": "checkbox", "AXRadioButton": "radio", "AXPopUpButton": "select", "AXMenuButton": "menu button", "AXTextField": "field", "AXTextArea": "field", "AXComboBox": "field",
                                                      "AXSlider": "slider", "AXLink": "link", "AXMenuItem": "menu item", "AXDisclosureTriangle": "disclosure", "AXIncrementor": "stepper", "AXRow": "row", "AXWindow": "window"]
+    /// So many parts of a window are read, and the window that had more than that.
+    static let most = 700
+    private var big: Piece?
     /// How much of a text is shown.
     static let shown = 3000
     private static func cut(_ s: String) -> String { s.count > shown ? s.prefix(shown) + "… (cut here: the first \(shown) of \(s.count) characters)" : s }
@@ -425,9 +428,60 @@ package final class AppSurface: Surface, @unchecked Sendable {
             list = [front] + list.filter { $0.1.subrole != "AXStandardWindow" }
         }
         origin = list.first?.1.frame.origin ?? .zero
-        func walk(_ e: Piece, _ n: Node, _ depth: Int) {
+        // A window that holds too much is read the way they see it: without what is scrolled away, and what has the keyboard comes first.
+        var isBig = big != nil && big == list.first?.0, isCut = false, way: Set<Piece> = []
+        /// The part of a long row of things that begins where the window does. They lie in order, one way or the other, and few of them are looked at to find it.
+        func near(_ all: [Piece], _ seen: CGRect) -> [Piece] {
+            // Some have no size, such as the day between two messages, or a row that isn't loaded. Then the nearest one that has a size tells.
+            func place(_ i: Int) -> CGRect? {
+                for d in 0..<10 { for j in d == 0 ? [i] : [i + d, i - d] where all.indices.contains(j) { let f = read(all[j]).frame; if !f.isEmpty { return f } } }
+                return nil
+            }
+            if let first = place(0), let last = place(all.count - 1) {
+                let isDown = first.midY <= last.midY
+                func isBefore(_ f: CGRect) -> Bool { isDown ? f.maxY <= seen.minY : f.minY >= seen.maxY }
+                func isAfter(_ f: CGRect) -> Bool { isDown ? f.minY >= seen.maxY : f.maxY <= seen.minY }
+                var from = 0, to = all.count
+                while from < to { let mid = (from + to) / 2; if place(mid).map(isBefore) ?? false { from = mid + 1 } else { to = mid } }
+                var there: [Piece] = [], isThere = false
+                for p in all[max(from - 10, 0)..<min(from + Self.most, all.count)] {
+                    let f = read(p).frame
+                    if !f.isEmpty { if isAfter(f) { break }; if f.intersects(seen) { isThere = true } }
+                    there.append(p)
+                }
+                if isThere { return there }
+            }
+            // Only what is in sight may be loaded, and nothing at the ends. So look for one that can be seen, and take those around it.
+            func isIn(_ i: Int) -> Bool { let f = read(all[i]).frame; return !f.isEmpty && f.intersects(seen) }
+            if let i = (Array(all.indices.suffix(8)) + Array(stride(from: 0, to: all.count, by: max(all.count / 1000, 5)))).first(where: isIn) {
+                // They can scroll away in the middle of this.
+                let some = (max(i - 200, 0)..<min(i + 200, all.count)).filter(isIn)
+                if let a = some.first, let b = some.last { return Array(all[a...b]) }
+            }
+            // Their places don't tell. Then both ends, because a chat begins at one of them, and no more than there is room for: the newest must not be what is cut off.
+            let room = Self.most - count - 10
+            guard room > 0 else { return [] }
+            func size(_ p: Piece) -> Int { var left = [p], n = 0; while n < room, let q = left.popLast() { let c = read(q); n += 1; if c.role != "AXRow" { left += c.children } }; return n }
+            func some(_ rows: [Piece], _ room: Int) -> [Piece] { var n = 0; return Array(rows.prefix { n += size($0); return n <= room }) }
+            let last = some(all.reversed(), room * 3 / 4)
+            return some(all.dropLast(last.count), room / 4) + last.reversed()
+        }
+        /// What of these is to be read. A long list says itself which of its rows can be seen.
+        func parts(_ e: Piece, _ n: Node, _ all: [Piece], _ seen: CGRect) -> [(Piece, Node)] {
+            guard isBig else { return all.prefix(max(Self.most - count, 0) + 1).map { ($0, read($0)) } }
+            var some = all
+            if all.count > 40, ["AXTable", "AXOutline", "AXList", "AXBrowser"].contains(n.role), let rows = ["AXVisibleRows", "AXVisibleChildren"].lazy.compactMap({ [eyes] in eyes.get(e, $0) as? [Piece] }).first(where: { !$0.isEmpty }) { some = rows + all.filter(way.contains).filter { !rows.contains($0) } }
+            if some.count > Self.most { isCut = true; some = way.isEmpty ? near(some, seen) : some.filter(way.contains) + near(some, seen).filter { !way.contains($0) } }
+            return (some.filter(way.contains) + some.filter { !way.contains($0) }).prefix(Self.most).compactMap { p in
+                let c = read(p)
+                return way.contains(p) || c.frame.isEmpty || c.frame.intersects(seen) ? (p, c) : nil
+            }
+        }
+        func walk(_ e: Piece, _ n: Node, _ depth: Int, _ seen: CGRect) {
             count += 1
-            guard count < 700, depth < 40, !Self.skipped.contains(n.role), !Self.windowButtons.contains(n.subrole) else { return }
+            guard count < Self.most else { isCut = true; return }
+            guard depth < 40, !Self.skipped.contains(n.role), !Self.windowButtons.contains(n.subrole) else { return }
+            let seen = n.role == "AXScrollArea" && !n.frame.isEmpty ? seen.intersection(n.frame) : seen
             let label = e == bar ? "Command bar" : [n.title, n.detail, n.help].first { !$0.isEmpty } ?? "", pad = String(repeating: " ", count: min(depth / 2, 6))
             if n.role == "AXSheet" || n.subrole == "AXDialog" { v.lines.append("\(pad)-- dialog on top --") }
             if n.role != "AXWindow", let kind = Self.controls[n.role] {
@@ -447,14 +501,24 @@ package final class AppSurface: Surface, @unchecked Sendable {
                 if !named, f.midX.isFinite, f.midY.isFinite, abs(f.midX) < 1e5, abs(f.midY) < 1e5 { line += " (no label, at \(Int(f.midX)),\(Int(f.midY)))" }
                 v.lines.append(line + "]")
                 v.items.append(Item(id: i, rect: f, named: named))
-                for c in inside { walk(c, read(c), depth + 1) }
+                for (c, m) in parts(e, n, inside, seen) { walk(c, m, depth + 1, seen) }
                 return
             }
             if n.role == "AXStaticText" || n.role == "AXHeading" { let t = (n.value as? String) ?? label; if !t.isEmpty { v.lines.append(pad + Self.cut(t)) } }
             else if n.role == "AXImage", !label.isEmpty { v.lines.append("\(pad)(picture: \(label.prefix(90)))") }
-            for c in n.children { walk(c, read(c), depth + 1) }
+            for (c, m) in parts(e, n, n.children, seen) { walk(c, m, depth + 1, seen) }
         }
-        for (e, n) in list { v.lines.append("Window \"\(n.title)\""); walk(e, n, 0) }
+        func walk() {
+            for (e, n) in list { v.lines.append("Window \"\(n.title)\""); walk(e, n, 0, isBig && !n.frame.isEmpty ? n.frame : CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6)) }
+        }
+        if !isBig { walk() }
+        if isBig || isCut, let first = list.first?.0 {
+            (big, isBig, isCut, count, v.lines, v.items) = (first, true, false, 0, [], [])
+            var up = eyes.get(nil, kAXFocusedUIElementAttribute) as? Piece
+            while let p = up, way.count < 40, way.insert(p).inserted { up = eyes.get(p, kAXParentAttribute) as? Piece }
+            walk()
+            v.lines.append("(This window holds more than can be read at once. \(isCut ? "Only a part of what is on show is listed here" : "Only what is on show is listed here"), so something can be there that this list doesn't have. Scroll, or use the app's own search, to get to the rest.)")
+        }
         if list.isEmpty { v.lines.append("(no open window)") }
         if (eyes as? OwnEyes)?.isStuck == true { throw Busy(name: name) }
         if !others.isEmpty { v.lines += ["Its other windows, by name only. Click one to bring it to the front:"] + others.prefix(20).map { "[\(id($0.0)) window \"\($0.1.title.prefix(120))\"]" } }
