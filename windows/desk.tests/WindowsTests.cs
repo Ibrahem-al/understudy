@@ -8,8 +8,9 @@ public class WindowsTests : Real
     [Fact] public void KnowsPrograms() => Go(async () =>
     {
         await Programs.Read();
+        Rules.Apps = Programs; // an app that a test before this one has started brought its own
         Expect(Programs.All.Any());
-        Expect(Rules.IsBrowser("Microsoft Edge") && Rules.IsBrowser("msedge"));
+        foreach (var n in new[] { "Microsoft Edge", "msedge" }) Expect(Rules.IsBrowser(n), $"{n}: {Programs.Find(n)}");
         foreach (var n in new[] { "cmd", "Command Prompt", "powershell", "regedit", "Registry Editor", "Task Manager", "wscript", "mmc", @"C:\Windows\System32\cmd.exe", @"C:\Windows\System32\..\system32\CMD.EXE", @"C:\PROGRA~1\..\Windows\regedit.exe" }) Expect(Rules.TheirApp(n) != null, n);
         Expect(Rules.TheirApp("File Explorer") == null, Rules.TheirApp("File Explorer"));
         Expect(Programs.Find("Notepad") is { } notepad && Rules.TheirApp(notepad.Path) == null, $"{Programs.Find("Notepad")}");

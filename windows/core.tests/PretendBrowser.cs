@@ -22,6 +22,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         /// <summary>Another content than its address has.</summary>
         public string? Shows { get; set; }
         public string? Keyboard { get; set; }
+        public double Scrolled { get; set; }
+        public double Tall { get; set; }
         /// <summary>Everything that was written into it, and by whom.</summary>
         public List<string> Notes { get; } = [];
         public HashSet<string> By => [.. Notes];
@@ -36,6 +38,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
     /// <summary>So many times a window doesn't come to the front.</summary>
     public int Misses { get; set; }
     public bool IsStuck { get; set; }
+    /// <summary>Whether a page scrolls when it is asked to. Null: it says so, and nothing moves.</summary>
+    public bool? Scrolls { get; set; } = true;
     /// <summary>New windows don't come to the front.</summary>
     public bool OpensBehind { get; set; }
     public List<string> Log { get; } = [];
@@ -107,7 +111,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         {
             if (b.On(tab) is not { } p || b.Shown.GetValueOrDefault(p.Window) != p.Id) return Task.FromResult<List<Node>>([]);
             b.Read.Add(p.Address);
-            var y = 0.0;
+            var y = -p.Scrolled;
             var root = new Node { Key = $"{p.Id}.{p.Load}", Type = Node.Document, Value = p.Address, Name = b.Title(p), Rect = new(0, 0, 1000, 800) };
             void walk(XNode x, Node into, string path, bool isInline)
             {
@@ -142,6 +146,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             Box Next(bool isInline) { if (!isInline) y += 22; return new(10, y, 120, 18); }
             var n = 0;
             foreach (var c in b.Document(p).Nodes()) walk(c, root, $"/{n++}", false);
+            p.Tall = y + 22 + p.Scrolled;
             List<Node> all = [root];
             if (p.Asks is { } q)
                 all.Add(new Node { Key = root.Key + "?", Type = Node.Window, IsDialog = true, Name = Links.Host(new Uri(p.Address)) + " says", Rect = new(300, 10, 300, 100) }.Add(
@@ -167,7 +172,20 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write) || (n.Handle as XElement)?.Attribute("keys") != null) return Task.FromResult(false); P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
         public Task<bool> Focus(Node n) { P.Keyboard = n.Key; return Task.FromResult(true); }
         public Task<bool> Raise(Node window) => Task.FromResult(false);
-        public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Task.FromResult(true);
+        private static double Within(Page p, double y) => p.Scrolled = Math.Clamp(y, 0, Math.Max(0, p.Tall - 800));
+        /// <summary>Edge and Chrome say that they have done it, and sometimes haven't. Firefox can't be asked.</summary>
+        public Task<bool> Scroll(Node? n, bool isUp, bool toEnd)
+        {
+            var p = P;
+            if (b.Scrolls == true) { var was = p.Scrolled; return Task.FromResult(Within(p, toEnd ? isUp ? 0 : p.Tall : was + (isUp ? -700 : 700)) != was); }
+            return Task.FromResult(b.Scrolls == null);
+        }
+        public Task<bool> BringIntoView(Node n)
+        {
+            var p = P;
+            if (n.Rect.Y < 0) Within(p, p.Scrolled + n.Rect.Y); else if (n.Rect.Bottom > 800) Within(p, p.Scrolled + n.Rect.Bottom - 800);
+            return Task.FromResult(true);
+        }
         public Task<bool> IsSeen(Node n) => Task.FromResult(n.Handle is not XElement e || e.Attribute("covered") == null);
         public Task<int> Selected() => Task.FromResult(0);
         public bool HasCopiedSecret => false;

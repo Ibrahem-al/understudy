@@ -133,6 +133,8 @@ public class PracticeTests : Real
         var v = await p.App.Read();
         var shot = await p.App.Shoot();
         Expect(shot is { Width: > 500, Height: > 500 } && shot.Bytes.Length > 5000, $"{shot.Width}x{shot.Height}, {shot.Bytes.Length}");
+        // A place in the picture is the same place in the window.
+        Expect((await p.Real.Look())[0].Rect is var r0 && (r0.Width, r0.Height) == (shot.Width, shot.Height), $"{r0}, {shot.Width}x{shot.Height}");
         Shots.Keep("practice.png", shot.Bytes);
         Shots.Keep("practice-marked.jpg", new Pictures().Marked(shot, v.Items));
         var a = A(D("do", "click", "id", await p.Id("Press me")));

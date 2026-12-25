@@ -35,6 +35,7 @@ public class ShownTests : Real
     });
     private static void Shown(Func<Task> what)
     {
+        Go(() => Task.CompletedTask);
         ExceptionDispatchInfo? bad = null;
         home.Value.InvokeAsync(async () => { try { await what().WaitAsync(TimeSpan.FromSeconds(60)); } catch (Exception e) { bad = ExceptionDispatchInfo.Capture(e); } }).Task.Unwrap().Wait();
         bad?.Throw();
@@ -181,8 +182,7 @@ public class ShownTests : Real
                 b.Lines = () => lines;
                 b.Update();
                 await Send.Type("when does the last train leave? Grüße 你好", _ => { });
-                await Task.Delay(300);
-                Expect(b.Text == "when does the last train leave? Grüße 你好", b.Text);
+                Expect(await Until(() => Task.FromResult(b.Text == "when does the last train leave? Grüße 你好")), b.Text);
                 await Shot($"box-tasks-{look}.png", b);
                 p.Show([ask], b.Frame);
                 await Shot($"box-question-{look}.png", p);
@@ -238,13 +238,16 @@ public class ShownTests : Real
                 w.Open(Section.Access);
                 w.UpdateLayout();
                 await ClickOn(The(w, "Ask each time"));
-                Expect(await Until(() => Task.FromResult(PresentationSource.CurrentSources.OfType<HwndSource>().Any(x => x.RootVisual is FrameworkElement { IsVisible: true } r && r.GetType().Name == "PopupRoot"))), $"no list, {Win.Title(Win.Front)}");
+                static bool isListed() => PresentationSource.CurrentSources.OfType<HwndSource>().Any(x => x.RootVisual is FrameworkElement { IsVisible: true } r && r.GetType().Name == "PopupRoot");
+                Expect(await Until(() => Task.FromResult(isListed())), $"no list, {Win.Title(Win.Front)}");
                 await Shot($"window-list-{look}.png", w);
                 await Send.Press("down", 0, () => { });
                 await Send.Press("enter", 0, () => { });
                 await Task.Delay(200);
                 Expect(pressed.Count == 0, string.Join(' ', pressed));
                 await Send.Press("escape", 0, () => { });
+                Expect(await Until(() => Task.FromResult(!isListed())), "the list is still open");
+                Expect(w.IsVisible, "that has closed the window too");
                 w.Hide();
                 Knob.Guard = null;
             }

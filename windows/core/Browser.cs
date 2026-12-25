@@ -138,6 +138,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         public Task<bool> Focus(Node n) => On.Focus(n);
         public Task<bool> Raise(Node n) => On.Raise(n);
         public Task<bool> Scroll(Node? n, bool up, bool end) => On.Scroll(n, up, end);
+        public Task<bool> BringIntoView(Node n) => On.BringIntoView(n);
         public Task<bool> IsSeen(Node n) => On.IsSeen(n);
         public Task<int> Selected() => On.Selected();
         public bool HasCopiedSecret => On.HasCopiedSecret;
@@ -377,13 +378,15 @@ public sealed class BrowserSurface : ISurface, IBefore
     {
         var n = a.Id is { } i ? reading.Of(i) : null;
         bool isUp = Rx.Has(a.Text, "up"), toEnd = Rx.Has(a.Text, "end|bottom");
-        if (!toEnd) return await page.Scroll(n, isUp, false) ? null : "it can't be scrolled any further, or not at all";
+        const string stuck = "it can't be scrolled any further, or not at all";
+        if (!toEnd) return await Move(n, isUp, false) ? null : stuck;
         // To the very end, also of a list that loads more whenever it gets there. Such a list can go on for ever, so not for longer than this.
         double limit = Awake.Now + 20, still = Awake.Now;
         var count = 0;
+        var hasMoved = false;
         for (var here = current; Awake.Now - still < 2;)
         {
-            await page.Scroll(n, false, true);
+            hasMoved |= await Move(n, false, true);
             await Task.Delay(150);
             if (isOver || Pass.IsOver) return "it was stopped before the end";
             if (await Look() is not { } p || current != here) return "the page changed meanwhile, so this may not be the end. Look";
@@ -391,7 +394,37 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (now > count) (count, still) = (now, Awake.Now);
             if (Awake.Now > limit) return "it loads more and more, so this is not the end. What has come so far can be searched with find; scroll to the end again to go on";
         }
-        return null;
+        return hasMoved || Root is not { } r || !Leaves(n, r).Any(x => x.Rect.Bottom > r.Rect.Bottom + 1) ? null : stuck;
+    }
+    /// <summary>What lies in the part that is to be scrolled: in this one if it holds more than it shows, and otherwise on the page.</summary>
+    private static List<Node> Leaves(Node? n, Node page)
+    {
+        static List<Node> of(Node x) => [.. x.All().Where(l => l.Children.Count == 0 && !l.Rect.IsEmpty)];
+        return n != null && of(n) is var own && own.Any(l => l.Rect.Bottom > n.Rect.Bottom + 1 || l.Rect.Y < n.Rect.Y - 1) ? own : of(page);
+    }
+    /// <summary>Scrolls, and looks whether anything has moved. Not every browser does it when it is asked to, and Firefox can't be asked. All of them bring a thing into view, so then it is one that lies about a page further on.</summary>
+    private async Task<bool> Move(Node? n, bool isUp, bool toEnd)
+    {
+        if (await Look() is not { } root) return false;
+        var was = root.All().Where(x => !x.Rect.IsEmpty).GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().Rect.Y);
+        async Task<bool> moved(double limit)
+        {
+            for (var end = Awake.Now + limit; ; await Task.Delay(40))
+            {
+                if (await Look() is not { } now || now.All().Any(x => was.TryGetValue(x.Key, out var y) && !x.Rect.IsEmpty && Math.Abs(x.Rect.Y - y) > 1)) return true;
+                if (Awake.Now > end) return false;
+            }
+        }
+        if (await page.Scroll(n, isUp, toEnd) && await moved(0.4)) return true;
+        if (Root is not { } r) return false;
+        if (n != null) n = reading.Same(n);
+        var all = Leaves(n, r);
+        var view = n != null && !ReferenceEquals(n, r) && all.All(l => l.IsIn(n)) ? n.Rect : r.Rect;
+        var most = view.Height * 0.8;
+        var to = isUp ? all.Where(l => l.Rect.Y < view.Y - 1).ToList() is var up && toEnd ? up.MinBy(l => l.Rect.Y) : up.Where(l => l.Rect.Y >= view.Y - most).MinBy(l => l.Rect.Y) ?? up.MaxBy(l => l.Rect.Y)
+            : all.Where(l => l.Rect.Bottom > view.Bottom + 1).ToList() is var down && toEnd ? down.MaxBy(l => l.Rect.Bottom) : down.Where(l => l.Rect.Bottom <= view.Bottom + most).MaxBy(l => l.Rect.Bottom) ?? down.MinBy(l => l.Rect.Bottom);
+        for (var x = to; x != null && x != r; x = x.Parent) if (await page.BringIntoView(x)) return await moved(0.6);
+        return false;
     }
     private static readonly HashSet<string> yes = Words.Set("on true yes 1 checked");
     private async Task<string?> Set(Node n, string role, string text, int i)
@@ -408,6 +441,15 @@ public sealed class BrowserSurface : ISurface, IBefore
         {
             List<Node> options() => [.. reading.Roots.SelectMany(r => r.All()).Where(x => x.Type == Node.ListItem && (x.IsIn(n) || x.Can.HasFlag(Can.Select)))];
             string bare(Node x) => reading.Label(x).ToLowerInvariant();
+            // It doesn't always close when it is asked to.
+            async Task<bool> isShut()
+            {
+                bool? isOpen() => reading.Same(n)?.IsOpen;
+                for (var k = 0; k < 6; k++) { await Look(); if (isOpen() != true) return true; await Task.Delay(40); }
+                await page.Key("escape", 0.03);
+                for (var k = 0; k < 10; k++) { await Look(); if (isOpen() != true) return true; await Task.Delay(40); }
+                return false;
+            }
             var want = text.Trim().ToLowerInvariant();
             var isOpened = false;
             if (options().All(o => bare(o) != want)) { isOpened = await page.Open(n, true) || await page.Press(n); for (var k = 0; k < 15 && options().All(o => bare(o) != want); k++) { await Task.Delay(40); await Look(); } }
@@ -415,7 +457,7 @@ public sealed class BrowserSurface : ISurface, IBefore
             var isDone = m != null && (await page.Select(m) || await page.Press(m));
             if (isOpened) await page.Open(n, false);
             // Firefox shows the list in a window that nobody can read. Closed, the letters that are typed choose in it.
-            if (m == null && want != "" && options().Count == 0 && await page.Focus(n) && await Astray(n, i) is null)
+            if (m == null && want != "" && options().Count == 0 && await isShut() && await page.Focus(n) && await Astray(n, i) is null)
             {
                 var typed = Rx.Replace(text, @"\s+", " ", false).Trim();
                 await page.Type(typed);

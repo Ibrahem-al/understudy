@@ -93,6 +93,7 @@ internal sealed class PretendApp : IApp
     public Task<bool> Focus(Node n) { if (n.Handle is not Thing { TakesFocus: true } t) return Task.FromResult(false); Keyboard = t.Key; return Task.FromResult(true); }
     public Task<bool> Raise(Node window) { Calls.Add($"raise {window.Name}"); return Task.FromResult(true); }
     public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Task.FromResult(true);
+    public Task<bool> BringIntoView(Node n) => Task.FromResult(false);
     public Task<bool> IsSeen(Node n) => Task.FromResult(Lies is not { } f || f(n.Rect.MidX, n.Rect.MidY) is { } k && Find(k) != null && ((Thing)n.Handle!).All().Any(t => t.Key == k));
     public Task<int> Selected() => Task.FromResult(Chosen.Length);
     private void Ask() { if (!Pass.MayTouch) throw new NeedsHands(); if (Pass.Refusal is { } no) throw new Failure(no); }

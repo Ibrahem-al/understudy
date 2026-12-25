@@ -140,6 +140,8 @@ internal sealed class Eyes
         var value = isPassword ? "" : hasValue ? Text(e, Id.UIA_ValueValuePropertyId) : null;
         var legacy = hasLegacy ? Text(e, Id.UIA_LegacyIAccessibleDefaultActionPropertyId) : "";
         var name = Text(e, Id.UIA_NamePropertyId);
+        // Firefox reads the dot before an entry of a list with it.
+        if (isIn != null && name.StartsWith("• ", StringComparison.Ordinal)) name = name[2..];
         string? url = null;
         if (type == Understudy.Node.Link)
         {
@@ -156,7 +158,9 @@ internal sealed class Eyes
         // In Firefox the words around a field can be pressed as well, which only leads into the field.
         var isWords = isPage && type == Understudy.Node.Group && Text(e, Id.UIA_AriaRolePropertyId) == "" && Inside(e).Any(c => Number(c, Id.UIA_ControlTypePropertyId) is Understudy.Node.Edit or Understudy.Node.ComboBox or Understudy.Node.CheckBox or Understudy.Node.Radio or Understudy.Node.Slider or Understudy.Node.Spinner);
         var isEcho = isIn == true && type is Understudy.Node.Text or Understudy.Node.Group or Understudy.Node.Image or Understudy.Node.Pane or Understudy.Node.Custom or Understudy.Node.ListItem or Understudy.Node.List or Understudy.Node.Table or Understudy.Node.DataItem;
-        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) && !isWords && !isEcho || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
+        // What only holds entries isn't one. If it listens for a press, that is about what lies in it.
+        var isHolder = isIn != null && type is Understudy.Node.Menu or Understudy.Node.MenuBar or Understudy.Node.ToolBar or Understudy.Node.Tabs or Understudy.Node.Tree or Understudy.Node.List or Understudy.Node.Table or Understudy.Node.Grid;
+        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) && !isWords && !isEcho && !isHolder || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
         if (hasToggle) can |= Can.Toggle;
         if (hasSelection) can |= Can.Select;
         var state = canOpen ? Number(e, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId) : 3;

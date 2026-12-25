@@ -21,7 +21,8 @@ public class BrowserTests : Real
             s.Accept("practice.example", false);
             await use(b, new Web(s), s, pass);
         }
-        finally { foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file))) using (p) try { p.Kill(); p.WaitForExit(3000); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } }
+        // Closed first, because one that was ended brings its tabs back the next time.
+        finally { await b.Close(await b.Tabs()); await Task.Delay(500); foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file))) using (p) try { p.Kill(); p.WaitForExit(3000); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } }
     }
     private static readonly Dictionary<string, string> Names = new() { ["msedge.exe"] = "Microsoft Edge", ["chrome.exe"] = "Google Chrome", ["firefox.exe"] = "Firefox" };
 
@@ -85,7 +86,7 @@ public class BrowserTests : Real
         Expect(await web.Do("do", "goto", "text", "https://practice.example/late") is var gone && gone == null, gone);
         s.Accept("practice.example", false);
         await s.Settle();
-        Expect((await web.Text()).Contains("Late button"), await web.Text());
+        Expect(await web.Says("Late button"), await web.Text());
         Expect(await web.Do("do", "goto", "text", "https://practice.example/page.html") is null);
         s.Accept("practice.example", false);
         await s.Settle();

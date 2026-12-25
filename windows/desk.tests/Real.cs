@@ -25,7 +25,12 @@ public abstract class Real : Checks
         Rules.Apps = Programs;
         Session.Drawing = new Pictures();
     }
-    protected static void Go(Func<Task> what) => Loop.Run(what);
+    protected static void Go(Func<Task> what) => Loop.Run(async () => { await NoMenu(); await what(); });
+    /// <summary>On a machine that has just been set up, the Start menu opens by itself, over everything.</summary>
+    protected static async Task NoMenu()
+    {
+        for (var k = 0; k < 5 && Win.Program(Win.Pid(Win.Front)) is { } p && Rx.Has(p, "StartMenuExperienceHost|SearchHost|StartExperiencesApp|ShellExperienceHost"); k++) { await Send.Press("escape", 0, () => { }); await Task.Delay(400); }
+    }
     /// <summary>What a task of the user's own has that is at work before them.</summary>
     protected static Pass Begun(bool hands = true) { var p = new Pass(); p.Begin(); p.Hands(hands); return p; }
     protected static async Task<bool> Until(Func<Task<bool>> f, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if (await f()) return true; return false; }

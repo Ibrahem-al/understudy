@@ -3,11 +3,13 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Windows.Automation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Understudy.Windows;
+using Windows.Win32;
 
 namespace Understudy.Tests;
 
@@ -39,6 +41,23 @@ internal sealed class Stand : IAsyncDisposable
         return s;
     }
     public async ValueTask DisposeAsync() { await app.DisposeAsync(); to.Dispose(); }
+}
+
+/// <summary>An agent that has started the tools for agents, as Claude Code does.</summary>
+internal sealed class Connected(Process server) : IDisposable
+{
+    private int n;
+    public Process Server => server;
+    public async Task<JsonObject> Ask(string method, JsonObject p)
+    {
+        await server.StandardInput.WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = ++n, ["method"] = method, ["params"] = p }.ToJsonString() + "\n");
+        await server.StandardInput.FlushAsync();
+        while (await server.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90)) is { } l) if (JsonNode.Parse(l) is JsonObject o && o["id"]?.GetValue<int>() == n) return o;
+        throw new Failure("the server has ended: " + await server.StandardError.ReadToEndAsync());
+    }
+    public Task<JsonObject> Hello() => Ask("initialize", new() { ["protocolVersion"] = "2025-06-18", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "claude-code", ["version"] = "1" } });
+    public async Task<string> Use(string tool, JsonObject a) => (await Ask("tools/call", new() { ["name"] = tool, ["arguments"] = a }))["result"]!["content"]!.AsArray().Select(c => c!["text"]?.GetValue<string>() ?? $"<{c["type"]}>").Aggregate((x, y) => x + "\n" + y);
+    public void Dispose() { if (!server.HasExited) server.Kill(); server.Dispose(); }
 }
 
 /// <summary>The programs themselves, as they are installed: the app, the command and the tools for agents.</summary>
@@ -112,39 +131,85 @@ public class WholeTests : Real
         Door.Install();
         await Site.Run();
         var app = await App();
-        using var agent = Process.Start(Command("mcp"))!;
+        using var agent = new Connected(Process.Start(Command("mcp"))!);
         try
         {
-            var n = 0;
-            async Task<JsonObject> ask(string method, JsonObject p)
-            {
-                await agent.StandardInput.WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = ++n, ["method"] = method, ["params"] = p }.ToJsonString() + "\n");
-                await agent.StandardInput.FlushAsync();
-                while (await agent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(90)) is { } l) if (JsonNode.Parse(l) is JsonObject o && o["id"]?.GetValue<int>() == n) return o;
-                throw new Failure("the server has ended: " + await agent.StandardError.ReadToEndAsync());
-            }
-            async Task<string> use(string tool, JsonObject a) => (await ask("tools/call", new() { ["name"] = tool, ["arguments"] = a }))["result"]!["content"]!.AsArray().Select(c => c!["text"]?.GetValue<string>() ?? $"<{c["type"]}>").Aggregate((x, y) => x + "\n" + y);
-            var hello = await ask("initialize", new() { ["protocolVersion"] = "2025-06-18", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "claude-code", ["version"] = "1" } });
+            var hello = await agent.Hello();
             Expect(hello["result"]!["serverInfo"]!["name"]!.GetValue<string>() == "understudy", hello.ToJsonString());
-            var tools = (await ask("tools/list", []))["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToList();
+            var tools = (await agent.Ask("tools/list", []))["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToList();
             Expect(tools.Contains("queue_task") && tools.Contains("use_screen") && tools.Contains("act"), string.Join(' ', tools));
-            var text = await use("queue_task", new() { ["task"] = "try the practice page", ["where"] = "web" });
+            var text = await agent.Use("queue_task", new() { ["task"] = "try the practice page", ["where"] = "web" });
             Expect(text.Contains("your turn"), text);
-            text = await use("open", new() { ["address"] = "https://practice.example/page.html" });
+            text = await agent.Use("open", new() { ["address"] = "https://practice.example/page.html" });
             Expect(text.Contains("Practice page") && text.Contains("Press me"), text);
             var id = int.Parse(Rx.Make(@"\[(\d+) button ""Press me").Match(text).Groups[1].Value);
-            text = await use("act", new() { ["actions"] = new JsonArray(new JsonObject { ["do"] = "click", ["id"] = id }) });
+            text = await agent.Use("act", new() { ["actions"] = new JsonArray(new JsonObject { ["do"] = "click", ["id"] = id }) });
             Expect(text.Contains("1: pressed"), text);
-            Expect((await use("look", [])).Contains("<image>"));
+            Expect((await agent.Use("look", [])).Contains("<image>"));
             await Shot("whole-agent.png");
             // Its hidden page is nowhere on the screen, and it never gets the user's screen without a yes.
-            text = await use("open", new() { ["address"] = "Notepad" });
+            text = await agent.Use("open", new() { ["address"] = "Notepad" });
             Expect(!text.Contains("[1 "), text);
-            Expect((await use("finish_task", new() { ["result"] = "it works", ["success"] = true })).Contains("off the list"));
-            agent.StandardInput.Close();
-            Expect(await Task.WhenAny(agent.WaitForExitAsync(), Task.Delay(10000)) is var _ && agent.HasExited, "it doesn't end with its agent");
+            Expect((await agent.Use("finish_task", new() { ["result"] = "it works", ["success"] = true })).Contains("off the list"));
+            agent.Server.StandardInput.Close();
+            Expect(await Task.WhenAny(agent.Server.WaitForExitAsync(), Task.Delay(10000)) is var _ && agent.Server.HasExited, "it doesn't end with its agent");
         }
-        finally { if (!agent.HasExited) agent.Kill(); await End(app); }
+        finally { await End(app); }
+    });
+    /// <summary>Where something with this name shows in the windows of the app.</summary>
+    private static Task<Box?> Place(Process app, string name) => Task.Run(() =>
+    {
+        foreach (var h in Win.All().Where(h => Win.Pid(h) == app.Id))
+            try { if (AutomationElement.FromHandle((nint)h).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)) is { } e && e.Current.BoundingRectangle is { IsEmpty: false } r) return new Box(r.X, r.Y, r.Width, r.Height); }
+            catch (ElementNotAvailableException) { }
+        return (Box?)null;
+    });
+    /// <summary>Presses it as the user would. Only a test copy takes that from a program.</summary>
+    private async Task Press(Process app, string name)
+    {
+        Expect(await Until(async () => await Place(app, name) != null, 15), $"there is no {name}");
+        await Task.Delay(1500); // it doesn't take a press at once, or one could hit it by accident
+        if (await Place(app, name) is { } b) Send.Click(b.MidX, b.MidY, 1, false);
+    }
+    /// <summary>An agent gets the user's screen after their yes, uses an app there, and it is over as soon as they take it back.</summary>
+    [Fact] public void AnAgentOnTheUsersScreen() => Go(async () =>
+    {
+        Door.Install();
+        var app = await App(hasHand: true);
+        using var agent = new Connected(Process.Start(Command("mcp"))!);
+        try
+        {
+            await agent.Hello();
+            var asked = agent.Use("use_screen", new() { ["reason"] = "try the practice app", ["minutes"] = 3 });
+            Expect(await Until(async () => await Place(app, "Allow") != null, 15));
+            await Shot("whole-asks.png");
+            Expect(!asked.IsCompleted);
+            await Press(app, "Allow");
+            var text = await asked;
+            Expect(text.Contains("The screen is yours"), text);
+            var turn = int.Parse(Rx.Make(@"\(id (\d+)\)").Match(text).Groups[1].Value);
+            text = await agent.Use("open", new() { ["address"] = Practice.Exe });
+            Expect(text.Contains("button \"Press me"), text);
+            var id = int.Parse(Rx.Make(@"\[(\d+) button ""Press me").Match(text).Groups[1].Value);
+            text = await agent.Use("act", new() { ["actions"] = new JsonArray(new JsonObject { ["do"] = "click", ["id"] = id }) });
+            Expect(text.Contains(": pressed"), text);
+            await Shot("whole-turn.png");
+            // The menu of the sign beside the clock. Its own message, because where the sign lies is up to Windows.
+            PInvoke.PostMessage(PInvoke.FindWindowEx(default, default, null, Setup.Ears), 0x8001, 0, (nint)PInvoke.WM_CONTEXTMENU);
+            Expect(await Until(async () => await Place(app, "Take my screen back") != null, 5), "the menu");
+            await Shot("whole-menu.png");
+            await Send.Press("escape", 0, () => { });
+            await Task.Delay(300);
+            text = await agent.Use("screen_status", new() { ["id"] = turn });
+            Expect(text.Contains("The screen is yours"), text);
+            await Send.Press("ctrl+alt+escape", 0, () => { });
+            await Task.Delay(500);
+            text = await agent.Use("screen_status", new() { ["id"] = turn });
+            Expect(text.Contains("The turn has ended"), text);
+            text = await agent.Use("act", new() { ["actions"] = new JsonArray(new JsonObject { ["do"] = "click", ["id"] = id }) });
+            Expect(!text.Contains(": pressed"), text);
+        }
+        finally { await End(app); foreach (var p in Process.GetProcessesByName("Practice")) p.Kill(); }
     });
     /// <summary>From the shortcut to the page in front of the user, with a stand-in for Claude.</summary>
     [WebFact] public void ATaskOfTheUsersOwn() => Go(async () =>

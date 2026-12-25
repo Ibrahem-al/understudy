@@ -51,7 +51,8 @@ internal sealed class MainWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && Keyboard.FocusedElement is not PasswordBox) { e.Handled = true; Close(); }
+            // In a list that has opened, it only closes that.
+            if (e.Key == Key.Escape && Keyboard.FocusedElement is not PasswordBox) { if (Keyboard.FocusedElement is Visual v && PresentationSource.FromVisual(v) is { } s && s != PresentationSource.FromVisual(this)) return; e.Handled = true; Close(); }
             // As in many apps with tabs.
             else if (e.Key == Key.Tab && Keyboard.Modifiers is ModifierKeys.Control or (ModifierKeys.Control | ModifierKeys.Shift)) { e.Handled = true; Open((Section)(((int)Now + (Keyboard.Modifiers == ModifierKeys.Control ? 1 : sections.Length - 1)) % sections.Length)); }
         };
@@ -194,8 +195,9 @@ internal sealed class PageRow : Border
         if (r.Whole != "") all.Add(new Knob(IsOpen ? "Less" : "Details", Kind.Bare, Turn));
         foreach (var e in all) { if (acts.Children.Count > 0) ((FrameworkElement)e).Margin = new(8, 0, 0, 0); acts.Children.Add(e); }
     }
-    /// <summary>What was typed into a field that shows dots goes when the window closes.</summary>
-    public void Forget() => secret?.Clear();
+    /// <summary>What was typed into a field that shows dots goes when the window closes, and so does an open list.</summary>
+    public void Forget() { secret?.Clear(); shut(); }
+    private Action shut = () => { };
 
     /// <summary>Allow or Off, side by side.</summary>
     private Border Choice(Row r)
@@ -227,6 +229,7 @@ internal sealed class PageRow : Border
             all.Children.Add(b.Named(i == now ? $"{a.Title}, chosen" : a.Title));
         }
         list = new Popup { Placement = PlacementMode.Custom, CustomPopupPlacementCallback = (size, target, _) => [new(new(target.Width - size.Width + 12, target.Height + 4), PopupPrimaryAxis.Horizontal)], PlacementTarget = k, StaysOpen = false, AllowsTransparency = true, Child = new Border { Background = Look.Ground, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(9), Padding = new(5), Margin = new(0, 0, 12, 12), Child = all, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0.18 } } };
+        shut += () => list.IsOpen = false;
         list.Opened += (_, _) => (all.Children[Math.Max(now ?? 0, 0)] as Knob)?.Focus();
         list.Closed += (_, _) => { if (all.IsKeyboardFocusWithin || Keyboard.FocusedElement is null) k.Focus(); };
         all.PreviewKeyDown += (_, e) =>

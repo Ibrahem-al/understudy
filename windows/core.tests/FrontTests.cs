@@ -270,6 +270,31 @@ public sealed class GettingInTests : BrowserTests
         await s.Do([new("set", "Dear all\nhello", letter)]);
         Expect(browser.Typed.SequenceEqual(["ctrl+a", "“Dear all”", "shift+return", "“hello”"]), string.Join(' ', browser.Typed));
     });
+    /// <summary>A browser may do it when asked, say that it did and not do it, or not offer it at all.</summary>
+    [Fact] public void EveryPageScrolls() => Loop.Run(async () =>
+    {
+        foreach (var scrolls in new bool?[] { true, null, false })
+        {
+            browser.Scrolls = scrolls;
+            var s = Begin(Of(), "read long.example");
+            await s.Open("https://long.example/");
+            browser.Put(browser.Last, "https://long.example/", $"<page title='Long'>{string.Concat(Enumerable.Range(1, 200).Select(n => $"<p>Entry {n} of it</p>"))}</page>");
+            async Task<string> to(string where) { var r = await s.Do([new("scroll", where)]); return r.Failed || r.Text.Contains("any further") ? $"no: {r.Text}" : (await s.Look()).Text; }
+            var text = (await s.Look()).Text;
+            Expect(text.Contains("Entry 3 of") && !text.Contains("Entry 90 of"), text);
+            text = await to("up");
+            Expect(text.StartsWith("no: ") && text.Contains("any further"), text);
+            text = await to("down");
+            Expect(browser.Last.Scrolled is > 500 and < 800 && text.Contains("more above") && text.Contains("Entry 50 of"), $"{browser.Last.Scrolled} {text}");
+            text = await to("end");
+            Expect(text.Contains("Entry 200 of") && !text.Contains("more below") && !text.StartsWith("no: "), text);
+            text = await to("down");
+            Expect(text.StartsWith("no: "), text);
+            var was = browser.Last.Scrolled;
+            await to("up");
+            Expect(was - browser.Last.Scrolled is > 500 and < 800, $"{was} {browser.Last.Scrolled}");
+        }
+    });
     /// <summary>Their mail and messages take their word for it. The rest of the same site doesn't.</summary>
     [Fact] public void OnlyMessagesTheyMean() => Loop.Run(async () =>
     {

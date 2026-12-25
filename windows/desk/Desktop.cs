@@ -29,7 +29,16 @@ internal sealed class RealApp : Reach, IApp
     protected override bool IsHere(HWND h) => IsOurs(h) || IsOurs(Win.Root(h));
     public bool IsInFront => IsFront;
 
+    /// <summary>A window can close while it is being read, and then it is read as it is without it.</summary>
     public override async Task<List<Node>> Look()
+    {
+        for (var k = 0; ; k++)
+        {
+            try { return await Once(); }
+            catch (Eyes.Gone) when (k < 3 && !HasQuit) { await Task.Delay(60); }
+        }
+    }
+    private async Task<List<Node>> Once()
     {
         if (HasQuit) throw new Quit(Title);
         if (Win.IsAbove(Pid)) throw Win.Above(Title);
@@ -41,6 +50,8 @@ internal sealed class RealApp : Reach, IApp
         return await Eyes.Do(() =>
         {
             List<Node> all = [Eyes.Node(Eyes.Whole(main), false)];
+            // Windows counts an edge that one doesn't see as part of the window. Its picture is without it, and places are counted from the picture's corner.
+            if (Win.Frame(main) is { IsEmpty: false } seenAs) all[0].Rect = seenAs;
             var seen = all[0].All().Select(n => n.Key).ToHashSet();
             foreach (var h in on)
             {

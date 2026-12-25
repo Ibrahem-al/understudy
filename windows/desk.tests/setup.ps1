@@ -23,7 +23,7 @@ if ($IsBare) {
     New-Item -ItemType Directory $env:APPDATA | Out-Null
     # As on a PC where nobody has built anything yet.
     $env:Path = (($env:Path -split ';') | Where-Object { -not (Test-Path (Join-Path $_ 'dotnet.exe')) }) -join ';'
-    $env:ProgramFiles = Join-Path $place 'nothing'
+    if (Test-Path "$env:ProgramFiles\dotnet") { Rename-Item "$env:ProgramFiles\dotnet" 'dotnet-away' }
     $env:DOTNET_ROOT = ''
 }
 $target = if ($IsBare) { Join-Path $env:UNDERSTUDY_APPS 'Understudy' } else { Join-Path $local 'Programs\Understudy' }
@@ -44,6 +44,9 @@ function Setup([int]$wanted, [string[]]$switches) {
 function Has([string]$pattern) { if ($said -notmatch "(?m)$pattern") { throw "it doesn't say: $pattern" } }
 function Expect([bool]$is, [string]$what) { if (-not $is) { throw "wrong: $what" } }
 function Shot([string]$name) {
+    # A machine that has just been set up shows a page about privacy over everything.
+    Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 2
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -111,12 +114,20 @@ Expect ((Ask '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ta
 
 Setup 0 '-Agents', '-Remove'; Has '^ok +Codex +taken out$'
 foreach ($f in $settings.Keys) { Expect ([IO.File]::ReadAllText((Join-Path $env:USERPROFILE $f)) -eq $settings[$f]) "$f isn't as it was" }
-if (-not $IsBare) { cmdkey '/generic:Understudy: Anthropic API key' /user:x /pass:a-test | Out-Null }
+$key = 'Understudy: Anthropic API key'
+Add-Type -Namespace Test -Name Vault -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Entry { public uint Flags, Type; public string Name, Comment; public long Written; public uint Size; public IntPtr Blob; public uint Persist, Count; public IntPtr Attributes; public string Alias, User; }
+[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredWriteW(ref Entry e, uint flags);
+[DllImport("advapi32", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredReadW(string name, uint type, uint flags, out IntPtr e);
+public static bool Write(string name, string text) { var e = new Entry { Type = 1, Name = name, User = "x", Persist = 2, Size = (uint)text.Length * 2, Blob = Marshal.StringToHGlobalUni(text) }; return CredWriteW(ref e, 0); }
+public static bool Has(string name) { IntPtr e; return CredReadW(name, 1, 0, out e); }
+'@
+if (-not $IsBare) { Expect ([Test.Vault]::Write($key, 'a-test')) 'no key could be saved'; cmdkey /list | Select-String 'Target|Anthropic' | ForEach-Object { Write-Host "$_" } }
 Setup 0 '-Uninstall'; Has '^Removed:'; Has 'your PATH|test|what was built'
 Expect (Test-Path -LiteralPath (Join-Path $data 'tasks.json')) 'their tasks are gone, and nobody said so'
-if (-not $IsBare) { Expect ("$(cmdkey /list)" -match 'Anthropic') 'their key is gone, and nobody said so' }
+if (-not $IsBare) { Expect ([Test.Vault]::Has($key)) 'their key is gone, and nobody said so' }
 Setup 0 '-Uninstall', '-Everything'
-if (-not $IsBare) { Has '^  the API key'; Expect ("$(cmdkey /list)" -notmatch 'Anthropic') 'the key is still there' }
+if (-not $IsBare) { Has '^  the API key'; Expect (-not [Test.Vault]::Has($key)) 'the key is still there' }
 $agent.StandardInput.Close()
 [void]$agent.WaitForExit(10000)
 foreach ($x in $target, $data, (Join-Path $repo 'windows/publish'), (Join-Path $repo 'windows/.dotnet'), (Join-Path $repo 'windows/core/obj')) { Expect (-not (Test-Path -LiteralPath $x)) "$x is still there: $(Get-ChildItem -LiteralPath $x -Recurse -Name -ErrorAction SilentlyContinue | Select-Object -First 10)" }

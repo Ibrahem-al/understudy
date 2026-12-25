@@ -59,7 +59,9 @@ public sealed class Browsers : IBrowser
         if (In(tab) is not { } f) return null;
         try
         {
-            var s = await f.Look();
+            Seen s;
+            // One that has just been started can take longer than that to answer for the first time.
+            try { s = await f.Look(); } catch (Busy) when (f.IsNew) { s = await f.Look(); }
             // Before it is called gone, everything is read once more.
             return f.Tabs(s).FirstOrDefault(t => t.Tab == tab) ?? f.Tabs(await f.Look(true)).FirstOrDefault(t => t.Tab == tab);
         }
@@ -184,15 +186,23 @@ public sealed class Browsers : IBrowser
             p.SetValue(b);
             return true;
         })) return false;
-        await Send.Press("return", 0.03, () => { if (pass.Refusal is { } no) throw new Failure(no); if (Win.Root(Win.Front) != f.Window) throw new Failure("another window came to the front just now, so nothing was pressed"); });
+        await Press(f, "return", pass);
         return await Left(f, tab, s, 8);
     }
+    private static Task Press(Frame f, string key, Pass pass) => Send.Press(key, 0.03, () => { if (pass.Refusal is { } no) throw new Failure(no); if (Win.Root(Win.Front) != f.Window) throw new Failure("another window came to the front just now, so nothing was pressed"); });
     public async Task<bool> Back(TabId tab, Pass pass)
     {
         if (In(tab) is not { } f) return false;
         var s = await f.Look(true);
         if (f.Find(s, tab) is not { IsShown: true } || s.Back is not { } back || s.Asks != null) return false;
         if (pass.Refusal is { } no) throw new Failure(no);
+        // In Firefox this button also opens a list, and pressed from here it does neither.
+        if (f.Maker.Kind == "MozillaWindowClass" && pass.MayTouch)
+        {
+            if (!await f.Do(() => Eyes.Flag(back, Id.UIA_IsEnabledPropertyId)) || !await Show(tab)) return false;
+            await Press(f, "alt+left", pass);
+            return await Left(f, tab, s, 3);
+        }
         if (!await f.Do(() => { if (!Eyes.Flag(back, Id.UIA_IsEnabledPropertyId) || !Reach.Run(back)) return false; return true; })) return false;
         return await Left(f, tab, s, 3);
     }
@@ -233,6 +243,8 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     public Eyes Read => read;
     public Eyes Act => act;
     private Seen? last;
+    /// <summary>Whether nothing of it has been read yet.</summary>
+    public bool IsNew => last == null;
     /// <summary>What was called the only page while nothing but its question could be seen.</summary>
     private string? only;
 

@@ -17,6 +17,8 @@ public interface IReach
     Task<bool> Raise(Node window);
     /// <summary>Up, down, or all the way. False when nothing there can be scrolled like that.</summary>
     Task<bool> Scroll(Node? n, bool isUp, bool toEnd);
+    /// <summary>Scrolls whatever it lies in until it shows. False when it doesn't offer that.</summary>
+    Task<bool> BringIntoView(Node n);
     /// <summary>Whether it, or a part of it, is what one sees at its middle.</summary>
     Task<bool> IsSeen(Node n);
     /// <summary>How many letters are selected in what has the keyboard.</summary>

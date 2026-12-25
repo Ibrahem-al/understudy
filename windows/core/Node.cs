@@ -22,7 +22,7 @@ public sealed class Node
     public string? Url { get; init; }
     public string Language { get; init; } = "";
     /// <summary>On the screen, in its pixels.</summary>
-    public Box Rect { get; init; }
+    public Box Rect { get; set; }
     public bool IsEnabled { get; init; } = true;
     public bool HasKeyboard { get; init; }
     public bool IsSelected { get; init; }

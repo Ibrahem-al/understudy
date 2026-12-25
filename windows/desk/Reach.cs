@@ -105,6 +105,7 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
         }
         return false;
     });
+    public Task<bool> BringIntoView(Node n) => Do(() => { if (Has<IUIAutomationScrollItemPattern>(E(n), P.UIA_ScrollItemPatternId) is not { } p) return false; p.ScrollIntoView(); return true; });
     /// <summary>Where to begin when nothing is named, and the outermost thing that belongs to it.</summary>
     protected abstract IUIAutomationElement? Base { get; }
     protected abstract string End { get; }
