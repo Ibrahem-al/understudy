@@ -137,6 +137,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
                     case "a": into.Add(made(Node.Link, Can.Press, url: new Uri(new Uri(p.Address), at("href")!).AbsoluteUri)); return;
                     // One with "on" stays down once it is pressed.
                     case "button": into.Add(at("on") == null ? made(Node.Button, Can.Press) : made(Node.Button, Can.Press | Can.Toggle, isOn: p.Values.GetValueOrDefault(key, at("on")!) == "1")); return;
+                    case "checkbox": if (at("gone") != null && p.Values.GetValueOrDefault(key) == "1") return; into.Add(made(Node.CheckBox, Can.Toggle | Can.Press, isOn: p.Values.GetValueOrDefault(key, at("on") ?? "0") == "1")); return;
                     case "input": into.Add(made(Node.Edit, Can.Write, value: p.Values.GetValueOrDefault(key, ""), secret: at("type") == "password")); return;
                     // Its list can't be read, as in Firefox, unless it "tells".
                     case "select":
@@ -181,6 +182,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             if (n.Key.EndsWith("?no")) { p.Asks = null; return Task.FromResult(true); }
             if (n.Handle is not XElement e) return Task.FromResult(false);
             if (n.Type == Node.Link) { if ((string?)e.Attribute("target") == "_blank") b.Add(n.Url!, p.Window); else b.Go(p, n.Url!); return Task.FromResult(true); }
+            if (n.Type == Node.CheckBox) { p.Values[n.Key] = n.IsOn == true ? "0" : "1"; return Task.FromResult(true); }
             if (n.Type != Node.Button) return Task.FromResult(false);
             var what = (string?)e.Attribute("does") ?? n.Name;
             if (n.IsOn is { } on) p.Values[n.Key] = on ? "0" : "1";
@@ -196,7 +198,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             return Task.FromResult(true);
         }
         public Task<bool> Open(Node n, bool isOpen) => Task.FromResult(false);
-        public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write) || (n.Handle as XElement)?.Attribute("keys") != null) return Task.FromResult(false); P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
+        public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write) || (n.Handle as XElement)?.Attribute("keys") != null) return Task.FromResult(false); if ((n.Handle as XElement)?.Attribute("stuck") == null) P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
         public Task<bool> Focus(Node n) { P.Keyboard = n.Key; return Task.FromResult(true); }
         public Task<bool> Raise(Node window) => Task.FromResult(false);
         private static double Within(Page p, double y) => p.Scrolled = Math.Clamp(y, 0, Math.Max(0, p.Tall - 800));

@@ -268,11 +268,8 @@ public static partial class Rules
     }
     /// <summary>The same on a page where the field is in no form: only its script knows what Return does there, so it can be any button beside the field. Null when none of them does anything that matters.</summary>
     /// <param name="field">What the field is called. Return in a search is mostly for the search.</param>
-    internal static (string? Name, bool IsGuess) Beside(IReadOnlyList<string> names, string field, string around = "", string language = "")
-    {
-        if (Risky(names, around, language, app: false).Name is { } risky) return (risky, !Searches(field));
-        return Strictest(names, around, language) is ({ } s, var may) && Press(s, "button", around, language) != Verdict.Fine ? (s, may) : default;
-    }
+    internal static (string? Name, bool IsGuess) Beside(IReadOnlyList<string> names, string field, string around = "", string language = "") =>
+        Risky(names, around, language, app: false).Name is { } risky ? (risky, !Searches(field)) : default;
     /// <summary>What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.</summary>
     internal static Verdict Submits(Control c) => c.Submits is not { } s ? Verdict.Fine : Press(s, "button", c.Around, c.Language) is var v && c.IsGuess && v.Is == Is.Unsure ? Verdict.Ask(v.Kind) : v;
 
@@ -450,7 +447,11 @@ public static partial class Rules
         if (Presses(a, c)) return v.Or(clicked(c));
         if (c.Role is not ("select" or "menu button")) return v;
         // A list can do something as soon as something in it is chosen, so that counts and not what the list is called. "Yes" to a question about nothing that matters is only an entry.
-        if (a.Kind is "set" or "type" && clicked(c with { Role = "option", Name = a.Text ?? "", Submits = null }) is var chosen && chosen != Verdict.Unsure(Kind.Other)) v = v.Or(chosen);
+        if (a.Kind is "set" or "type" && clicked(c with { Role = "option", Name = a.Text ?? "", Submits = null }) is var chosen && chosen != Verdict.Unsure(Kind.Other))
+        {
+            if (c.Role == "select" && chosen == Verdict.Ask(Kind.Pay) && Understudy.Words.Plain(a.Text ?? "") is var picked && Has(picked, @"^(buy|rent|pay (by|with|in|on) ([\p{L}-]+ ){0,2}[\p{L}-]+)$") && !Has(picked, @"\b(now|and|confirm|submit|order|purchase)\b")) chosen = Verdict.Unsure(Kind.Pay);
+            v = v.Or(chosen);
+        }
         // In a closed list letters and arrows choose too, and nobody can say what. On a Mac they only open it.
         if (c.Role == "select" && (a.Kind == "type" || a.Kind == "key" && Keys.Chooses(a.Text ?? ""))) v = v.Or(Verdict.Unsure(Kind.Other));
         return v;

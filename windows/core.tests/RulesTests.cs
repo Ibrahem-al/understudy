@@ -296,6 +296,19 @@ public class RulesTests : Checks
         // Two that are as risky as each other: what is said about one says nothing about the other.
         Expect(Rules.Strictest(["Clear", "Remove"]) == ("Clear", true) && Rules.Strictest(["Submit", "Clear"]) == ("Submit", false) && Rules.Strictest(["Back", "Clear"]) == ("Clear", false) && Rules.Strictest(["Search"]) == ("Search", false) && Rules.Strictest([]) == default);
         Expect(Rules.Beside(["Search", "Order history"], "Notes") == default && Rules.Beside(["Submit"], "Notes") == ("Submit", true) && Rules.Beside(["Submit"], "Search the site") == ("Submit", false) && Rules.Beside(["Buy now"], "Search the site").Name == "Buy now");
+        // Two buttons that only may be risky near a field without a form do not ask on Return.
+        Expect(Rules.Beside(["Share", "Sign up"], "Notes") == default && Rules.Beside(["Clear", "Remove"], "Notes") == default);
+        var noForm = new Reading(true);
+        var f1 = new Node { Key = "f1", Type = Node.Edit, Name = "Notes", Can = Can.Write, Rect = new(10, 10, 100, 20) };
+        noForm.Take([new Node { Key = "d", Type = Node.Document, Rect = new(0, 0, 800, 600) }.Add(f1, new Node { Key = "b1", Type = Node.Button, Name = "Share", Can = Can.Press, Rect = new(10, 40, 60, 20) }, new Node { Key = "b2", Type = Node.Button, Name = "Sign up", Can = Can.Press, Rect = new(80, 40, 80, 20) })]);
+        var noFormControl = noForm.About(new("key", "return", noForm.IdOf(f1)), "", null);
+        Expect(Rules.Judge(new("key", "return", 1), noFormControl).Is != Is.Ask && Rules.Judge(new("type", "hi\n", 1, true), noFormControl).Is != Is.Ask, $"{noFormControl}");
+        // Choosing "Buy", "Rent" or "Pay by card" in a select list does not ask about spending; a menu button or "Buy now" still does.
+        foreach (var opt in new[] { "Buy", "Rent", "Pay by card", "Pay with bank transfer" })
+            Expect(Rules.Judge(new("set", opt, 1, harmless: true), C("select", name: "Listing")).Is != Is.Ask, opt);
+        foreach (var opt in new[] { "Buy now", "Pay $50", "Place order", "Delete everything" })
+            Expect(Rules.Judge(new("set", opt, 1, harmless: true), C("select", name: "Actions")).Is == Is.Ask, opt);
+        Expect(Rules.Judge(new("set", "Buy", 1, harmless: true), C("menu button", name: "Actions")) == Verdict.Ask(Kind.Pay));
     }
     // A sign such as Escape in a text closes or presses something, on a page and in an app.
     [Fact] public void NoKeysHiddenInAText()
