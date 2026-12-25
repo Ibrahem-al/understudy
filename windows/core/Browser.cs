@@ -280,6 +280,24 @@ public sealed class BrowserSurface : ISurface, IBefore
     /// <summary>When the last step was done, and where the link leads that it pressed.</summary>
     private double stepped = double.NegativeInfinity;
     private Uri? leads;
+    /// <summary>Whether this address is a search of which we know what its results look like.</summary>
+    internal static bool IsSearch(string address) => Links.Parse(address) is { } u && (Links.Host(u) == "duckduckgo.com" && Rx.Is(u.Query, "[?&]q=[^&]") || IsVideoSearch(u));
+    private static bool IsVideoSearch(Uri u) => Links.Host(u) == "www.youtube.com" && Links.PlainPath(u) == "/results" && Rx.Is(u.Query, "[?&]search_query=[^&]");
+    /// <summary>The search and document whose results were waited for already. Some have none of the usual kind, such as one for pictures.</summary>
+    private (string, string)? waitedFor;
+    /// <summary>A search has its frame at once and its results a moment later. Without them nobody could go on.</summary>
+    internal async Task WaitForResults()
+    {
+        bool isThere() => Links.Parse(address) is { } here && Root?.All().Any(n => Links.Parse(n.Url) is { } u && (IsVideoSearch(here) ? Links.PlainPath(u) == "/watch" : Links.Host(u) != "" && Logins.Site(u) != Logins.Site(here))) == true;
+        if (!IsSearch(address)) { waitedFor = null; return; }
+        if (await Look() == null || waitedFor == (address, current)) return;
+        for (var end = Awake.Now + 2; Awake.Now < end && !isThere() && Asked == null; await Look()) await Task.Delay(50);
+        waitedFor = (address, current);
+    }
+    /// <summary>Where a goto leads that is the same as opening a page: to another site, or away from a tab of theirs, which stays on its page.</summary>
+    internal Uri? Leaves(Act a) => a.Kind == "goto" && a.Text is { } t && !t.Equals("back", StringComparison.OrdinalIgnoreCase) && Site != null && Session.TargetOf(t) is Target.Page { At: var u } && Links.Host(u) != "" && (IsTheirs || Logins.Site(u) != Site) ? u : null;
+    /// <summary>Whether there is something on it to play or pause.</summary>
+    internal bool HasPlayer => Root?.All().Any(n => n.Type == Node.Button && Rx.Has(reading.Label(n), @"^(play|pause)\b")) == true;
     /// <summary>Whether the page is only a frame so far, and its text is still to come: many build themselves after they have loaded.</summary>
     public async Task<bool> IsFilling(int letters) => letters < 200 && Asked == null && (await browser.IsLoading(Tab) || letters < 40);
 

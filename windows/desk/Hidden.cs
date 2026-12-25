@@ -286,14 +286,16 @@ public sealed class HiddenPage : ISurface, IPatient
         web.GetDevToolsProtocolEventReceiver(what).DevToolsProtocolEventReceived += (_, e) => { if (!isClosing && JsonNode.Parse(e.ParameterObjectAsJson) is JsonObject d) f(e.SessionId ?? "", d); };
     /// <summary>While a page shows a dialog its scripts stand still, so calls made then come back empty instead of waiting for ever.</summary>
     private void Release() { foreach (var w in waiting.ToList()) w.TrySetResult(); waiting.Clear(); }
+    private async Task<JsonObject?> UnlessAsked(Task<JsonObject> t)
+    {
+        var freed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        waiting.Add(freed);
+        try { return await Task.WhenAny(t, freed.Task) == t ? await t : null; } finally { waiting.Remove(freed); }
+    }
     private async Task<JsonNode?> Run(string s, Frame? f = null, bool acts = false)
     {
         if (dialog != null || isClosing || (f?.Context ?? main) is not { } context) return null;
-        var freed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        waiting.Add(freed);
-        var t = Cdp("Runtime.evaluate", new { expression = s, contextId = context, returnByValue = true, silent = true, userGesture = acts }, f?.Session ?? "");
-        try { if (await Task.WhenAny(t, freed.Task) != t) return null; } finally { waiting.Remove(freed); }
-        var r = await t;
+        if (await UnlessAsked(Cdp("Runtime.evaluate", new { expression = s, contextId = context, returnByValue = true, silent = true, userGesture = acts }, f?.Session ?? "")) is not { } r) return null;
         if (r["exceptionDetails"] is JsonObject x && (string?)x["exception"]?["description"] is { } wrong) throw new Failure($"the page could not be read: {wrong.Split('\n')[0].Cut(120)}");
         return r["result"]?["value"]?.DeepClone();
     }
@@ -546,10 +548,13 @@ public sealed class HiddenPage : ISurface, IPatient
     }
     public async Task<Picture> Shoot()
     {
-        if (dialog != null) throw new Failure("the page asks something, and there is no picture until that is answered");
+        const string asks = "the page asks something, and there is no picture until that is answered";
+        if (dialog != null) throw new Failure(asks);
         if (Closed is { } no) throw new Failure(no);
-        var r = await Cdp("Page.captureScreenshot", new { format = "png", captureBeyondViewport = false });
+        // The question can also come up in the middle of this, and then nothing is drawn any more.
+        var r = await UnlessAsked(Cdp("Page.captureScreenshot", new { format = "png", captureBeyondViewport = false }));
         if (Closed is { } late) throw new Failure(late);
+        if (r == null) throw new Failure(dialog != null ? asks : "the page was just being replaced");
         return (string?)r["data"] is { } s ? new(Convert.FromBase64String(s), width, height) : throw new Failure("there is no picture of this page");
     }
     /// <summary>What a practice page has recorded about itself, for tests.</summary>

@@ -82,6 +82,7 @@ public sealed class EngineTests : Checks
         Expect(e.Cards([]) is [{ Kind: CardKind.Hidden, Title: "Understudy is working" } c] && c.Buttons.Any(b => b.Tag.Tap == Tap.Stop) && pc.IsListening, "their hand stops it");
         var j = await Over(e, id);
         Expect(j is { State: JobState.Done, Answer: "A pen is 5 dollars.", Opened: true } && pc.Hidings.Count == 0 && pc.Pages.IsSeen(pc.Pages.Last.Window), $"{j.Answer} {j.Opened}");
+        Expect(j.Seen.SequenceEqual(["shop.example"]) && j.Read.Count == 0, "what it has read stays with it");
         Expect(e.Cards([id]) is [{ Kind: CardKind.Good, Text: "A pen is 5 dollars." }] && Button(e, "Open page") == null, "it is before them already");
         await Eventually("nobody listens any more", () => !pc.IsListening);
         e.ShutDown();

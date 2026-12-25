@@ -210,7 +210,7 @@ public sealed class Engine
             }
         }
         return new Front(pc.Browser, pc.Desktop, pc.Play, turn(Asks.YourTurn, "waiting for you to sign in", "I’ll go on once you’re in."), (q, d) => Desk.Ask(Asks.Approve, Home.Name, q, d, j.Id, stop: stop), () => IsHandBusy, free, Scene, j.Id, pc.Knobs,
-            turn(Asks.Prove, "waiting for you", "I’ll go on once it lets you through."), stop);
+            turn(Asks.Prove, "waiting for you", "I’ll go on once it lets you through."), stop) { IsSilent = pc.IsSilent };
     }
     private async Task<ISurface> Surface(Target t, Pass pass, CancellationToken stop)
     {
@@ -282,8 +282,9 @@ public sealed class Engine
     private async Task<Finish> Work(Job j, Asking ask, CancellationToken stop)
     {
         if (!j.ByUser) return new(JobState.Failed, "Agents do their work themselves."); // the models here work only for the user
-        List<string> tried = [.. Desk.Before(j.Id).SelectMany(b => b.Page != null ? b.Log.Append($"the last page was {b.Page}") : b.Log)];
-        var known = tried.Count;
+        var old = Desk.Before(j.Id);
+        List<string> tried = [.. old.SelectMany(b => b.Page != null ? b.Log.Append($"the last page was {b.Page}") : b.Log)];
+        var told = tried.Count;
         bool isOver(Finish f)
         {
             if (f.State == JobState.Stopped || !Desk.HasOtherNews(j.Id)) return true;
@@ -299,21 +300,22 @@ public sealed class Engine
         }
         else if (j.Added.Count == 0 && j.Follows == null && OnlyNamed.Find(j.Goal, Desk.Jobs.Where(o => o.Id < j.Id)) is { } n && await Open(n, j, stop) is { } f && isOver(f)) return f;
         var grant = new Front.Grant();
+        var known = new Session.Known(old.SelectMany(b => b.Read), old.SelectMany(b => b.Seen));
         var all = new Finish(JobState.Stopped, "", Log: tried);
         // Again when they say in the middle of it that it should go on in front of them, or in the background, and when they add something while it is just ending.
         while (Desk.Job(j.Id) is { IsOver: false } now)
         {
             Desk.ReadNews(j.Id); // it is told all of it from the start
-            var (f, isMoved) = await Attempt(now, IsInFront(now), grant, all.Log!, ask, stop);
+            var (f, isMoved) = await Attempt(now, IsInFront(now), grant, known, all.Log!, ask, stop);
             all = f with { Dollars = all.Dollars + f.Dollars, Steps = all.Steps + f.Steps, Log = [.. all.Log!, .. f.Log ?? []] };
             if (isMoved) continue;
             if (f.State == JobState.Stopped || f.IsCut || !Desk.HasOtherNews(j.Id)) break;
             all.Log!.Add($"it ended with this answer, and the user added something: {f.Answer.Cut(1500)}");
         }
         // What was done before stays with the task that did it.
-        return all with { Log = [.. all.Log!.Skip(known)] };
+        return all with { Log = [.. all.Log!.Skip(told)], Seen = [.. known.Seen.Order(StringComparer.Ordinal)], Read = [.. known.Read.Order(StringComparer.Ordinal)] };
     }
-    private async Task<(Finish, bool IsMoved)> Attempt(Job j, bool isFront, Front.Grant grant, List<string> before, Asking ask, CancellationToken stop)
+    private async Task<(Finish, bool IsMoved)> Attempt(Job j, bool isFront, Front.Grant grant, Session.Known known, List<string> before, Asking ask, CancellationToken stop)
     {
         var id = j.Id;
         Desk.InFront(id, isFront);
@@ -327,9 +329,9 @@ public sealed class Engine
             Session.Login none = (_, _, _) => throw new Failure("no login of the user can be used here yet. If the task needs one, say so and finish: they have to do that part themselves");
             s = new Session(true, async (t, open) => front != null && await front.Surface(t) is { } w ? w
                 : t is Target.Page(var u) ? await pc.Hidden(u, true, open) : throw new Failure("apps can only be used in front of the user here. Finish and say so"),
-                (q, d) => ask(Asks.Approve, q, d), front, () => Desk.Gate(id, stop), () => Desk.HasNews(id), isFront ? Understudy.Front.Login(grant, (site, place) => s!.IsMeant(site, place), ask) : none, () => grant.Asks, stop)
+                (q, d) => ask(Asks.Approve, q, d), front, () => Desk.Gate(id, stop), () => Desk.HasNews(id), isFront ? Understudy.Front.Login(grant, (site, place) => s!.IsMeant(site, place), ask) : none, () => grant.Asks, known, stop)
             { Pictured = d => Desk.Picture(d, id) };
-            before.ForEach(s.Note);
+            s.GoesOn(before);
             // It had to leave its app or its tab to a newer task and has it back. It looks before it does anything.
             Desk.CameBack[id] = () => { front?.CameBack(); return Task.CompletedTask; };
             working[id] = s.BringForward;

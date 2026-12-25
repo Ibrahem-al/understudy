@@ -93,6 +93,11 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
         - `media` plays, pauses and skips whatever is playing on the PC, in any app or tab. `pc` changes the volume, the brightness and dark mode. For anything else about the PC itself, such as Wi-Fi or Do Not Disturb, open its page with `settings` and say in a few words what to press there: that part is theirs.
         - You can use any app on their screen: `open` it by its name, or with tab "" when they mean the one in front of them. You then see its window and can click, type, scroll and pick from its menus (action menu). Take the menu, a control by its id or a shortcut before a point by x and y. With `app` you only bring one to the front, close one or see which are open.
         - Your own steps are what they watch, so take the direct way, and leave windows and apps open that they had open.
+        - Do the whole of what they want, and think of what it is for: “text Sam that I'm late” is done when it stands in that conversation and is sent, not when the search has found Sam. When one way fails, try another before you give up.
+        - In their own apps, a name in a list of conversations, contacts, files or notes: the one that is exactly what they said wins, also with one letter or number behind it (“Sam B”). Of several that fit, take the one with the latest message, or the one that they described. Click it and go on there: opening it changes nothing, and they see which one it is. Before something is sent they are asked anyway: with the id of the control that sends it, and in one short sentence, with the person as the list names them: “Send “I'm late” to Sam B?”
+        - What can easily be undone, such as closing a tab or a window, needs no question when they have asked for it.
+        - Only when you can't go on without something that nobody could guess, such as what the message should say, do everything up to there, leave it open in front of them, and call done with success false, blocked_by unclear and one short question as the answer.
+        - Call the tools without a word before or after them. The user sees only the answer in done: talk to them as “you”, never about “the user”.
         - Do things rather than explain them: never tell the user how to do it by hand, unless it is on a page of Settings, and never say that you can't use their browser.
         - Answer in one short sentence, as one says it out loud, with only what has really happened: “Closed 14 tabs.” Say that something is open only when it is on their screen now.
         """;
@@ -154,7 +159,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
         if (see) tools.Add(Tool("show", "Open a page in the user's own browser, in front of them, and end the task. Only before you have opened anything yourself.", """["address"]""", address));
         if (!front) return tools;
         static string names(IEnumerable<string> all) => JsonSerializer.Serialize(all);
-        tools.Add(Tool("show", "Open a page in front of the user and end the task. Only before you have opened anything yourself.", """["address"]""", address));
+        tools.Add(Tool("show", "Open a page in front of the user and end the task. Only as the very first step.", """["address"]""", address));
         tools.Add(Tool("tabs", "The tabs that are open in the user's browser. show: bring the tab with these words to the front. next, previous: the one beside it. close: close every tab with these words in its title or address, or the one in front without words. close_others: every tab but those with these words (several with commas between them), or but the one in front without words. close_all: all of them.", """["do"]""", $$$"""{"do":{"type":"string","enum":{{{names(Understudy.Front.TabWords)}}}},"name":{"type":"string","description":"The user's own words for the tab, such as \"youtube\"."}}"""));
         tools.Add(Tool("media", "Play, pause or skip what is playing on this PC, in any app or tab.", """["do"]""", """{"do":{"type":"string","enum":["play","pause","next","previous"]}}"""));
         tools.Add(Tool("pc", "The PC itself: how loud it is, how bright the screen is, and dark mode.", """["what","to"]""", """{"what":{"type":"string","enum":["volume","mute","brightness","dark_mode"]},"to":{"type":"string","description":"volume and brightness: a number from 0 to 100, up or down. mute and dark_mode: on or off."}}"""));
@@ -176,7 +181,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
     private static JsonObject Message(string role, JsonNode content) => new() { ["role"] = role, ["content"] = content };
     private static string Day => DateTime.Now.ToString("dddd d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture);
     private const string tooMany = "it needed too many steps";
-    private const string added = "\nLater the user added: ";
+    internal const string Added = "\nLater the user added: ";
 
     private string goal = "";
     private double start;
@@ -212,7 +217,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
     internal static bool IsNamed(string file, string goal, string? home = null)
     {
         static string slashes(string s) => s.Replace('/', '\\');
-        goal = slashes(goal.Replace(added, "\n"));
+        goal = slashes(goal.Replace(Added, "\n"));
         file = slashes(file);
         home = slashes(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).TrimEnd('\\');
         string name = file.Split('\\')[^1], brief = name.LastIndexOf('.') is > 0 and var dot ? name[..dot] : name;
@@ -240,7 +245,8 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
         opening += "<window_now>\n" + await session.Overview() + "\n</window_now>";
         List<JsonObject> messages = [Message("user", new JsonArray(Text(opening)))];
         int fruitless = 0, steps = 0, handedOver = 0;
-        bool isListRefused = false, isChanged = goal.Contains(added);
+        bool isListRefused = false, isChanged = goal.Contains(Added);
+        isToldToPlay = false;
         var front = session.Front;
         var shown = shows && front == null;
         var system = System(front != null) + (front != null ? InFront : shown ? Showing : "");
@@ -253,7 +259,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
             {
                 session.WishChanged();
                 fruitless = 0;
-                foreach (var n in news) { goal += added + n; session.Note($"the user added \"{n.Cut(200)}\""); }
+                foreach (var n in news) { goal += Added + n; session.Note($"the user added \"{n.Cut(200)}\""); }
                 session.Wish = goal;
                 var no = await session.Recheck();
                 isChanged = true;
@@ -320,7 +326,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
         return tooMany;
     }
 
-    private bool isListOnly, wasHanded;
+    private bool isListOnly, wasHanded, isToldToPlay;
     /// <summary>One tool. <c>IsOver</c> ends the attempt: with a reason when it is stuck.</summary>
     private async Task<(Result? Result, bool IsOver, string? Stuck)> Call(string tool, JsonObject input, Outcome o, Front? front, bool shows, bool isLast, bool acted, bool isChanged, bool isListRefused, int handedOver)
     {
@@ -346,34 +352,39 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
             }
             case "tabs" when front != null:
                 o.WantsToSee = false;
+                session.Touch();
                 await Say(text("do").StartsWith("close") ? "closing tabs" : "switching to a tab", "");
                 session.Note($"tabs {text("do").Cut(20)} \"{text("name").Cut(60)}\"");
                 return got(await front.Tabs(text("do"), goal, text("name")));
             case "media" when front != null:
                 if (!Enum.TryParse<Media>(text("do"), true, out var m) || !Enum.IsDefined(m)) return no("do is one of play, pause, next and previous.");
+                session.Touch();
                 session.Note($"media {text("do")}");
                 return got(await front.Play(m));
             case "pc" when front != null:
             {
                 string what = text("what"), to = input["to"] is JsonValue v ? v.ToString() : "";
+                session.Touch();
                 o.WantsToSee = false;
                 session.Note($"{what.Cut(40)} {to.Cut(40)}");
                 return got(front.Turn(what, to, goal));
             }
             case "settings" when front != null:
                 o.WantsToSee = false;
+                session.Touch();
                 await Say("opening Settings", "");
                 session.Note($"Settings: {text("page").Cut(60)}");
                 return got(await front.Settings(text("page"), goal));
             case "app" when front != null:
                 o.WantsToSee = false;
+                session.Touch();
                 await Say(text("do") switch { "quit" => "closing an app", "list" => "looking which apps are open", _ => "opening an app" }, "");
                 session.Note($"app {text("do").Cut(20)} \"{text("name").Cut(60)}\"");
                 return got(await front.App(text("do"), text("name"), goal));
             case "show" when shows || front != null:
             {
-                // Later a page could ask for it.
-                if (o.WantsToSee != null) return no("Only before you have opened anything yourself. Finish on the page they want to see.");
+                // Later a page could ask for it: this address is checked for nothing that was read, so nothing may have been read or done, in whatever way.
+                if (o.WantsToSee != null || !session.IsUntouched) return no("Only as the very first step, before anything was opened or read. Finish on the page they want to see; if it isn't open yet, use open with its address.");
                 if (!Words.IsOnlyOpening(goal)) return no("Not opened: `show` ends the task, and the user wants more than to have a page opened. Use open with this address, and do all of it.");
                 var s = text("address");
                 if (Session.TargetOf(s) is Target.Page p && Rules.Site(p.At, true) is { } off)
@@ -384,6 +395,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
                     return (null, true, null);
                 }
                 if (Session.ShownPage(s) is not { } u) return no("That is not an https address of a page.");
+                if (await session.MayOpen(u) is { } wrong) return got(wrong);
                 session.Note($"show \"{s.Cut(200)}\"");
                 (o.IsDirect, o.Claimed, o.Answer, o.Show) = (true, true, $"{Links.Host(u).Replace("www.", "")} is open in your browser.", u);
                 return (null, true, null);
@@ -406,6 +418,12 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
                 {
                     isListOnly = true;
                     return no("Not finished yet: this page is only a list, and the user wants the video itself in front of them. Open its own page (youtube.com/watch…), then call done.");
+                }
+                // Said only when it is so.
+                if (ok && front != null && !isToldToPlay && Words.WantsItToPlay(goal) && await session.IsSilent(goal))
+                {
+                    isToldToPlay = true;
+                    return got(new("Not finished yet: the page is open, but nothing is playing. If it shows Pause, it plays already: leave it alone. Otherwise press play there once, or unmute it. Then call done again, and say that it plays only if you see that it does."));
                 }
                 (o.Claimed, o.Answer) = (ok, answer);
                 // The page is the one it saw last, wherever that has gone meanwhile.

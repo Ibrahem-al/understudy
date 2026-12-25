@@ -51,6 +51,9 @@ public sealed record Job
     public bool Cut { get; init; }
     /// <summary>The task that this one goes on with.</summary>
     public int? Follows { get; init; }
+    /// <summary>The sites and apps it has read, and of these the ones where that was the user's alone. A task that goes on with it begins with them.</summary>
+    public List<string> Seen { get; init; } = [];
+    public List<string> Read { get; init; } = [];
     /// <summary>What it does right now, and why it waits. In our own words, never a page's.</summary>
     [JsonIgnore] public string Doing { get; init; } = "";
     [JsonIgnore] public string Why { get; init; } = "";
@@ -100,7 +103,7 @@ public sealed record Turn(int Id, string Who, string Reason, double Minutes)
     public bool IsPaused { get; init; }
 }
 
-public sealed record Finish(JobState State, string Answer, string? Page = null, bool IsOpen = false, bool IsCut = false, double Dollars = 0, int Steps = 0, List<string>? Log = null);
+public sealed record Finish(JobState State, string Answer, string? Page = null, bool IsOpen = false, bool IsCut = false, double Dollars = 0, int Steps = 0, List<string>? Log = null, List<string>? Seen = null, List<string>? Read = null);
 public delegate Task<bool> Asking(Asks kind, string question, string detail);
 /// <summary>Does a task of the user's. <paramref name="stop"/> is called off when they stop it.</summary>
 public delegate Task<Finish> Worker(Job job, Asking ask, CancellationToken stop);
@@ -434,7 +437,7 @@ public sealed class Desk
         Forget(id);
         Edit(id, j => (j.IsOver ? j : j with { State = f.State, Answer = f.Answer + (isLate ? " What you added at the end came too late for this." : "") }) with
         {
-            Doing = "", Why = "", Page = f.Page, Opened = f.IsOpen, Dollars = f.Dollars, Steps = f.Steps, Log = f.Log ?? [], Ended = DateTime.UtcNow,
+            Doing = "", Why = "", Page = f.Page, Opened = f.IsOpen, Dollars = f.Dollars, Steps = f.Steps, Log = f.Log ?? [], Seen = f.Seen ?? [], Read = f.Read ?? [], Ended = DateTime.UtcNow,
         });
         if (f.IsCut) Edit(id, j => j.State == JobState.Failed ? j with { Cut = true } : j);
         Save();

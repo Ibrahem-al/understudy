@@ -59,7 +59,7 @@ public sealed class DeskTests : Checks
         {
             if (j.Goal == "slow") { w.Go[j.Id] = new(TaskCreationOptions.RunContinuationsAsynchronously); using var _2 = stop.Register(() => w.End(j.Id)); await w.Go[j.Id].Task; }
             await Task.Yield();
-            return new(isCut ? JobState.Failed : JobState.Done, "x", $"https://a.example/{j.Id}", IsCut: isCut, Log: [$"step of {j.Id}"]);
+            return new(isCut ? JobState.Failed : JobState.Done, "x", $"https://a.example/{j.Id}", IsCut: isCut, Log: [$"step of {j.Id}"], Read: [$"{j.Id}.example"]);
         });
         var a = Mine(d, "find a flight to Rome in the background");
         Expect(d.Tell(a, "no, to Oslo") && d.Tell(a, "open it"));
@@ -71,6 +71,7 @@ public sealed class DeskTests : Checks
         isCut = false;
         var c = d.Further(b.Id)!;
         Expect(d.Before(c.Id).Select(j => string.Join('|', j.Log)).SequenceEqual([$"step of {a}", $"step of {b.Id}"]));
+        Expect(d.Before(c.Id).SelectMany(j => j.Read).SequenceEqual([$"{a}.example", $"{b.Id}.example"]));
         await Eventually("done", () => d.Job(c.Id)?.State == JobState.Done);
         Expect(d.Job(c.Id)?.Cut == false && d.LastCut == null && d.Further(c.Id) == null);
         var e = d.Again(c.Id)!;

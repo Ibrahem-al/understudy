@@ -130,9 +130,16 @@ public sealed partial class Session
     /// <summary>Where something was entered, by window. From then on it isn't for the model to say that a button there sends nothing.</summary>
     private readonly Dictionary<int, string> entered = [];
     private bool isSending;
-    /// <summary>What was read here that is the user's alone. From then on another site that they haven't named is told nothing without their yes, because an address, or what is
-    /// typed there, can carry it away. <c>mayHear</c>: those they have agreed to, for this task alone. <c>hasSeen</c>: every site and app that was read, of whatever kind.</summary>
-    private readonly HashSet<string> hasRead = [], mayHear = [], hasSeen = [];
+    /// <summary>What was read that is the user's alone (<c>Read</c>). From then on another site that they haven't named is told nothing without their yes, because an address, or what is
+    /// typed there, can carry it away. <c>MayHear</c>: those they have agreed to, for this task alone. <c>Seen</c>: every site and app that was read, of whatever kind.
+    /// It belongs to the task: when that is moved out of sight, or goes on after it was cut off, the model is told what was done before, and so this goes with it.</summary>
+    public sealed class Known(IEnumerable<string>? read = null, IEnumerable<string>? seen = null)
+    {
+        internal HashSet<string> Read { get; } = [.. read ?? []];
+        internal HashSet<string> Seen { get; } = [.. seen ?? []];
+        internal HashSet<string> MayHear { get; } = [];
+    }
+    private readonly HashSet<string> hasRead, mayHear, hasSeen;
     /// <summary>The addresses that pages in front of the user lead to. A page can't know what was read somewhere else, so there is nothing of it in them.</summary>
     private readonly HashSet<string> leadsTo = [];
     /// <summary>How often <see cref="login"/> has really asked the user, and not only looked up an answer from before.</summary>
@@ -141,8 +148,10 @@ public sealed partial class Session
     private readonly HashSet<string> isIn = [];
 
     /// <param name="hasNews">Whether the user has just added something that the model hasn't read. Then nothing more is pressed until it has.</param>
-    public Session(bool askedByUser, Opener opener, Ask ask, Front? front = null, Func<Task>? check = null, Func<bool>? hasNews = null, Login? login = null, Func<int>? asks = null, CancellationToken stop = default)
+    public Session(bool askedByUser, Opener opener, Ask ask, Front? front = null, Func<Task>? check = null, Func<bool>? hasNews = null, Login? login = null, Func<int>? asks = null, Known? known = null, CancellationToken stop = default)
     {
+        known ??= new Known();
+        (hasRead, mayHear, hasSeen) = (known.Read, known.MayHear, known.Seen);
         (this.askedByUser, this.opener, this.ask, Front, this.stop) = (askedByUser, opener, ask, askedByUser ? front : null, stop);
         this.check = check ?? (() => { stop.ThrowIfCancellationRequested(); return Task.CompletedTask; });
         (this.hasNews, this.login, this.asks) = (hasNews ?? (() => false), login ?? ((_, _, _) => Task.FromResult(false)), asks ?? (() => 0));
@@ -242,7 +251,7 @@ public sealed partial class Session
         }
     }
     /// <summary>The same for an address, also when it leads on to other sites, such as google.com/url?q=https://example.org/…</summary>
-    private async Task<Result?> MayOpen(Uri u)
+    internal async Task<Result?> MayOpen(Uri u)
     {
         await SeeWhose();
         if (hasRead.Count == 0 || IsSearch(u)) return null;
@@ -250,8 +259,14 @@ public sealed partial class Session
         if (leadsTo.Contains(Same(u))) return null;
         string a = u.AbsoluteUri, how = "opens " + a.Cut(200) + (a.Length > 200 ? "…" : "");
         var isSaid = Meant.IsSaid(u, Wish);
-        // The front page alone tells a site nothing.
-        if (!IsFrontPage(u) && await MayCarry(u, how, isSaid) is { } no) return no;
+        // The front page alone tells a site next to nothing. But a page or a letter can have named it, so it has to be one that the user has named, or where this task was already.
+        if (IsFrontPage(u))
+        {
+            var site = Meant.Published(u) ?? Logins.Site(u);
+            var from = hasRead.Where(s => s != site).Order(StringComparer.Ordinal).ToList();
+            if (Front != null && from.Count > 0 && !mayHear.Contains(site) && !hasSeen.Contains(site) && !Meant.Names(site, Wish)) return new($"Not opened: after reading {string.Join(", ", from)}, only sites that the user has named are opened by their address. Look for {site} with a search, and open it from there.", true);
+        }
+        else if (await MayCarry(u, how, isSaid) is { } no) return no;
         if (Behind(u) is not { } on) return new("Not opened: this address leads on to another one that can't be made out. Open that page itself.", true);
         foreach (var v in on.Where(v => Logins.Site(v) != Logins.Site(u))) if (await MayCarry(v, how, isSaid) is { } also) return also;
         return null;
@@ -262,6 +277,22 @@ public sealed partial class Session
 
     public void Note(string s) => Log.Add(s);
     public bool IsEmpty => windows.Count == 0;
+    /// <summary>Whether nothing has been opened, read or touched yet, in whatever way. What the user has added doesn't count.</summary>
+    internal bool IsUntouched => IsEmpty && !isGoingOn && !didTouch && hasSeen.Count == 0 && hasRead.Count == 0 && Actions == 0 && Looks == 0 && Asked.Count == 0;
+    private bool isGoingOn, didTouch;
+    internal void Touch() => didTouch = true;
+    /// <summary>What was done for this task before, oldest first. What was found then may be the user's own.</summary>
+    public void GoesOn(IReadOnlyList<string> before) { isGoingOn |= before.Count > 0; Log.AddRange(before); }
+    /// <summary>Whether it is in a page of the user's browser now, and not in an app or nowhere.</summary>
+    internal bool IsOnAPage => windows.GetValueOrDefault(Current) is BrowserSurface;
+    /// <summary>Whether something should be playing on this page and nothing is, anywhere on this PC. A game is played as well, so it takes a player in the page, or a wish that names a song, a video or the like.</summary>
+    internal async Task<bool> IsSilent(string goal)
+    {
+        if (Front == null || windows.GetValueOrDefault(Current) is not BrowserSurface w || !Words.NamesSound(goal) && (Words.NamesGame(goal) || !w.HasPlayer)) return false;
+        // It often starts a moment after the page is there.
+        for (var end = Awake.Now + 1.5; Awake.Now < end; await Task.Delay(100, stop)) if (!await Front.IsSilent()) return false;
+        return true;
+    }
     public async Task<string?> Link() => windows.TryGetValue(Current, out var w) ? await w.Link() : null;
     /// <summary>The address of the page when it was last read.</summary>
     public string? SeenLink => links.GetValueOrDefault(Current);
@@ -271,6 +302,7 @@ public sealed partial class Session
     /// <summary>Takes in a window that is already open.</summary>
     public int Add(ISurface s)
     {
+        didTouch = true;
         // What takes long in a page waits during a pause too, and ends when the user says something new.
         if (s is IPatient p) p.GoesOn = async () => { await Pass(); return !hasNews(); };
         count++;
@@ -363,6 +395,7 @@ public sealed partial class Session
     /// <summary>What a page shows. With next to nothing in it yet, reading it would only cost a step that waits.</summary>
     private async Task<View> Filled(ISurface w)
     {
+        if (w is BrowserSurface search) await search.WaitForResults();
         var v = await w.Read();
         if (w is not BrowserSurface tab) return v;
         var end = Awake.Now + 3;
@@ -433,7 +466,7 @@ public sealed partial class Session
     ///
     /// For a task in front of the user, pages open in their own browser, closed until the site is let in (<see cref="LetIn"/>).
     /// With <paramref name="tab"/> it is a tab that the user has open already: the one the words mean, or the one in front when they are empty.</summary>
-    public Task<Result> Open(string what, IReadOnlyList<string>? files = null, bool keep = false, string why = "", string? tab = null) => Patient(() => OpenNow(what, files ?? [], keep, why, tab));
+    public Task<Result> Open(string what, IReadOnlyList<string>? files = null, bool keep = false, string why = "", string? tab = null) { didTouch = true; return Patient(() => OpenNow(what, files ?? [], keep, why, tab)); }
     private void Because(string s) => why = s.Trim().Cut(300);
     private async Task<Result> OpenNow(string s, IReadOnlyList<string> files, bool keep, string why, string? tab)
     {
@@ -530,7 +563,11 @@ public sealed partial class Session
         Log.Add("use an open tab");
         Because(why);
         yes = null;
-        var r = await Add(new Target.Tab(t));
+        // One that this task works in already: it goes on there, and doesn't take it for somebody else's.
+        int? mine = null;
+        foreach (var (k, w) in windows.ToList()) if (w is BrowserSurface { IsLive: true } own && own.Tab == t.Tab && await own.Here() != null) mine = k;
+        if (mine is { } m) Current = m;
+        var r = mine is { } i ? await Shown(i) : await Add(new Target.Tab(t));
         if (words == "" && windows.GetValueOrDefault(Current) is BrowserSurface b) b.WasBefore();
         return n > 1 && !r.Failed ? r with { Text = $"{n} open tabs have {Words.Quote(words)} in their title or address. This is the first of them.\n" + r.Text } : r;
     }

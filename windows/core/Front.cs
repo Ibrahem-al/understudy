@@ -63,6 +63,8 @@ public sealed class Front
     /// <summary>They have pressed something while another app was in front. It may have been the click that brought one of these to the front, and that one can have opened something here.</summary>
     private bool wasElsewhere;
     private double elsewhereAt;
+    /// <summary>Whether nothing is playing on this PC, in any app or tab.</summary>
+    public Func<Task<bool>> IsSilent { get; init; } = () => Task.FromResult(false);
     /// <summary>Called before the first step in an app.</summary>
     public Action StartsInApps { get; set; } = () => { };
     /// <summary>The time that it has waited for the user's hand and for other tasks.</summary>
@@ -370,13 +372,18 @@ public sealed class Front
                     if (words == "")
                     {
                         var t = await Shown();
-                        if ((!said.Contains(Words.Closing.ThisTab) || hasClosed) && !await sure("Close the tab in front of you?", "closes one tab in your browser")) throw new Failure("the user doesn't want that");
+                        // Also in other words, such as "I'm done with this, close it": it is one tab, and it can be opened again. Only where they have named another one it is asked.
+                        var isSaid = said.Contains(Words.Closing.ThisTab) || said.Count == 0 && Words.WantsClosed(goal);
+                        if ((!isSaid || hasClosed) && !await sure("Close the tab in front of you?", "closes one tab in your browser")) throw new Failure("the user doesn't want that");
                         hasClosed = true;
                         return new(Told(await Close([t]), 1));
                     }
                     var some = await Matching(words, goal);
                     var n = some.Count;
-                    if (!Words.IsNamed(words, said, true, n) && !await sure($"Close {(n == 1 ? "the tab" : $"the {n} tabs")} with {Words.Quote(words)} in the title or address?", $"closes {(n == 1 ? "it" : "them")} in your browser")) throw new Failure("the user doesn't want that");
+                    var isNamed = Words.IsNamed(words, said, true, n);
+                    var isOne = !isNamed && n == 1 && !hasClosed && said.Count == 0 && Words.WantsClosed(goal);
+                    if (isOne) hasClosed = true;
+                    if (!isNamed && !isOne && !await sure($"Close {(n == 1 ? "the tab" : $"the {n} tabs")} with {Words.Quote(words)} in the title or address?", $"closes {(n == 1 ? "it" : "them")} in your browser")) throw new Failure("the user doesn't want that");
                     return new(Told(await Close(some), n) + $" Those with {Words.Quote(words)} in their title or address.");
                 }
                 case "close_others":

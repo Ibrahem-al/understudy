@@ -50,6 +50,15 @@ public sealed partial class Session
                 if (isNews()) break;
                 if (i > 0) await w.Settle();
                 if (i + 1 < list.Count && list[i + 1].Kind == "wait") before = (await w.Read()).Lines;
+                // Opened like any other page, with everything that is checked for that. What was planned with a number was for the page before.
+                if ((w as BrowserSurface)?.Leaves(a) is { } to)
+                {
+                    Actions++;
+                    var r = await Show(to, false, Wish);
+                    List<Act> rest = [.. list.Skip(i + 1)];
+                    if (!r.Failed && rest.Count > 0 && windows.GetValueOrDefault(Current) == w && rest.All(x => x.Id == null && x.Kind is "find" or "wait" or "scroll")) { i++; (old, before) = ([], seen.GetValueOrDefault(n)?.Lines ?? []); continue; } // all of the new page is news
+                    return rest.Count == 0 ? r : r with { Text = $"What was to be done after action {i + 1} was not done, because that is another page.\n" + r.Text };
+                }
                 string? wrong = null;
                 if (a.Kind == "wait") await Wait(a, w, before);
                 else if (a.Kind == "find")
@@ -97,7 +106,7 @@ public sealed partial class Session
                     // Judging it takes time too.
                     if (isNews() || isAnothers(a, i)) break;
                     if (!isThere()) { failed = "The window has gone meanwhile, so nothing more was done."; break; }
-                    if (!isStill) { failed = "The page keeps loading anew, so nothing was done."; break; }
+                    if (!isStill) { failed = w.IsTheirApp ? "The user keeps using this app, so nothing was done. Look what is there now, and go on from that." : "The page keeps loading anew, so nothing was done."; break; }
                     if (refused != null) wrong = refused;
                     else
                     {
@@ -249,7 +258,14 @@ public sealed partial class Session
         (seen[n], links[n], touches[n], returns[n]) = (v, await w.Link(), hand, turn);
         if (w.IsTheirApp && isFresh) fresh.Add(n); else fresh.Remove(n);
         Picture picture;
-        try { picture = await w.Shoot(); } catch (Failure e) { return new($"No picture: {e}.", true); }
+        try { picture = await w.Shoot(); }
+        catch (Failure e)
+        {
+            // What the page asks may have come up since it was read, and that is what has to be answered next.
+            var later = await Maybe(w.Read) ?? v;
+            (seen[n], links[n]) = (later, await w.Link());
+            return new($"No picture: {e}. {Whole(n, later)}", true);
+        }
         return Drawing?.Marked(picture, v.Items) is { } d ? new("A pixel in the picture is the point to click.", Picture: d) : new("There is no picture of this window.", true);
     });
     public static IDrawing? Drawing { get; set; }

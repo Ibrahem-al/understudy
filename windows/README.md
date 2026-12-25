@@ -39,6 +39,8 @@ Compared with the Mac:
 - Logins for hidden pages. A step that needs one is yours, or happens in your own browser.
 - Apps out of sight. Agents use an app only in a turn on your screen.
 - Other browsers than Edge, Chrome and Firefox. With another default browser, tasks use Edge.
+- What is in the browser's own menus: printing, saving a page as a PDF, bookmarks, zoom, full screen, a closed tab back.
+- Reading the best results of a search out of sight, all at once. Each page is opened in front of you instead, which is slower.
 
 And on Windows as such:
 
@@ -66,7 +68,7 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 258 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 271 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
 | Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, follow links, files to save, questions of a page, private windows |
 | Hidden pages | the same site in WebView2: never on the screen, never in front |

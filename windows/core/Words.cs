@@ -157,6 +157,8 @@ public static partial class Words
         if (isAlone && verb is not ("clear" or "quit" or "exit" or "kill") && what is "it" or "this" or "that" or "this one" or "that one") return [Closing.ThisTab];
         const string place = "(?: (?:in|on|from) (?:" + Browser + "|my browser|the browser|this browser|(?:my|this|the) " + Pc + "|my screen))?";
         if (verb != "clear" && group("(?:this|that|the|my)(?: (?:current|open|active|front))?(?: (?:web|browser|" + Browser + "))? (?:tab|page|webpage)(?: (?:here|in front|in front of me|i'm on|i am on|i'm looking at|i am looking at|that is open|that's open))?" + place, what) != null) return [Closing.ThisTab];
+        // What they call the page by what is on it.
+        if (verb != "clear" && group("(?:this|that|the)(?: (?:current|open))?(?: you ?tube)? (?:video|clip|article|web ?site|site)" + place, what) != null) return [Closing.ThisTab];
         const string every = "(?:all|every|each)(?: single)?(?: of)?(?: (?:the|my))?(?: (?:single|open|current|web|browser|" + Browser + "))* tabs?(?: (?:open|i have|i have open|that i have open|that are open|that are currently open|i've got open))?" + place;
         if (group(every, what) != null) return [Closing.AllTabs];
         if (verb == "clear") return [];
@@ -201,6 +203,21 @@ public static partial class Words
     public static bool MentionsTabs(string s) => Rx.Has(s, $@"\b(tabs?|open(ed)?|pages?|windows?|{Browser}|browser)\b");
     public static bool MentionsClosing(string s) => Rx.Has(s, @"\b(clos(e|ing)|shut|quit|exit|kill|clear|get(ting)? rid)\b");
 
+    /// <summary>Whether they plainly say "close it" about one thing, as a sentence or a part of one: "find the paper tab and close it", "I'm done here, close this one please".
+    /// Enough for a single tab, which can be opened again. With anything in it that could mean the opposite or something else, they are asked.</summary>
+    public static bool WantsClosed(string s)
+    {
+        var last = s.Split("\nLater the user added:")[^1];
+        if (Instead(last) != null) return false;
+        var t = Clean(last).ToLowerInvariant().Replace('’', '\'');
+        if (Rx.Is(t, @"\b(?:don't|dont|do not|never|not|no|stop|without|keep|leave|how|why|when|if|until|unless|after|before|later|remind|did|find out|look up|nevermind|never mind|nvm|wait|apps?|windows?|accounts?|files?|documents?|issues?|\w+n't|but|except|besides|apart|others?|rest|ones|everything|all|every|each|what|which|who|where|does|should|(?:can|may|shall) (?:i|we))\b")) return false;
+        // Taken back after it, put off, or words for somebody else: "close it, hold on", "close it, read it to me first", "text Sam: close it".
+        if (Rx.Is(t, @"(?s)\b(?:close|shut|get rid of)\b.*\b(?:actually|hold on|hang on|cancel(?= (?:that|it|this)\b| *(?:[.,;:!?\n]|$))|(?<!\bi'm )(?<!\bi am )sorry|mean|meant|kidding|joking|first(?= *(?:[.,;:!?\n]|$))|scratch|forget|changed|second thought|nope|nah|oops|in (?:\w+ )?\w+ (?:hours?|minutes?|mins?|seconds?|while|bit|moment))\b|\b(?:text|tell|message|translate|say|write|reply|answer|type)\b[^.;\n]*[:""“]")) return false;
+        const string thing = "(?:it|this|that|(?:this|that|the) (?:one|thing|tab|page|video|article)(?: (?:that )?(?:i'm|i am|i was) (?:on|in|reading|watching|looking at))?)";
+        const string plain = "^(?:(?:ok|okay|so|now|also|please|just|then|you can|can you|could you|would you|will you),? )*(?:close|shut|get rid of) " + thing + "(?: (?:please|now|again|too|for me|thanks|thank you))*$";
+        return Rx.Replace(t, @"\s*(?:[.,;:!?]+|\b(?:and|then)\b)\s*", "\n", false).Split('\n').Any(p => Rx.Is(p, plain));
+    }
+
     /// <summary>What a task begins with. "Add milk to the list" is no task for later, and a song goes to a music player's queue.</summary>
     private const string verb = @"(?:open|go|find|search|look|check|write|make|create|book|order|send|reply|answer|close|summari[sz]e|read|tell|get|download|compare|show|pull|bring|turn|set|change|fix|clean|update|draft|email|message|figure|research|quit|start|run|play|watch|rename|move|copy|fill|sign|log|print|translate|count|list|buy|see|do)\b";
 
@@ -238,8 +255,13 @@ public static partial class Words
         var t = Rx.Replace(isHere ? Rx.Replace(all, another, ",", false) : all, @"\bnot in (the )?back ?ground\b|((?<!ca)n't|\b(dont|do not|never|not|no more|stop|instead of|rather than)) ([^\s.,;:!?]+ ){0,5}(in|on) (the )?back ?ground\b|\b(unless|except( when| if)?|only (when|if)) [^.;:!?]*\bback ?ground\b", ",", false);
         if (Rx.Is(t, @"\b(in|on|to) (the )?back ?ground\b")) return true;
         // "Why doesn't this page open" and "is the library not open today" ask something. Only that part of it, because "don't open the page" may follow.
-        const string question = @"(?:^|[.,;:!?] *|\b(?:but|and|so|just|me|out|know|see|check) )(?:(?:ok|okay|hey),? )*(?:(?:why|how come)(?: (?:do|did|does|is|are|was|were|wo|ca|have|has)n't| dont)?|(?:(?:what|which|who|when|where|how) )?(?:is|are|was|were|does|did)\b(?! it (?:ok|okay|fine|alright|possible)\b))\b(?:(?!\b(?:without|(?:i|you) (?:do|did)(?:n't|nt| not)|i'll|i will|i'd (?:rather|prefer)|i would (?:rather|prefer)|make sure|(?:and|but|so|then|please|just) (?:please )?never|let'?s not|(?:and|but|so|then) (?!(?:why|how|what|which|who|when|where|whether|if|is|are|was|were|does|did|not \w+ing)\b)|(?:can|could|would|will) you (?:please )?not|don't|dont|do not|no need|avoid)\b)[^.,;:!?])*";
-        var wish = Rx.Replace(t, question, " , ", false);
+        // A "not" after an "and" goes on with a question for a reason: "why does the page load but not show the pictures". After any other it is a wish: "what does it cost but not open it". "And if not open Gmail" wants it open.
+        static string question(string start, string still) => @"(?:^|[.,;:!?] *|\b(?:but|and|so|just|me|out|know|see|check) )(?:(?:ok|okay|hey|um|uh),? )*" + start + @"\b(?:(?!\b(?:without|(?:i|you) (?:do|did)(?:n't|nt| not)|i'll|i will|i'd (?:rather|prefer)|i would (?:rather|prefer)|make sure|(?:and|but|so|then|please|just) (?:please )?never|let'?s not|(?:and|but|then|so(?= (?:that|please|just|i|you|we|it|let|make|keep|no|not|never)\b)) (?!(?:why|how(?! about)|what(?! about)|which|who|whether|if not|is(?! it (?:ok|okay|fine|alright|possible)\b)|are|was|were|does|did|"
+            + still + @")\b)|(?:can|could|would|will) you (?:please )?not|don't|dont|do not|no need|avoid)\b)[^.,;:!?])*";
+        const string going = @"not (?!bring\b)\w+ing";
+        var why = question(@"(?:why|how come)(?: (?:do|did|does|is|are|was|were|wo|ca|have|has)n't| dont)?", @"(?:still |then |also )?not(?! (?:to )?(?:take me\b|(?:open|launch|bring|pull|pop)(?: (?:up|it up))? (?!(?:up|at|on|in|by|for|to|when|if|after|before|until|right|yet|again|now|properly|correctly|fully|quickly|automatically|any ?more|here|there|either|sometimes|today|with|from|as|because)\b)\w|go there\b|show (?:me|us|it|this|that|them|(?:the|any) (?:web ?)?(?:pages?|sites?|websites?|articles?|tabs?))\b))|" + going);
+        var other = question(@"(?:(?:what|which|who|when|where|how) )?(?:is|are|was|were|does|did)\b(?! it (?:ok|okay|fine|alright|possible)\b)", going);
+        var wish = Rx.Replace(Rx.Replace(t, why, " , ", false), other, " , ", false);
         // "It does not show the price" says what is wrong, and not what they don't want.
         const string no = @"((?<!\b(ca|wo|have|has|had|is|was|are|were|does|did))n't|\b(dont|shouldnt|neednt|never|without|no need|avoid)|\b((rather|prefer)( it)?( if)? (that )?(you|it) )(didn't|didnt|did not|doesn't)|\blet'?s not|(?<!\b(does|did|is|are|was|were|will|would|has|have|had|could) )(?<!'s )\bnot)\b[^.,;:!?]{0,30}\b(open(ing)?(?! (on (mon|tue|wed|thu|fri|sat|sun|week|holi|christ)|until|till|before|after|today|tonight|(right )?now|yet|late|early|24))|show(ing)?|pull(ing)?|bring(ing)?|pop(ping)?|take me|go there|launch(ing)?)\b";
         const string more = @"|((?<!\b(ca|wo|have|has|had|is|was|are|were|does|did))n't|\b(dont|do not|without|no need))\b[^.,;:!?]{0,30}\b(opened|shown)\b|(^|[.,;:!?] *|\b(but|and|please) )(just )?(don't|dont|do not) open\b"
@@ -247,6 +269,49 @@ public static partial class Words
             + @"|\b(i|you) (didn't|didnt|did not) (really )?(want|ask|tell|say|need|have|mean for)( for)?( you| it| this| that| the page)?( to)? (to )?(open|show|pop|pull|bring)|\bi (don't|dont|do not|didn't) (really )?(need|want|have) to (see|watch|look at)\b|\bopen(ing)? [^.,;:!?]{0,20}\bmyself\b|\bi('ll| will) open\b";
         if (Rx.Is(wish, no + more)) return true;
         return t != all || IsOpenIt(t) ? false : null;
+    }
+    private const string sounding = @"(?:video|song|music|playlist|album|podcast|episode|movie|film|trailer|clip|stream|track|radio|mix)s?\b(?! games?\b)";
+    /// <summary>Whether it names something that is heard.</summary>
+    public static bool NamesSound(string s) => Rx.Has(s, @"\b" + sounding);
+    /// <summary>Whether it names a game rather than audio or video.</summary>
+    public static bool NamesGame(string s) => Rx.Has(s, @"\b(?:games?|wordle|chess|sudoku|solitaire|minesweeper|tetris|checkers|poker|blackjack|mahjong|crossword|puzzles?|hangman|scrabble|pac-?man|pong|snake|2048|tic[- ]?tac[- ]?toe|connect four|battleship|backgammon|monopoly|trivia|quiz)\b");
+    /// <summary>Whether something should be playing at the end, and not only be open. What they said last about it counts.</summary>
+    public static bool WantsItToPlay(string s) => s.Split(Agent.Added).Reverse().Select(Plays).FirstOrDefault(p => p != null) ?? false;
+    /// <summary>Null when it says nothing about it.</summary>
+    private static bool? Plays(string s)
+    {
+        if (Instead(s)?.Now is { } now && now != Clean(s)) return Plays(now) ?? false;
+        // Quoted titles are never commands or "no"s.
+        var all = Rx.Replace(Clean(s).ToLowerInvariant().Replace('’', '\''), @"[""“][^""”]{1,120}[""”]", " title ", false);
+        const string neg = @"(?<!why )\b(?:don't|dont|do not|didn't|did not|never(?! ?mind)|without|no need to|not to|rather not|needn't|shouldn't|should not|instead of|rather than)\b", gap = @"(?:(?!\b(?:just|only|but|and|then|forget|hesitate|stop|until|unless)\b)[^.,;:!?]){0,40}?";
+        const string playVerb = @"(?:play(?:ing)?|watch(?:ing)?(?! (?:out|for|over|how|whether|if)\b)|listen(?:ing)? to|hear(?:ing)?(?! (?:about|from|back)\b)|put(?:ting)? (?:on\b|[^.,;:!?]{1,40}\bon\b)|(?:resum(?:e|ing)|continu(?:e|ing))\s+(?:it\b|that\b|this\b|playing\b|(?:[\w'-]+ ){0,5}" + sounding + @")|start(?:ing)?\s+(?:it\b|that\b|this\b|playing\b|(?:[\w'-]+ ){0,5}" + sounding + "))";
+        const string noPlay = neg + gap + @"\b" + playVerb, pause = @"\b(?:pause|stop|mute) (?:it|that|this|the (?:video|song|music|audio|track|podcast|movie|film|clip|stream|sound))\b", noPause = @"\b(?:don't|dont|do not|didn't|did not|not|never|without)\b[^.,;:!?]{0,20}\b(?:pause|stop|mute)\b";
+        const string silent = @"\b(?:paused|muted|on mute|without (?:the |any )?sound)\b", justOpen = @"\b(?:just|only) (?:want (?:you )?to )?(?:open|show|pull up|bring up)\b|\b(?:open|show)\b[^.,;:!?]{0,20}\binstead\b";
+        // "I want to watch the game, what channel is it on?" asks for an answer. Then only `play` and the like are a wish to have it going.
+        var asks = Rx.Is(all, @"\b(?:what|which|when|where|who|how|check|tell me|see if)\b|\b(?:find|recommend|suggest)\b(?!.*\b(?:and|then) (?:watch|hear|listen)\b)");
+        var seeing = asks ? "" : @"listen to\b|hear\b(?! (?:about|from|back)\b)|watch\b(?! (?:out|for|over|how|whether|if|your|my|his|her|their|our|later|list|history|time|prices?|tower|dog|maker|band|strap|face|store|shop)\b)|";
+        var yes = @"(?:^|[,;.:!?]\s*|\b(?:and|then|but|please|now|just|(?:can|could|would|will) (?:you|we)|why (?:don't|not) (?:you |we )?|want to|wanna|(?:i'd|i would) (?:like|love) to|want you to|let me|let's)\s*\b)(?:play\b|unpause\b|put on\b|" + seeing + @"(?:resume|continue)\s+(?:it\b|playing\b|(?:[\w'-]+ ){0,5}" + sounding + @")|start\s+(?:playing\b|(?:[\w'-]+ ){0,6}" + sounding + "))";
+        const string yesMore = @"\b(?:get|have|start)\b[^.,;:!?]{1,80}\bplaying\b|\bput\b[^.,;:!?]{1,60}\bon(?=\s*(?:$|[.,;:!?]|please\b|for me\b|and\b|then\b))";
+        const string begins = @"^(?:(?:but|and then|and|then|ok|okay|hey|please|now|just|(?:can|could|would|will) (?:you|we)|why (?:don't|not) (?:you |we )?|i (?:want to|wanna|'d like to|'d love to|would like to|would love to|want you to)|want to|wanna|let me|let's)[, ]+)*(?:play|unpause|put on|listen to|hear|watch|resume|start)\b";
+        // At the ends of its parts. "And", "but" and "then" are one only when another command or a "no" follows, so that a title like "Simon and Garfunkel" stays whole.
+        const string split = @"\s*([.,;:!?]+|\b(?:but|and then|and|then)\b(?=\s+(?:don't|dont|do|not|never|just|only|please|now|then|also|play|watch|listen|hear|put|pause|stop|mute|resume|continue|start|open|show|pull|bring|tell|check|find|let|i|you|we|it|that|this|skip|turn|unpause)\b))\s*";
+        bool? verdict = null;
+        foreach (var c in Rx.Make(split, false).Replace(all, "\n$1 ").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (Rx.Is(c, silent)) { verdict = false; continue; }
+            // What stands right after `play` in the same part is its title ("play Don't Stop the Music"), and no "no".
+            var isPlay = Rx.Is(c, begins);
+            if (!isPlay && Rx.Make(noPlay, false).Match(c) is { Success: true } m)
+            {
+                var rest = c[(m.Index + m.Length)..];
+                verdict = Rx.Is(rest, yes) || Rx.Is(rest, yesMore);
+                continue;
+            }
+            if (!isPlay && Rx.Is(c, pause) && !Rx.Is(c, noPause)) { verdict = false; continue; }
+            if (Rx.Is(c, yes) || Rx.Is(c, yesMore)) { verdict = true; continue; }
+            if (Rx.Is(c, justOpen)) verdict = false;
+        }
+        return verdict;
     }
     /// <summary>Whether a task plainly asks to see a page ("go to", "show me", "find me a video") and asks nothing besides. The model decides the rest.</summary>
     public static bool WantsToSee(string s)

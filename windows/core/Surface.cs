@@ -33,9 +33,12 @@ public sealed record Act
             return n is { } z && double.IsFinite(z) && Math.Abs(z) < 1e9 ? z : null;
         }
         var id = number("id");
+        var kind = at("do") is { ValueKind: JsonValueKind.String } k ? k.GetString()! : "";
+        // Numbers begin at 1, and a 0 is meant as none, where a step can do without.
+        if (id == 0 && kind is "scroll" or "find" or "wait" or "goto" or "key" or "type") id = null;
         return new Act
         {
-            Kind = at("do") is { ValueKind: JsonValueKind.String } k ? k.GetString()! : "", Id = id is { } i && i == Math.Floor(i) ? (int)i : null,
+            Kind = kind, Id = id is { } i && i == Math.Floor(i) ? (int)i : null,
             Text = at("text") is { } t ? t.ValueKind switch { JsonValueKind.String => t.GetString(), JsonValueKind.Number => t.GetRawText(), JsonValueKind.True => "true", JsonValueKind.False => "false", _ => null } : null,
             X = number("x"), Y = number("y"), ToX = number("to_x"), ToY = number("to_y"), Right = at("button") is { ValueKind: JsonValueKind.String } r && r.GetString() == "right", Seconds = number("seconds"),
             Harmless = at("harmless") is { ValueKind: JsonValueKind.True },

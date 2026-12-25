@@ -73,6 +73,34 @@ public class HiddenTests : Real
         }
         finally { await p.Close(); }
     });
+    /// <summary>Nothing is drawn while a page asks something. Whoever looks is told what it asks, also when that comes up in the middle of the look.</summary>
+    [WebFact] public void LooksAtAPageThatAsks() => OnWindows(async () =>
+    {
+        var (p, web) = await Open("/page.html");
+        try
+        {
+            var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(false));
+            s.Add(p);
+            Expect((await s.Look()).Picture != null);
+            Expect(await web.Click("Ask first") is null);
+            Expect(await web.Says("Throw everything away?"), await web.Text());
+            var r = await s.Look();
+            Expect(r.Failed && r.Picture == null && r.Text.Contains("Throw everything away?"), r.Text);
+            Expect(await p.Do(new("key", "escape")) is null);
+            await p.Settle();
+            Expect((await s.Look()).Picture != null);
+            for (var ms = 0; ms < 60; ms += 6)
+            {
+                await p.InPage($"setTimeout(()=>confirm('Really {ms}?'),{ms})&&0");
+                r = await s.Look();
+                Expect(r.Picture != null || r.Text.Contains($"Really {ms}?"), $"{ms}: {r.Text}");
+                Expect(await web.Says($"Really {ms}?"), await web.Text());
+                Expect(await p.Do(new("key", "escape")) is null);
+                await p.Settle();
+            }
+        }
+        finally { await p.Close(); }
+    });
     [WebFact] public void LinksOfEveryKind() => OnWindows(async () =>
     {
         var folder = Path.Combine(Path.GetTempPath(), $"us downloads ä {Guid.NewGuid():N}");

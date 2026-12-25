@@ -28,11 +28,11 @@ public abstract class BrowserTests : Checks
     private protected Front Of(Front.Waiting? turn = null, Func<string, string, Task<bool>>? sure = null, Front.Waiting? proof = null, IDesktop? desktop = null, Scene? scene = null, int id = 0) =>
         new(browser, desktop ?? new PretendDesktop(), m => Task.FromResult($"did {m}"), turn ?? ((_, _) => Task.FromResult(false)), sure ?? ((_, _) => Task.FromResult(false)), proof: proof, scene: scene, id: id);
     /// <summary>Asks as the app does. <paramref name="mail"/> hears whose mail or messages it is about.</summary>
-    private protected static Session Begin(Front f, string wish = "", Session.Ask? ask = null, Func<string, bool>? mail = null)
+    private protected static Session Begin(Front f, string wish = "", Session.Ask? ask = null, Func<string, bool>? mail = null, Session.Known? known = null)
     {
         var grant = new Front.Grant();
         Session s = null!;
-        return s = new Session(true, async (t, _) => await f.Surface(t) ?? throw new Failure("only the browser here"), ask ?? ((_, _) => Task.FromResult(false)), f, login: Front.Login(grant, (site, place) => s.IsMeant(site, place), (_, _, at) => Task.FromResult(mail?.Invoke(at) ?? false)), asks: () => grant.Asks) { Wish = wish };
+        return s = new Session(true, async (t, _) => await f.Surface(t) ?? throw new Failure("only the browser here"), ask ?? ((_, _) => Task.FromResult(false)), f, login: Front.Login(grant, (site, place) => s.IsMeant(site, place), (_, _, at) => Task.FromResult(mail?.Invoke(at) ?? false)), asks: () => grant.Asks, known: known) { Wish = wish };
     }
     private protected int Find(string text, string name, int nth = 0)
     {
@@ -205,8 +205,99 @@ public sealed class GettingInTests : BrowserTests
         says = true;
         Expect(!(await s.Open("https://old.example/note", keep: true)).Failed && asked.Count == 10);
         Expect(!(await s.Open("https://old.example/news")).Failed && asked.Count == 10, "once in a task");
-        // The front page alone tells nothing, and what it shows is no site they have to agree to first.
+        // A front page tells a site nothing but that somebody is there. Still, only one that they have named, or where it was before, opens by its address.
+        Expect(!(await s.Open("https://old.example/", keep: true)).Failed && asked.Count == 10);
+        var r = await s.Open("https://www.paper.example/", keep: true);
+        Expect(r.Failed && r.Text.Contains("Look for paper.example with a search") && asked.Count == 10, r.Text);
+        s.Wish = "tell me what is new on paper.example";
         Expect(!(await s.Open("https://www.paper.example/", keep: true)).Failed && asked.Count == 10);
+    });
+    /// <summary>A task that goes on later, or out of sight, is told what was read before. So it asks just the same, and a yes from before still counts.</summary>
+    [Fact] public void WhatWasReadBeforeCountsWhenItGoesOn() => Loop.Run(async () =>
+    {
+        List<string> asked = [];
+        var says = false;
+        var known = new Session.Known();
+        Session go(Session.Known k) => Begin(Of(), "", (q, _) => { asked.Add(q); return Task.FromResult(says); }, known: k);
+        Expect((await go(known).Open("https://mine.example/start")).Text.Contains("Hello Ada") && known.Read.SequenceEqual(["mine.example"]) && known.Seen.Contains("mine.example"));
+        // As it is saved with the task, and read again.
+        Expect((await go(new(known.Read, known.Seen)).Open("https://paper.example/news?note=Ada")).Failed);
+        Expect(asked.SequenceEqual(["May I go on to paper.example, after reading mine.example?"]), string.Join(' ', asked));
+        // Only its front page, which the user hasn't named.
+        Expect((await go(new(known.Read, known.Seen)).Open("https://paper.example")).Text.Contains("after reading mine.example") && asked.Count == 1);
+        says = true;
+        Expect(!(await go(known).Open("https://paper.example/news?note=Ada")).Failed && asked.Count == 2);
+        Expect(!(await go(known).Open("https://paper.example/news?note=Bo")).Failed && asked.Count == 2, "asked once for the task");
+    });
+    [Fact] public void AGotoToAnotherSiteOpensIt() => Loop.Run(async () =>
+    {
+        var s = Begin(Of());
+        await s.Open("https://one.example/recipe");
+        var r = await s.Do([new("goto", "https://two.example/note"), new("find", "Add one")]);
+        Expect(!r.Failed && r.Text.Contains("\"Add one\" is there 1 time") && r.Text.Contains("Log in") && !r.Text.Contains("Nothing changed"), $"the whole new page: {r.Text}");
+        Expect(browser.All.Count == 1 && s.SeenLink == "https://two.example/note", s.SeenLink ?? "");
+        // A number was for the page before, where the same one is something else.
+        var back = await s.Do([new("goto", "https://one.example/repo"), Click(1) with { Harmless = true }]);
+        Expect(!back.Failed && back.Text.Contains("Commit changes") && back.Text.Contains("was not done"), back.Text);
+        Expect(browser.All[0].Done.Count == 0);
+    });
+    /// <summary>With everything that is checked when a page is opened.</summary>
+    [Fact] public void ButNotPastTheRules() => Loop.Run(async () =>
+    {
+        List<string> asked = [];
+        var s = Begin(Of(), "", (q, _) => { asked.Add(q); return Task.FromResult(false); });
+        await s.Open("https://mine.example/start");
+        Expect((await s.Do([new("goto", "https://two.example/news?note=Ada")])).Failed && asked.SequenceEqual(["May I go on to two.example, after reading mine.example?"]), string.Join(' ', asked));
+        s = Begin(Of());
+        await s.Open("https://mine.example/start");
+        Expect((await s.Do([new("goto", "https://www.paypal.com/")])).Failed && s.Refused);
+        Expect(!browser.Log.Any(l => l.Contains("two.example") || l.Contains("paypal")) && browser.All.All(p => p.Address.Contains("mine.example")));
+    });
+    /// <summary>A tab of theirs stays on its page.</summary>
+    [Fact] public void TheirOwnTabStays() => Loop.Run(async () =>
+    {
+        browser.Add("https://one.example/recipe");
+        var s = Begin(Of(), "what does this page say");
+        Expect((await s.Open("", tab: "")).Text.Contains("Pancakes of one.example"));
+        var r = await s.Do([new("goto", "https://two.example/recipe")]);
+        Expect(!r.Failed && r.Text.Contains("Pancakes of two.example"), r.Text);
+        Expect(browser.All.Count == 2 && browser.All[0].Address == "https://one.example/recipe");
+    });
+    [Fact] public void ANumberOfNothing() => Loop.Run(async () =>
+    {
+        static Act act(string s) => Act.From(System.Text.Json.JsonDocument.Parse(s).RootElement);
+        Expect(act("""{"do":"scroll","id":0,"text":"down"}""").Id == null && act("""{"do":"scroll","id":4}""").Id == 4 && act("""{"do":"click","id":0}""").Id == 0 && act("""{"do":"set","id":0}""").Id == 0);
+        var s = Begin(Of());
+        await s.Open("https://one.example/recipe");
+        Expect((await s.Do([act("""{"do":"click","id":0}""")])).Failed);
+    });
+    /// <summary>The frame of a search is there at once, and the results come a moment later.</summary>
+    [Fact] public void ASearchIsReadWithItsResults() => Loop.Run(async () =>
+    {
+        const string words = "<p>Otters live in rivers. Otters live in rivers. Otters live in rivers.</p>";
+        browser.Pages = (u, age) => $"<page title='Search'><a href='https://duckduckgo.com/about'>About</a>{words}{(u.AbsolutePath == "/" && age > 0.4 ? "<a href='https://one.example/'>The first result</a>" : "")}</page>";
+        var s = Begin(Of());
+        // Opened once more, the same search loads anew, and its results come late again.
+        for (var k = 0; k < 2; k++) { var r = await s.Open("https://duckduckgo.com/?q=otters"); Expect(r.Text.Contains("The first result"), r.Text); }
+        // One without results of the usual kind is waited for once, and not at every look.
+        await s.Open("https://duckduckgo.com/pictures?q=otters");
+        var start = Awake.Now;
+        await s.Look(isBrief: true);
+        Expect(Awake.Now - start < 1, $"{Awake.Now - start}");
+        await s.Open("https://duckduckgo.com/about");
+        await s.Do([new("goto", "back")]);
+        Expect((await s.Open("https://duckduckgo.com/?q=otters")).Text.Contains("The first result"));
+        foreach (var (a, isOne) in new[] { ("https://www.youtube.com/results?search_query=x", true), ("https://duckduckgo.com/?q=x&ia=web", true), ("https://duckduckgo.com/", false), ("https://duckduckgo.com/?q=", false), ("https://shop.example/?q=x", false) }) Expect(BrowserSurface.IsSearch(a) == isOne, a);
+    });
+    /// <summary>Taking up the same tab once more goes on in it, also with other tasks around. It is not somebody else's page then, and nobody has closed it.</summary>
+    [Fact] public void TheSameTabOnceMoreIsStillOpen() => Loop.Run(async () =>
+    {
+        browser.Add("https://mine.example/start?a|b");
+        var scene = new Scene(new Desk(null, (_, _, _) => Task.FromResult(new Finish(JobState.Done, ""))));
+        var s = Begin(Of(scene: scene, id: 1), "make my mine tab bigger");
+        for (var k = 0; k < 3; k++)
+            foreach (var tab in new[] { "mine", "" }) { var r = await s.Open("", tab: tab); Expect(r.Text.Contains("Hello Ada") && r.Text.StartsWith("The window now") && !r.Failed, r.Text); }
+        Expect(browser.All.Count == 1);
     });
     /// <summary>Every place an address leads on to counts, however it is written.</summary>
     [Fact] public void WhereAnAddressLeads()
@@ -338,7 +429,10 @@ public sealed class GettingInTests : BrowserTests
     {
         List<string> asked = [];
         var s = Begin(Of(), "compare the bridge news on paper.example with what other papers say about the bridge", (q, _) => { asked.Add(q); return Task.FromResult(false); });
-        foreach (var a in new[] { "https://mine.example/start", "https://paper.example/note?id=48213", "https://other.example/search?q=bridge+news", "https://www.third.example/", "https://other.example/news?page=2" }) Expect(!(await s.Open(a)).Failed && asked.Count == 0, $"{a} {string.Join(' ', asked)}");
+        foreach (var a in new[] { "https://mine.example/start", "https://paper.example/note?id=48213", "https://other.example/search?q=bridge+news", "https://www.paper.example/", "https://other.example/news?page=2" }) Expect(!(await s.Open(a)).Failed && asked.Count == 0, $"{a} {string.Join(' ', asked)}");
+        // A site that only what was read can have named, even by its front page: found with a search, and not a question either.
+        var r = await s.Open("https://www.third.example/");
+        Expect(r.Failed && r.Text.Contains("with a search") && asked.Count == 0, string.Join(' ', asked));
         Expect((await s.Open("https://other.example/news?page=Hello-Ada")).Failed && asked.Count == 1);
     });
     /// <summary>Pages that show no sign of an account aren't anybody's alone. What a page they have read links to can be opened as well as clicked.</summary>
@@ -376,6 +470,7 @@ public sealed class GettingInTests : BrowserTests
     {
         List<string> asked = [];
         var s = Begin(Of(), "summarize the email from Nimbus", (q, _) => { asked.Add(q); return Task.FromResult(false); });
+        Expect(!(await s.Open("https://pad.example/")).Failed);
         Expect(!(await s.Open("https://mail.google.com/mail/u/0/")).Failed && asked.Count == 0, string.Join(' ', asked));
         foreach (var a in new[] { "https://script.google.com/macros/s/EVIL/exec?c=482913", "https://sites.google.com/view/evil/482913", "https://docs.google.com/forms/d/e/EVIL/viewform?entry=482913", "https://nimbus.net/verify?c=482913", "https://nimbus.com/verify?c=482913", "https://forms.office.com/r/EVIL?x=482913", "https://script.google.com./macros/s/EVIL/exec?c=482913", "https://docs.google.com/%66orms/d/e/EVIL/viewform?entry=482913" })
         {
@@ -630,6 +725,35 @@ public sealed class TabTests : BrowserTests
         Expect((await f.Tabs("close_all", "show me all tabs")).Text.Contains("hasn't said") && asked.Count == before + 1);
         // Whether a tab is open is told only about words of theirs.
         Expect((await f.Tabs("show", "show me the news", "chase")).Text.Contains("hasn't said"));
+    });
+    /// <summary>One tab that they want closed goes without a question, however they say it.</summary>
+    [Fact] public void OneTabNeedsNoQuestion() => Loop.Run(async () =>
+    {
+        void two() { browser.All.Clear(); browser.Shown.Clear(); browser.Windows.Clear(); browser.Add("https://mine.example/start", 9); browser.Add("https://paper.example/news"); }
+        foreach (var (goal, words) in new[] { ("close the video", ""), ("I'm done with this, close it", ""), ("find the paper tab and close it", "paper"), ("could you shut the thing I'm reading", "") })
+        {
+            two();
+            // Of a tab that isn't on show only its title is known.
+            browser.Pages = (u, _) => $"<page title='{(u.Host == "paper.example" ? "The paper" : "Mine")}'/>";
+            var r = await Of(sure: (q, _) => { Fail($"{goal}: {q}"); return Task.FromResult(false); }).Tabs("close", goal, words);
+            Expect(r.Text.StartsWith("Closed 1 tab.") && browser.All.Count == 1, $"{goal}: {r.Text}");
+        }
+        var asked = 0;
+        // What is to stay is never closed on the model's word alone, and only one goes that way in a task.
+        foreach (var (goal, words) in new[] { ("close everything except paper", "paper"), ("close everything but this", ""), ("close the rest", ""), ("close the others", ""), ("I didn't want you to close it", ""), ("what time does the paper store on main street close", "paper") })
+        {
+            two();
+            asked = 0;
+            Expect((await Of(sure: (_, _) => { asked++; return Task.FromResult(false); }).Tabs("close", goal, words)).Failed && asked == 1 && browser.All.Count == 2, goal);
+        }
+        two();
+        browser.Add("https://old.example/one");
+        browser.Pages = (u, _) => $"<page title='{u.Host.Split('.')[0]}'/>";
+        asked = 0;
+        var f = Of(sure: (_, _) => { asked++; return Task.FromResult(false); });
+        const string both = "read the paper and close it, then look at mine and old";
+        Expect((await f.Tabs("close", both, "paper")).Text.StartsWith("Closed 1 tab.") && asked == 0);
+        Expect((await f.Tabs("close", both, "mine")).Failed && asked == 1 && browser.All.Count == 2);
     });
     [Fact] public void AllButSome() => Loop.Run(async () =>
     {

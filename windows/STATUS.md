@@ -7,13 +7,14 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 258 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 271 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
 - What belongs to macOS or Safari: the page's own scripts, permission switches, Backstage, Studio's own copy, the helper's socket.
 - Logins and accounts for hidden pages. That part doesn't exist on Windows yet: such a step is the user's.
-- Voice.
+- Voice, and beginning to think before a spoken sentence is over.
+- Safari's menus, and the pages of search results that are read out of sight.
 
 Two things are stricter than on the Mac, because Windows says less: a key without a number goes only to what had the keyboard when it was judged, and a tab that comes up right after a step counts as the step's only when it
 leads where the link leads, or when the user has pressed nothing themselves.
@@ -52,4 +53,4 @@ on, update while an agent stays connected, take the agents out again, remove. No
 
 ## What is missing
 
-Compared with the Mac: talking, logins for hidden pages, apps out of sight, other browsers. What nobody has tried yet is in [README.md](README.md#what-works-and-how-that-was-seen).
+Compared with the Mac: talking, logins for hidden pages, apps out of sight, other browsers, the browser's own menus, and reading search results out of sight. What nobody has tried yet is in [README.md](README.md#what-works-and-how-that-was-seen).
