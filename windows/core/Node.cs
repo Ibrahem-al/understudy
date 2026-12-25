@@ -370,8 +370,8 @@ public sealed class Reading(bool isPage)
         if (n == null)
         {
             // Return may press a window's button even when nothing in it says that it has the keyboard.
-            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || TextOf(w, 1500) is var all && Submits(w, a, all, LanguageOf(w)) is not ({ } main, var may)) return null;
-            return new Control(submits: main, around: all, language: LanguageOf(w)) { IsGuess = may };
+            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || TextOf(w, 1500) is var all && Submits(w, a, all, LanguageOf(w)) is not ({ } main, var may, var maybe)) return null;
+            return new Control(submits: main, around: all, language: LanguageOf(w)) { IsGuess = may, IsMay = maybe };
         }
         // The text on a button says less than the button.
         if (a.Kind.Contains("click")) for (var (p, k) = (n, 0); p != null && k < 6; p = p.Parent, k++) if (Role(p) is { } r && r != "window") { if (r != "row" || p == n) n = p; break; }
@@ -381,10 +381,10 @@ public sealed class Reading(bool isPage)
         var isField = role == "field" || n.IsPassword;
         var words = string.Join(' ', label, n.Id, n.Help);
         var (around, language) = (isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", LanguageOf(n));
-        var (submits, isGuess) = isField || a.Kind is "type" or "key" ? Submits(n, a, around, language) : default;
+        var (submits, isGuess, isMay) = isField || a.Kind is "type" or "key" ? Submits(n, a, around, language) : default;
         var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && (a.Kind == "key" || a.Kind == "type" && Rules.IsLines(a.Text)) && (FormOf(n)?.All() ?? (Rules.Searches(label) ? [] : Near(n))).Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
             submits, around, dialog != null, language);
-        return c with { IsGuess = isGuess, IsOld = marked == null || marked.Contains(n.Key) };
+        return c with { IsGuess = isGuess, IsMay = isMay, IsOld = marked == null || marked.Contains(n.Key) };
     }
     private static string LanguageOf(Node n) => new[] { n }.Concat(n.Up()).Select(p => p.Language).FirstOrDefault(l => l != "") ?? "";
     /// <summary>A button with only a picture on it often says in its own name what it does.</summary>
@@ -407,7 +407,7 @@ public sealed class Reading(bool isPage)
         return near;
     }
     /// <summary>The button that Return would press here. Windows doesn't say which one that is, so of those that belong to it the one that does the most.</summary>
-    private (string? Name, bool IsGuess) Submits(Node n, Act a, string around, string language)
+    private (string? Name, bool IsGuess, bool IsMay) Submits(Node n, Act a, string around, string language)
     {
         // Many a button only works once there is something in the field, and this step puts something in it.
         var fills = a.Kind is "type" or "set" && a.Text?.Any(x => !Rules.IsLines(x.ToString())) == true;
@@ -415,16 +415,37 @@ public sealed class Reading(bool isPage)
         List<string> buttons(Node p) => [.. some(p.All()).Take(40)];
         if (isPage)
         {
-            if (FormOf(n) is { } form) return Rules.Strictest(buttons(form), around, language);
+            if (FormOf(n) is { } form)
+            {
+                var own = buttons(form);
+                var main = Rules.Strictest(own, around, language);
+                var box = DialogOf(n);
+                var inDialog = box != null && box != form;
+                // A button for this form may stand outside of it, such as in a dialog's footer (<button form="f">).
+                if (own.All(Rules.IsAside) || inDialog && (main.Name == null || Rules.Press(main.Name, "button", around, language).Is != Is.Ask))
+                {
+                    var isSearch = Rules.Searches(Label(n));
+                    var sameLineOnly = isSearch && (!inDialog || !own.All(Rules.IsAside));
+                    bool inOther(Node x) => x.IsIn(form) || DialogOf(x) != box || x.Up().Any(p => p.Aria is "form" or "search" && p != form);
+                    bool onLine(Node x) => !sameLineOnly || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40;
+                    var outside = Near(n).Where(x => !inOther(x) && onLine(x)).SelectMany(x => some([x]));
+                    if (inDialog) outside = outside.Concat(some(box!.All().Where(x => !inOther(x) && onLine(x))).Take(40));
+                    if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !sameLineOnly || main.IsGuess, true);
+                }
+                return (main.Name, main.IsGuess, main.IsGuess);
+            }
             // Without one it can be any button near it. Return in a search is for the search, so there it is only the nearest box with a button in it, and what stands on the same line.
             var near = Near(n).Where(x => !Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40).SelectMany(x => some([x]));
             foreach (var p in n.Up().Take(8)) { if (p.Type == Node.Document || TextOf(p, 1600).Length > 1500) break; if (buttons(p) is { Count: > 0 } box) { near = box.Concat(near); break; } }
-            return Rules.Beside([.. near.Distinct()], Label(n), around, language);
+            var found = Rules.Beside([.. near.Distinct()], Label(n), around, language);
+            return (found.Name, found.IsGuess, found.Name != null);
         }
-        if (DialogOf(n) is not { } dialog) return Beside(n, fills, language);
+        if (DialogOf(n) is not { } dialog) { var beside = Beside(n, fills, language); return (beside.Name, beside.IsGuess, beside.IsGuess); }
         // In a dialog it can be any one of several.
         var all = buttons(dialog);
-        return all.Count > 1 && Rules.Risky(all, around, language).Name is { } risky ? (risky, true) : Rules.Strictest(all, around, language);
+        if (all.Count > 1 && Rules.Risky(all, around, language).Name is { } risky) return (risky, true, true);
+        var strict = Rules.Strictest(all, around, language);
+        return (strict.Name, strict.IsGuess, strict.IsGuess);
     }
     /// <summary>What holds things of its own, so that a button in there has nothing to do with a field elsewhere in the window.</summary>
     private static readonly HashSet<int> apart = [Node.TitleBar, Node.MenuBar, Node.Menu, Node.ToolBar, Node.StatusBar, Node.Tabs, Node.List, Node.Tree, Node.Grid, Node.Table, Node.ListItem, Node.DataItem, Node.TreeItem, Node.Header, Node.ComboBox, Node.Spinner, Node.ScrollBar];

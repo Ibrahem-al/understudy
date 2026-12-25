@@ -133,6 +133,7 @@ public sealed class Browsers : IBrowser
             return PInvoke.AssocQueryString((ASSOCF)0x1000, ASSOCSTR.ASSOCSTR_EXECUTABLE, a, o, p, &n).Succeeded && n > 1 ? new(b[..(int)(n - 1)]) : ""; // ASSOCF_IS_PROTOCOL
     }
     public string Name { get { try { return Chosen().Maker.Name; } catch (Failure) { return "your browser"; } } }
+    public bool IsSlow(TabId tab) => In(tab)?.Maker.Kind == "MozillaWindowClass";
 
     public async Task<TabId> Open(Uri url, bool isBehind)
     {

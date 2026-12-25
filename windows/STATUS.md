@@ -7,7 +7,7 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 293 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 299 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
@@ -18,9 +18,9 @@ Not taken over from the Mac's tests:
 
 Some things are stricter than on the Mac, partly because Windows says less:
 
-- A key without a number goes only to what had the keyboard when it was judged. When a page doesn't say what has it, nothing is pressed. In an app it is pressed then only if Claude says that it is harmless.
+- A key without a number goes only to what had the keyboard when it was judged. When a page doesn't say what has it, nothing is pressed. When an app doesn't say what has it, Return, space, typing, Page Up/Down, Home, End, the F keys and Alt+letter are refused there too; only Escape, Tab, arrows and Ctrl shortcuts without Return, Delete, cut or paste go out.
 - A tab that comes up right after a step counts as the step's only when it leads where the link leads, or when the user has pressed nothing themselves.
-- What is set counts as pressed when it is a button that stays down, and in a list the entry that is chosen counts, by its whole name. Letters and arrows in a closed list need somebody who says that they are harmless.
+- What is set counts as pressed when it is a button that stays down, and in a list the entry that is chosen counts, by its whole name. Letters and arrows sent to a list by its number need somebody who says that they are harmless.
 - Right before a step, what it is about and what Return would press there are compared once more with what was judged.
 - A button that is still disabled counts for Return when the step itself fills in the field.
 
@@ -38,7 +38,7 @@ What Windows made different from the Mac:
 - Chrome sometimes shows screen readers no button to go back and none to load the page again, though nothing else has changed. Then going back is done with Alt+Left, and a tab without a page counts as loading.
 - On a slow machine Firefox, just started, shows screen readers what has changed only many seconds later.
 - Firefox calls everything pressable that lies in something pressable, and doesn't say what a list offers, open or closed. The model has to vouch for a choice there.
-- Edge and Chrome tell screen readers nothing of a form without a name, and none of the three says much of a plain box. So on a page any button near the field that needs a yes counts for Return, and a password near it makes Return a way to sign in.
+- Edge and Chrome tell screen readers nothing of a form without a name, and none of the three says much of a plain box. So on a page the strictest button near the field counts for Return (including ones that may send, such as "Reply" or "Invite"), and a password near it makes Return a way to sign in.
 - The text of the Notepad of Windows 11 asks only later which character came, and gets the last one for all of them. There, small letters are typed with their keys, and capitals and other characters one after the other. Return and shortcuts would overtake them, so they wait until the text has come.
 - In the Notepad and the File Explorer of Windows 11, several empty panes say that they have the keyboard. Windows is asked which one really has it, and only that one counts.
 - Windows doesn't say which button Return presses in a window. So any button around the field that needs a yes counts, and the question says that Return may press it. That asks more often than on the Mac, for example when "Delete" stands beside "Add".

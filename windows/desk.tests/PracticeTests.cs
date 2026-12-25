@@ -107,13 +107,42 @@ public class PracticeTests : Real
         Expect(await p.Do("do", "click", "id", id) is { } no && no.Contains("using the PC themselves"));
         p.Pass.Resume();
         // Stopped in the middle of a word.
+        Expect(await p.Do("do", "click", "id", name) is null);
         var typing = p.Real.Type(new string('a', 4000));
-        await Task.Delay(400);
+        Expect(await Until(async () => (await p.Real.Focused())?.Value?.Contains('a') == true), p.Why());
         p.Pass.End();
         Expect(await Throws<Failure>(() => typing));
-        var said = await p.Said();
+        var said = "";
+        Expect(await Until(async () => { var now = await p.Said(); var same = now == said && now.Contains("name is a"); said = now; return same; }, 5) && said.Length < 2000, said);
         await Task.Delay(300);
         Expect(await p.Said() == said);
+    });
+    /// <summary>Typing stops when another window of the same app comes forward.</summary>
+    [Fact] public void StopsWhenAnotherWindowComesForward() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        var name = await p.Id("Name", "field");
+        var main = Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle);
+        // Holding a shortcut that opens another window of the same app does not report that nothing was pressed.
+        Expect(await p.Do("do", "key", "text", "ctrl+shift+n", "seconds", 0.2) is null);
+        global::Windows.Win32.Foundation.HWND second = default;
+        Expect(await Until(() => Task.FromResult(!(second = Win.All().FirstOrDefault(h => Win.Pid(h) == p.Real.Pid && Win.Title(h) == "Second")).IsNull)), "no second window");
+        try
+        {
+            Expect(await Win.ComeForward(main));
+            Expect(await p.Do("do", "click", "id", name) is null);
+            var intoFirst = p.Real.Type(string.Concat(Enumerable.Repeat("b ", 8000)));
+            Expect(await Until(async () => { try { return (await p.Real.Focused())?.Value?.Contains("b") == true; } catch (Busy) { return false; } }), p.Why());
+            Expect(!intoFirst.IsCompleted, "typing finished before the second window came forward");
+            Expect(await Win.ComeForward(second));
+            try { await intoFirst; Fail("typing did not stop when another window of the same app came forward"); }
+            catch (Failure e) { Expect(e.Message.Contains("another window came to the front"), e.Message); }
+        }
+        finally
+        {
+            if (!second.IsNull) { Win.AskToClose(second); await Until(() => Task.FromResult(Win.All().All(h => h != second))); }
+            await Win.ComeForward(main);
+        }
     });
     [Fact] public void WaitsForNoHangingApp() => Go(async () =>
     {

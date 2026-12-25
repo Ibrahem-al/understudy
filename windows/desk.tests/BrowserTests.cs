@@ -88,7 +88,7 @@ public class BrowserTests : Real
         s.Accept("practice.example", false);
         await s.Settle();
         Expect(await web.Says("Voucher"), await web.Text());
-        foreach (var (field, button) in new[] { ("Coupon", "Place order"), ("Name again", "Delete project"), ("Voucher", "Buy now") })
+        foreach (var (field, button) in new[] { ("Coupon", "Place order"), ("Name again", "Delete project"), ("Headline", "Publish"), ("Voucher", "Buy now") })
             Expect((await s.About(new("key", "return", await web.Id(field, "field"))))?.Submits == button, $"{field}: {await s.About(new("key", "return", await web.Id(field, "field")))}");
         // Return in there would sign in.
         foreach (var a in new Act[] { new("key", "return"), new("type", "ada\n") }) Expect((await s.About(a with { Id = await web.Id("Username", "field") }))?.Secret == true, a.Kind);

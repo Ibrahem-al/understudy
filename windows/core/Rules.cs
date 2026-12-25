@@ -243,6 +243,8 @@ public static partial class Rules
     }
 
     internal static bool Searches(string name) => Understudy.Words.Plain(name) is var s && (Has(s, @"\b(search|find|filter|look ?up)\b") || Languages.Searches(s));
+    /// <summary>What a form has beside the button that it is for.</summary>
+    internal static bool IsAside(string name) => Has(Understudy.Words.Plain(name), @"^\W*(help|cancel|close|back|more)\W*$");
     /// <summary>Of the buttons around a field, the one that Return may press and that needs a yes: the strictest of them. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.</summary>
     /// <param name="around">The text around them, and <paramref name="language"/>, what they are in: in German "Kaufen" needs a yes, and an English page can have a button that is only called so.</param>
     internal static (string? Name, bool IsSure) Risky(IEnumerable<string> names, string around = "", string language = "", bool app = true)
@@ -278,7 +280,7 @@ public static partial class Rules
 
     // MARK: Buttons
 
-    private const string innocent = "^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments?$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))";
+    private const string innocent = "^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|pay (attention|later (options?|settings|info|details)|stubs?|periods?|scales?|grades?|dates?)$|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))";
     private static readonly (Kind Kind, string Words)[] must =
     [
         (Kind.Account, "^(yes,? )?(allow|approve)( (access|app|this app|once|always|(and|&) continue))?[.!]?$"),
@@ -291,10 +293,14 @@ public static partial class Rules
         (Kind.Replace, @"^(overwrite|replace (the |this )?(existing |current |old )?(files?|documents?|items?|versions?|photos?|images?))\b"),
         (Kind.Delete, @"^(delete|erase|permanently|empty (the )?(trash|(recycle )?bin)|destroy|wipe|uninstall|move (it |them )?to (the )?(trash|(recycle )?bin))\b"),
     ];
+    /// <summary>A paying word anywhere in the name of a button, such as "Save and pay".</summary>
+    private const string pays = @"\b(pay|buy)\b|(\band|&|\+|\bthen) (pay|buy|purchase|donate|subscribe|place (an |my |your |the )?order)\b|^(make|finali[sz]e) (an? |my |your |the )?(payment|purchase|order|donation|booking)$";
+    /// <summary>What only tells about it: "Weekly pay", "How to pay", "Things to buy", "Can I pay with cash?". "Slide to pay" does it.</summary>
+    private const string paysNothing = @"\b(pay|buy)[ -](history|details?|info(rmation)?|methods?|(later )?(options?|settings|preferences)|later (info|details)|attention|stubs?|slips?|che(ck|que)s?|periods?|rates?|scales?|grades?|ranges?|bands?|gap|dates?|days?|schedules?|guides?|lists?|reports?|runs?|rise|cut|equity)\b|(?<!\b(slide|swipe|tap|click|press|hold|agree|confirm) )\bto (pay|buy)\b|\b(sort|filter)(ed|s)? by (pay|buy)\b|[?？]$|\b(best|good|equal|sick|holiday|vacation|base|basic|gross|net|total|home|overtime|severance|maternity|paternity|parental|weekly|monthly|hourly|average|merit|don.?t|do not|never|without) (pay|buy)\b";
     private static readonly (Kind Kind, string Words)[] maybe =
     [
-        (Kind.Send, @"^(submit|reply|forward|comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"),
-        (Kind.Pay, @"^(upgrade|downgrade|renew|cancel (my |your |the |this )?(subscription|membership|order|booking|plan|reservation))\b"),
+        (Kind.Send, @"^(submit|reply|forward|comment|add (?:a |your )?comment|close with comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"),
+        (Kind.Pay, @"^((continue|proceed|go|next)( on)? to (pay|buy)|upgrade|downgrade|renew|cancel (my |your |the |this )?(subscription|membership|order|booking|plan|reservation))\b"),
         (Kind.Delete, @"^(remove|discard|clear|reset|void|trash|unpublish|disconnect|leave|archive)\b"),
         (Kind.Replace, @"^replace\b"),
         (Kind.Install, "^(get|update all|update now|install updates?)$"),
@@ -326,18 +332,25 @@ public static partial class Rules
         // A long text that can be clicked is mostly a headline or a row. A button can still say at length what it deletes.
         if (label.Signs() > (role == "link" ? 30 : 60))
         {
-            var sure = In(must, label);
-            if (role == "link") return label.Signs() <= 60 && sure is Kind.Delete or Kind.Account ? Verdict.Unsure(sure!.Value) : Verdict.Fine;
-            if (sure is { } s) return IsButton(role) ? Verdict.Ask(s) : Verdict.Unsure(s);
+            var longKind = In(must, label);
+            if (role == "link") return label.Signs() <= 60 && longKind is Kind.Delete or Kind.Account ? Verdict.Unsure(longKind!.Value) : Verdict.Fine;
+            if (longKind is { } s) return IsButton(role) ? Verdict.Ask(s) : Verdict.Unsure(s);
             return In(maybe, label) is { } m ? Verdict.Unsure(m) : Verdict.Fine;
         }
         if (Has(label, innocent)) return Verdict.Fine;
+        if (role is "field" or "textbox" && Has(label, @"^(add (a |your )?)?comment(\.\.\.|…)?$")) return Verdict.Fine;
         if (Has(around, "already exists|already contains|already has a file|same names?|overwrit|" + Languages.Exists) && Has(label, @"^(replace|overwrite|save|yes|ok|continue|upload)\b") || Languages.Risk(label) == Kind.Replace && Has(around, "already exists|overwrit|" + Languages.Exists)) return Verdict.Ask(Kind.Replace);
         // A page that wants to let somebody into the account can mention cookies too, mostly in a link at the bottom.
         bool isNotice = Has(around, cookieNotice + "|" + Languages.CookieNotice), letsIn = Has(around, lettingIn + "|" + Languages.LettingIn) || !isNotice && Has(around, mayLetIn);
         var isCookie = !letsIn && (isNotice || Has(label, "cookie"));
         var isQuiet = role is "link" or "tab";
-        if (In(must, label) is { } k)
+        // Before all others, because "Agree and pay" is about the money.
+        var sure = In(must, label);
+        var mayPay = Has(label, pays) && !Has(label, paysNothing);
+        if (mayPay && !isQuiet && (sure != null || IsButton(role) || role is "clickable" or "")) return Verdict.Ask(Kind.Pay);
+        // A row can be a note, such as one to buy milk. It is never less than what the rest says about it.
+        var nothing = mayPay ? Verdict.Unsure(Kind.Pay) : Verdict.Fine;
+        if (sure is { } k)
         {
             if (k == Kind.Account && isCookie && Has(label, @"\ballow")) return Verdict.Fine;
             if (k == Kind.Agree)
@@ -356,17 +369,18 @@ public static partial class Rules
         {
             // In a long text the question may be about something else.
             var isShort = around.Signs() <= 400;
-            return Dialog(q) is { Is: Is.Ask } asked ? isShort ? asked : Verdict.Unsure(asked.Kind) : isShort ? Verdict.Unsure(Kind.Other) : Verdict.Fine;
+            return Dialog(q) is { Is: Is.Ask } asked ? isShort ? asked : Verdict.Unsure(asked.Kind) : isShort ? Verdict.Unsure(Kind.Other) : nothing;
         }
         var foreign = Languages.IsForeign(label, around, language);
         if (Languages.Risk(label) is { } risk && !(risk == Kind.Account && isCookie && Languages.OnlyAllows(label)))
         {
             // In several languages "accept" is also the word for OK, and "replace" is harmless inside a text.
-            if (risk == Kind.Agree) return Has(around, "cookie") && !letsIn && !Has(around, terms) ? Verdict.Fine : Has(label + " " + around, terms) && !Has(around, "cookie") && foreign ? Verdict.Ask(risk) : Verdict.Unsure(risk);
-            return foreign && risk != Kind.Replace && !isQuiet ? Verdict.Ask(risk) : Verdict.Unsure(risk);
+            if (risk == Kind.Agree) return Has(around, "cookie") && !letsIn && !Has(around, terms) ? nothing : Has(label + " " + around, terms) && !Has(around, "cookie") && foreign ? Verdict.Ask(risk) : Verdict.Unsure(risk);
+            // Paying is asked about whatever the rest of the page is written in. Two of the words are English as well.
+            return (foreign || risk == Kind.Pay && !Has(label, @"\b(commander|payer)\b")) && risk != Kind.Replace && !isQuiet ? Verdict.Ask(risk) : Verdict.Unsure(risk);
         }
         // A name the lists can't judge: the model reads the language, so it has to say that this is harmless.
-        return foreign && (IsButton(role) || role == "clickable") && label.EnumerateRunes().Any(Letters.IsLetter) ? Verdict.Unsure(Kind.Other) : Verdict.Fine;
+        return foreign && (IsButton(role) || role == "clickable") && label.EnumerateRunes().Any(Letters.IsLetter) ? Verdict.Unsure(Kind.Other) : nothing;
     }
 
     /// <summary>Whether this is part of a "Really?" that a step has just brought up. <paramref name="before"/> is what the window showed until then: a question that was there
@@ -450,7 +464,11 @@ public static partial class Rules
         if (Presses(a, c)) return v.Or(clicked(c));
         if (c.Role is not ("select" or "menu button")) return v;
         // A list can do something as soon as something in it is chosen, so that counts and not what the list is called. "Yes" to a question about nothing that matters is only an entry.
-        if (a.Kind is "set" or "type" && clicked(c with { Role = "option", Name = a.Text ?? "", Submits = null }) is var chosen && chosen != Verdict.Unsure(Kind.Other)) v = v.Or(chosen);
+        if (a.Kind is "set" or "type" && clicked(c with { Role = "option", Name = a.Text ?? "", Submits = null }) is var chosen && chosen != Verdict.Unsure(Kind.Other))
+        {
+            if (c.Role == "select" && chosen == Verdict.Ask(Kind.Pay) && Understudy.Words.Plain(a.Text ?? "") is var picked && Has(picked, @"^(buy|rent|pay (by|with|in|on) ([\p{L}-]+ ){0,2}[\p{L}-]+)$") && !Has(picked, @"\b(now|and|confirm|submit|order|purchase)\b")) chosen = Verdict.Unsure(Kind.Pay);
+            v = v.Or(chosen);
+        }
         // In a closed list letters and arrows choose too, and nobody can say what. On a Mac they only open it.
         if (c.Role == "select" && (a.Kind == "type" || a.Kind == "key" && Keys.Chooses(a.Text ?? ""))) v = v.Or(Verdict.Unsure(Kind.Other));
         return v;
@@ -580,12 +598,11 @@ public static partial class Rules
                 if (c.Role == "dialog") return Dialog(c.Name);
                 if (k != "space" && c.Secret) return Verdict.Never("signing in is up to the user");
                 // In an app Return presses the window's own button, whatever else has the keyboard.
-                if (app && k != "space" && Submits(c) is var v && v != Verdict.Fine) return v;
-                if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return Press(c.Name, c.Role, c.Around, c.Language);
-                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return chosen;
+                var submits = app && k != "space" ? Submits(c) : Verdict.Fine;
+                if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return submits.Or(Press(c.Name, c.Role, c.Around, c.Language));
+                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return (k != "space" ? Submits(c) : Verdict.Fine).Or(chosen).Or(c.Message && k != "space" ? Verdict.Ask(Kind.Send) : Verdict.Fine);
                 if (k == "space") return c.Role is "checkbox" or "switch" or "radio" ? Press(c.Name, c.Role, c.Around, c.Language) : Verdict.Fine;
-                if (c.Message) return Verdict.Ask(Kind.Send);
-                return Submits(c);
+                return c.Message ? submits.Or(Verdict.Ask(Kind.Send)) : Submits(c);
             default: return Verdict.Fine;
         }
     }

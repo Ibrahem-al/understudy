@@ -41,6 +41,26 @@ public sealed class ApprovalTests : Checks
         await s.AskUser("Send the reply?", 7);
         Expect(!(await s.Do(Click(7))).Failed);
         Expect(!(await s.Do(Click(7, true))).Failed, "it is sent, and a new form can open");
+        // Typing with a new line in one step enters text and submits in the same step.
+        var form = new Fake(new Dictionary<int, Control> { [1] = C("field", "Comment", submits: "Submit"), [2] = C("field", "Search", submits: "Submit") });
+        var first = With(form);
+        var typed = await first.Do([new("type", "hello\n", 1, harmless: true)]);
+        Expect(typed.Failed && typed.Text.Contains("NOT DONE") && typed.Text.Contains("the user has to agree first") && form.Pressed.Count == 0, typed.Text);
+        Expect(!(await first.Do([new("type", "otters\n", 2, harmless: true)])).Failed, "a search enters nothing to send");
+        // "Comment" and its four add/close phrases open the box with harmless and ask after text was entered; clicking field "Comment" and button "Comments" stay quiet.
+        foreach (var label in new[] { "Comment", "Add comment", "Add a comment", "Add your comment", "Close with comment" })
+        {
+            var post = new Fake(new Dictionary<int, Control> { [1] = C("button", label), [2] = C("button", "Comments"), [3] = C("field", "Comment") });
+            var commenting = With(post);
+            Expect(!(await commenting.Do(Click(3))).Failed, $"{label}: clicking field Comment stays quiet");
+            Expect((await commenting.Do(Click(1))).Failed, $"{label} needs harmless before anything is typed");
+            Expect(!(await commenting.Do(Click(1, true))).Failed, $"{label}: opening the box works with harmless");
+            Expect(!(await commenting.Do(Click(2))).Failed, "Comments stays quiet");
+            Expect(!(await commenting.Do([new("set", "Nice work", 3)])).Failed);
+            var sendComment = await commenting.Do(Click(1, true));
+            Expect(sendComment.Failed && sendComment.Text.Contains("NOT DONE") && sendComment.Text.Contains("the user has to agree first"), $"{label}: {sendComment.Text}");
+            Expect(!(await commenting.Do(Click(2))).Failed, "Comments still stays quiet after typing");
+        }
     });
     [Fact] public void AYesCoversOnlyWhatWasAsked() => Loop.Run(async () =>
     {
@@ -301,7 +321,12 @@ public sealed class ApprovalTests : Checks
         }
         static Act[] set(int i, string t = "Hello") => [new("set", t, i)];
         const string empty = "[2 field \"Message\" = \"\"]";
-        foreach (var lines in new string[][] { [empty], [$"[3 field \"To\" = \"Ada\"] {empty}"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"] })
+        foreach (var lines in new string[][]
+        {
+            [empty], [$"[3 field \"To\" = \"Ada\"] {empty}"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"],
+            // What may be left out is another one.
+            [$"[3 field \"Phone (optional)\" = \"\"] {empty}"], ["Phone (optional) [3 field = \"\"] Message [2 field = \"\"]"], [$"{empty} Phone (optional) [3 field = \"555\"]"],
+        })
         {
             chat.Shows = [.. lines];
             var (t, count) = await fresh();
@@ -328,7 +353,7 @@ public sealed class ApprovalTests : Checks
         chat.Shows = ["[2 field \"Message\" = \"Hello\"]"];
         Expect(!(await s.Do(set(2))).Failed && (await s.AskUser("Send “Hello” to Ada?", 1)).Yes == true && !(await s.Do(set(2, "Bye"))).Failed && (await s.Do(Click(1))).Failed);
         // Asked at once: a field that says nothing about itself, none at all, one with a text besides an empty one, and one that looks empty after typing.
-        foreach (var (lines, types) in new (string[], bool)[] { (["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), ([$"Message (Optional) {empty}"], false), ([empty], true) })
+        foreach (var (lines, types) in new (string[], bool)[] { (["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), ([$"Message (Optional) {empty}"], false), ([$"{empty} (optional) [1 button \"Send\"]"], false), ([empty], true) })
         {
             chat.Shows = [.. lines];
             var (t, count) = await fresh();

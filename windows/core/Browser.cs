@@ -33,6 +33,8 @@ public interface IBrowser
     bool IsSeen(long window);
     /// <summary>The name of the browser that will be used, such as "Microsoft Edge".</summary>
     string Name { get; }
+    /// <summary>Firefox shows screen readers what has changed more slowly than Edge and Chrome.</summary>
+    bool IsSlow(TabId tab) => Name.Contains("Firefox", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>What our own eyes see on a page before it is let in: yes or no to a few questions, and nothing else of it.</summary>
@@ -470,6 +472,7 @@ public sealed class BrowserSurface : ISurface, IBefore
     private static readonly HashSet<string> yes = Words.Set("on true yes 1 checked");
     private async Task<string?> Set(Node n, string role, string text, int i, bool isHarmless)
     {
+        var patience = browser.IsSlow(Tab) ? 6 : 2;
         if (role is "checkbox" or "radio" or "switch" || n.IsOn != null && role is not ("field" or "select" or "slider"))
         {
             bool on = yes.Contains(text.ToLowerInvariant()), was = n.IsOn ?? n.IsSelected;
@@ -477,8 +480,16 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (role == "radio" && !on) return $"[{i}] is only turned off by choosing another one";
             if (!await page.Press(n) && !await page.Select(n)) return $"[{i}] can't be changed; click it";
             // Pressed a second time it would be as before, so a slow browser gets the time it takes.
-            for (var end = Awake.Now + 6; Awake.Now < end; await Task.Delay(40)) { await Look(); if (reading.Same(n) is { } now && (now.IsOn ?? now.IsSelected) == on) return null; }
-            return reading.Same(n) == null ? null : $"[{i}] did not change";
+            double? goneAt = null;
+            for (var end = Awake.Now + patience; Awake.Now < end; await Task.Delay(40))
+            {
+                await Look();
+                if (reading.Same(n) is not { } now) { if (goneAt is { } first && Awake.Now - first >= 0.1) return null; goneAt ??= Awake.Now; continue; }
+                goneAt = null;
+                if ((now.IsOn ?? now.IsSelected) == on) return null;
+            }
+            if (goneAt != null) { await Task.Delay(100); await Look(); if (reading.Same(n) == null) return null; }
+            return $"[{i}] did not change";
         }
         if (role == "select")
         {
@@ -535,7 +546,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         {
             await Look();
             if (reading.Same(n) is not { } now || Same(now.Value, text)) return null;
-            if (Awake.Now - began > (Same(now.Value, stood) ? 6 : 0.35)) break;
+            if (Awake.Now - began > (Same(now.Value, stood) ? patience : 0.35)) break;
         }
         return $"[{i}] now shows \"{(reading.Same(n)?.Value ?? "").Cut(200)}\"";
     }

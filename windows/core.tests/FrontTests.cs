@@ -154,6 +154,29 @@ public sealed class FrontTests : BrowserTests
         await s.Do([Click(Find(there.Text, "Add one"))]);
         Expect(browser.Last.Done["Add one"] == 1);
     });
+    /// <summary>A checkbox that vanishes when ticked returns at once, and a field that keeps its old value waits at most 2 seconds outside Firefox.</summary>
+    [Fact] public void TickingAndStuckFieldsDoNotWaitSixSeconds() => Loop.Run(async () =>
+    {
+        var s = await BrowserSurface.Open(U("https://shop.example/todo"), browser);
+        browser.Put(browser.Last, "https://shop.example/todo", "<page title='Tasks'><checkbox label='Buy milk' gone='1'/><checkbox label='Flickers' blink='1'/><input label='Fixed' stuck='1'/></page>");
+        s.Accept("shop.example", false);
+        var text = (await s.Read()).Text;
+        int box = Find(text, "Buy milk"), blink = Find(text, "Flickers"), field = Find(text, "Fixed");
+        var tick = new Act("set", "on", box);
+        await s.About(tick);
+        var began = Awake.Now;
+        Expect(await s.Do(tick) == null && Awake.Now - began < 1.5, $"took {Awake.Now - began:0.00} s");
+        // Missing for one look only while redrawing does not count as done.
+        var flicker = new Act("set", "on", blink);
+        await s.About(flicker);
+        Expect((await s.Do(flicker))?.Contains("did not change") == true, "a box gone for one look must not count as done");
+        var write = new Act("set", "hello", field);
+        await s.About(write);
+        began = Awake.Now;
+        var res = await s.Do(write);
+        Expect(res?.Contains("now shows") == true && Awake.Now - began < 3.5, $"{res} in {Awake.Now - began:0.00} s");
+        await s.Close();
+    });
 }
 
 /// <summary>What is opened and read without a question, and what isn't.</summary>

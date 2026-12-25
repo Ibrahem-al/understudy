@@ -311,9 +311,16 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     {
         var f = await app.Focused();
         for (var k = 0; k < 10 && e != null && f?.Key != e.Key; k++) { await Task.Delay(20); f = await app.Focused(); }
-        if (f == null) return e == null ? null : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and type without an id";
+        if (f == null)
+        {
+            if (!pass.MayTouch) throw new NeedsHands();
+            if (e == null && key != null && (Keys.OnlyMoves(key) || Keys.Read(key) is var k1 && k1.Mods.Contains("ctrl") && k1.Key is not ("return" or "delete" or "v" or "x"))) return null;
+            return e == null ? "NOT DONE: the app doesn't say what has the keyboard, so nothing was pressed. Click the field or the button first, or use its id"
+                : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and try again, or use set";
+        }
         var known = reading.Same(f) ?? f;
-        if ((f.IsPassword || reading.Role(f) == "field" && Rules.IsCard(string.Join(' ', f.Name, f.Id, f.Help))) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
+        bool isSecret(Node x) => x.IsPassword || reading.Role(x) == "field" && Rules.IsCard(string.Join(' ', x.Name, x.Id, x.Help));
+        if ((isSecret(f) || isSecret(known)) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
         if (e == null || f.Key == e.Key) return null;
         // A shortcut is for the whole window, but Return and delete are for what has the keyboard or is selected.
         if (key != null && Keys.Read(key) is var k2 && k2.Mods.Contains("ctrl") && k2.Key is not ("return" or "delete")) return null;

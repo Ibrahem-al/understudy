@@ -59,6 +59,9 @@ public sealed record Control
     public string? Submits { get; init; }
     /// <summary>Nobody says which button that is, and this is the one that it may be.</summary>
     public bool IsGuess { get; init; }
+    /// <summary>Return only may press <see cref="Submits"/>, without turning an unsure button into one that always asks.</summary>
+    public bool IsMay { get; init; }
+    internal bool MaySubmit => IsGuess || IsMay;
     /// <summary>The text of the box or dialog it is in. "Accept" alone doesn't tell cookies from a contract.</summary>
     public string Around { get; init; } = "";
     /// <summary>Whether that is a dialog.</summary>

@@ -15,12 +15,12 @@ public sealed class AppTests : Checks
         public Front Front { get; }
         /// <summary>The number of the program in front of the user, if they are somewhere else.</summary>
         public int? Elsewhere { get => Desktop.IsElsewhere; set => Desktop.IsElsewhere = value; }
-        public Stand(string? inFront = null)
+        public Stand(string? inFront = null, Scene? scene = null, int id = 0)
         {
             if (inFront != null) Desktop.Open.Add(new(inFront, Rules.Title(inFront), 5));
             Desktop.Works = (p, pass) => { Opened.Add(p); App = Makes?.Invoke(p) ?? new(p, pass); App.Pass = pass; return App; };
             Desktop.Front = () => App?.Pid;
-            Front = new(new PretendBrowser((_, _) => null), Desktop, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false)) { Redraw = 0.02 };
+            Front = new(new PretendBrowser((_, _) => null), Desktop, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false), scene: scene, id: id) { Redraw = 0.02 };
         }
         public Session Session(string wish, Session.Ask? ask = null, Session.Login? login = null) =>
             new(true, async (t, _) => await Front.Surface(t) ?? throw new Failure("only their own apps here"), ask ?? ((_, _) => Task.FromResult(false)), Front, login: login ?? ((_, _, _) => Task.FromResult(true))) { Wish = wish };
@@ -122,12 +122,67 @@ public sealed class AppTests : Checks
         a.Keyboard = "window";
         Expect((await act(Do("key", row, "delete"))).Contains("isn't selected"));
         a.Keyboard = null;
-        Expect((await act(Do("type", row, "y"))).Contains("doesn't say what has the keyboard") && !a.Calls.Any(c => c.Contains("hi") || c == "type y" || c.Contains("return")), string.Join('|', a.Calls));
+        var noFocus = await act(Do("type", row, "y"));
+        Expect(noFocus.Contains("doesn't say what has the keyboard") && noFocus.Contains("try again, or use set") && !noFocus.Contains("use its id") && !a.Calls.Any(c => c.Contains("hi") || c == "type y" || c.Contains("return")), $"{noFocus} | {string.Join('|', a.Calls)}");
+        // Without knowing what has the keyboard, Return, ctrl+x and typing are refused even when called harmless.
+        foreach (var x in new[] { Do("key", text: "return", harmless: true), Do("key", text: "ctrl+return", harmless: true), Do("key", text: "ctrl+x", harmless: true), Do("key", text: "space", harmless: true), Do("type", text: "hi\n", harmless: true), Do("type", text: "hi", harmless: true) })
+            Expect((await act(x)).Contains("doesn't say what has the keyboard"), $"{x}: {await act(x)}");
+        Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("ctrl+x") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
+        Expect(await act(Do("key", text: "escape")) == "done" && await act(Do("key", text: "ctrl+s")) == "done");
+        // Controls that open immediately and populate their entries 0.4 s later still choose their entries.
+        var slowSelect = new Thing("slow-colour", Node.ComboBox, "Slow colour")
+        {
+            Value = "Red", Can = Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 410, 150, 20),
+            Options = [new("sc-blue", Node.ListItem, "Blue") { Can = Can.Select | Can.Press }],
+        };
+        var slowMenu = new Thing("slow-menu", Node.Button, "More") { Can = Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 440, 100, 20) };
+        a.Popups["slow-menu"] = [new("sm-export", Node.MenuItem, "Export") { Can = Can.Press }];
+        w.Inside = [title, secret, slowSelect, slowMenu];
+        v = (await s.Read()).Text;
+        int slowSelectBox = Find(v, "select \"Slow colour"), slowMenuBtn = Find(v, "menu button \"More");
+        a.Calls.Clear();
+        Expect(await act(Do("set", slowSelectBox, "Blue")) == "done" && a.Calls.Contains("press sc-blue"), string.Join('|', a.Calls));
+        a.Calls.Clear();
+        Expect(await act(Do("set", slowMenuBtn, "Export")) == "done" && a.Calls.Contains("press sm-export"), string.Join('|', a.Calls));
+        // Live focus becoming a password or card field since the last look is still off limits, and so is one known from the last look.
+        a.Calls.Clear();
+        a.LiveFocused = () => new Node { Key = "title", Type = Node.Edit, Name = "Title", Can = Can.Write, IsPassword = true };
+        Expect((await act(Do("type", field, "x"))).Contains("off limits") && (await act(Do("key", text: "ctrl+v"))).Contains("off limits") && a.Calls.Count == 0, string.Join('|', a.Calls));
+        a.LiveFocused = () => new Node { Key = "title", Type = Node.Edit, Name = "Card number", Can = Can.Write };
+        Expect((await act(Do("type", field, "4"))).Contains("off limits") && a.Calls.Count == 0, string.Join('|', a.Calls));
+        a.LiveFocused = () => new Node { Key = "secret", Type = Node.Edit, Name = "", Can = Can.Write, IsPassword = false };
+        Expect((await act(Do("type", text: "x"))).Contains("off limits") && a.Calls.Count == 0, string.Join('|', a.Calls));
+        a.LiveFocused = null;
         // A password that they have copied goes nowhere.
         (a.Keyboard, a.HasCopiedSecret) = ("title", true);
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));
         await s.Close();
         Expect(await act(Do("type", text: "z")) == "it was stopped" && !a.Calls.Contains("type z"));
+        // While a newer task holds the cursor and keyboard, an older task's keyless typing waits for its turn instead of failing as unknown focus; truly unknown focus is still refused when it is its turn.
+        var desk = new Desk(null, async (_, _, stop) => { try { await Task.Delay(-1, stop); } catch (OperationCanceledException) { } return new(JobState.Stopped, ""); }) { IsFront = _ => true };
+        var olderId = desk.Add("write in Notepad", "You", true).Id;
+        var newerId = desk.Add("other task", "You", true, with: olderId).Id;
+        var scene = new Scene(desk);
+        var waitStand = new Stand(scene: scene, id: olderId);
+        var olderSess = waitStand.Session("write in Notepad");
+        Expect(!(await olderSess.Open("Notepad")).Failed);
+        await desk.TakeHands(newerId);
+        waitStand.App.IsInFront = false;
+        var waiting = olderSess.Do([Do("type", text: "hi")]);
+        await Task.Delay(120);
+        Expect(!waiting.IsCompleted, "older task should wait for hands instead of failing on unknown focus");
+        desk.GiveHands(newerId);
+        var waited = await waiting;
+        Expect(!waited.Failed && waitStand.App.Calls.Contains("type hi") && waitStand.App["title"].Value!.Contains("hi"), $"{waited.Text} | {string.Join('|', waitStand.App.Calls)}");
+        // Truly unknown focus is still refused once the task has its turn.
+        waitStand.App.Keyboard = null;
+        await Task.Delay(200);
+        waitStand.App.IsInFront = false;
+        var trulyUnknown = await olderSess.Do([Do("type", text: "hi")]);
+        Expect(trulyUnknown.Failed && trulyUnknown.Text.Contains("doesn't say what has the keyboard"), trulyUnknown.Text);
+        await olderSess.Close();
+        desk.Stop(olderId);
+        desk.Stop(newerId);
     });
     [Fact] public void WhatAYesGoesByInApps() => Loop.Run(async () =>
     {
@@ -726,6 +781,66 @@ public sealed class AppTests : Checks
         t.App.Calls.Clear();
         r = await s.Do([Do("type", coupon, "one\ntwo")]);
         Expect(r.Text.Contains("after line 1 of 2") && t.App.Calls.SequenceEqual(["type one", "key return"]) && string.IsNullOrEmpty(t.App["secret"].Value), $"{r.Text} {string.Join('|', t.App.Calls)}");
+    });
+    /// <summary>The names of these fields look like a message. What Return may press there is said every time, to the model and to the user.</summary>
+    [Fact] public void TheButtonReturnMayPressIsAlwaysNamed() => Loop.Run(async () =>
+    {
+        List<string> said = [];
+        var page = new Fake(new Dictionary<int, Control>
+        {
+            [1] = C("field", "Reply", message: true, submits: "Delete") with { IsGuess = true },
+            [2] = C("field", "Postal code", message: true, submits: "Place order") with { IsGuess = true },
+            [3] = C("field", "Coupon", submits: "Place order"),
+            [4] = C("field", "Coupon", submits: "") with { IsGuess = true },
+            [5] = C("field", "Email", submits: "Invite") with { IsMay = true },
+            [6] = C("button", "Delete", submits: "Cancel"),
+            [7] = C("button", "Delete", submits: "Cancel") with { IsInDialog = true },
+            [8] = C("link", "Delete", submits: "Cancel"),
+            [9] = C("link", "Delete", submits: "Cancel") with { IsInDialog = true },
+            [10] = C("menuitem", "Delete", submits: "Cancel"),
+            [11] = C("menu item", "Delete", submits: "Cancel") with { IsInDialog = true },
+        });
+        var s = new Session(false, (_, _) => throw new Failure("no"), (_, d) => { said.Add(d); return Task.FromResult(false); });
+        s.Add(page);
+        // Message field on a page: Return sends the message AND may press Delete.
+        var r = await s.Do([new("type", "Yes\n", 1, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("\"Reply\" sends or publishes something, and Return may press \"Delete\", so") && r.Text.Contains("the user has to agree first"), r.Text);
+        said.Clear();
+        await s.AskUser("Send it?", null, new("type", "Yes\n", 1));
+        Expect(said.Single().Contains("into “Reply” in shop.example, where Return may press “Delete”"), said.Single());
+        // Postal code with Place order (guess).
+        r = await s.Do([new("type", "10115\n", 2, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("Return may press \"Place order\""), r.Text);
+        said.Clear();
+        await s.AskUser("Use it?", null, new("key", "return", 2));
+        Expect(said.Single().Contains("that may press “Place order”"), said.Single());
+        // Known form submit button on key return is named in the question only when a field has the keyboard, not for a button, link or menu item (on a page or in a dialog).
+        said.Clear();
+        await s.AskUser("Order?", null, new("key", "return", 3));
+        Expect(said.Single().Contains("which presses “Place order”"), said.Single());
+        foreach (var id in new[] { 6, 7, 8, 9, 10, 11 })
+        {
+            said.Clear();
+            await s.AskUser("Delete it?", null, new("key", "return", id));
+            Expect(!said.Single().Contains("Cancel") && !said.Single().Contains("which presses"), $"id={id}: {said.Single()}");
+        }
+        // Unknown button name (empty submits with IsGuess).
+        r = await s.Do([new("key", "return", 4, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("Return may press a button that isn't known here"), r.Text);
+        said.Clear();
+        await s.AskUser("Submit?", null, new("key", "return", 4));
+        Expect(said.Single().Contains("a button that isn't known"), said.Single());
+        // A maybe-risky button beside a field without a form says "may press" to both model and user, stays Unsure on bare Return, and asks once text is entered.
+        r = await s.Do([new("key", "return", 5)]);
+        Expect(r.Failed && r.Text.Contains("Return may press \"Invite\", and that possibly sends or publishes something"), r.Text);
+        r = await s.Do([new("type", "a@b.example\n", 5, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("Return may press \"Invite\", and that sends or publishes something, so the user has to agree first"), r.Text);
+        said.Clear();
+        await s.AskUser("Invite Ada?", null, new("type", "a@b.example\n", 5));
+        Expect(said.Single().Contains("into “Email” in shop.example, where Return may press “Invite”"), said.Single());
+        said.Clear();
+        await s.AskUser("Invite Ada?", null, new("key", "return", 5));
+        Expect(said.Single().Contains("and that may press “Invite”"), said.Single());
     });
     /// <summary>A button that stays down is pressed by setting it, and every step is only for what was judged.</summary>
     [Fact] public void SettingAndChangingInAnApp() => Loop.Run(async () =>

@@ -42,6 +42,14 @@ public class TheirAppsTests : Real
             Expect(save is { IsInDialog: true, Name: "File name:", Submits: { } button } && Rules.Press(button, "button") == Verdict.Fine && !button.Contains("Page") && !button.Contains("amount"), $"{save}");
             r = await s.Do([new("key", "escape")]);
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("File name")), $"{r.Text}\n{(await app.Read()).Text}");
+            // Pausing while typing stops promptly, also in OneByOne.
+            var slow = real.Type(new string('A', 4000));
+            Expect(await Until(async () => (await Keyboard(real))?.Value?.Contains("AA") == true), $"{(await Keyboard(real))?.Value}");
+            var pausedAt = Awake.Now;
+            pass.Pause();
+            Expect(await Throws<Failure>(() => slow));
+            Expect(Awake.Now - pausedAt < 0.4, $"{Awake.Now - pausedAt:0.00} s");
+            pass.Resume();
             // Nothing of it stays, also not for the next start.
             r = await s.Do([new("key", "ctrl+a"), new("key", "backspace")]);
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("hello")), $"{r.Text}\n{(await app.Read()).Text}");
