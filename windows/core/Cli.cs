@@ -28,7 +28,8 @@ public sealed class Cli(Client client, TextWriter text, TextWriter errors, TextR
                                      Windows PowerShell 5.1 loses the quotes in there. Write the JSON to a file and say @FILE instead, or - for
                                      standard input. That works wherever JSON is asked for
           look FILE.jpg              save a picture of the page
-          ask "QUESTION" --id N      (or --action 'JSON', for a step that isn't a click) get the user's OK before you press N (sending, paying, deleting, installing, agreeing, merging…)
+          ask "QUESTION" --id N      get the user's OK before you press N (sending, paying, deleting, installing, agreeing, merging…);
+                                     --action 'JSON' instead of --id for a step that isn't a click
           close                      close the page
 
         The user's own screen and cursor, for what can't be done out of sight, such as any app. Needs their OK each time:

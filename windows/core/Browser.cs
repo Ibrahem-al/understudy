@@ -258,13 +258,27 @@ public sealed class BrowserSurface : ISurface, IBefore
             last = now;
         }
     }
-    /// <summary>A link that opens a tab of its own: the page goes on there, so the task does too.</summary>
+    /// <summary>A step that opens a tab of its own: the page goes on there, so the task does too. A browser doesn't say who has opened a tab. So it has to come right after the step, and either lead where the
+    /// link leads or come while the user has pressed nothing themselves. Every other one is theirs.</summary>
     private async Task Follow()
     {
         if (tabs.Count == 0) return;
-        var all = await browser.Tabs();
-        if (all.FirstOrDefault(t => t.Tab.Window == Tab.Window && t.IsShown) is { } now && now.Tab != Tab && !tabs.Contains(now.Tab.Id)) { (Tab, tabs) = (now.Tab, []); current = ""; Take(now); }
+        if (Awake.Now - stepped > 10) { tabs = []; return; }
+        if ((await browser.Tabs()).FirstOrDefault(t => t.Tab.Window == Tab.Window && t.IsShown) is not { } now || now.Tab == Tab || tabs.Contains(now.Tab.Id)) return;
+        var isOurs = Pass.Pressed < stepped - 1;
+        if (!isOurs && leads != null)
+        {
+            var at = Links.Parse(now.Address);
+            if ((at == null || Links.Host(at) == "") && Awake.Now - stepped < 3) return; // it takes a moment to say where it goes
+            isOurs = at != null && Links.Host(at) != "" && Logins.Site(at) == Logins.Site(leads);
+        }
+        if (!isOurs) { tabs.Add(now.Tab.Id); return; }
+        (Tab, tabs, current) = (now.Tab, [], "");
+        Take(now);
     }
+    /// <summary>When the last step was done, and where the link leads that it pressed.</summary>
+    private double stepped = double.NegativeInfinity;
+    private Uri? leads;
     /// <summary>Whether the page is only a frame so far, and its text is still to come: many build themselves after they have loaded.</summary>
     public async Task<bool> IsFilling(int letters) => letters < 200 && Asked == null && (await browser.IsLoading(Tab) || letters < 40);
 
@@ -342,6 +356,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         judged = null;
         if (Pass.IsOver) return "it was stopped";
         tabs = [.. (await browser.Tabs()).Where(x => x.Tab.Window == Tab.Window).Select(x => x.Tab.Id)];
+        (stepped, leads) = (Awake.Now, n?.Url is { } link ? Links.Parse(link) : null);
         var role = n == null ? "" : reading.Role(n) ?? "";
         switch (a.Kind)
         {

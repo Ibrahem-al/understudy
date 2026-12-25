@@ -550,7 +550,7 @@ public readonly record struct Keys(string Key, HashSet<string> Mods, bool IsKnow
         return k.IsKnown && (k.Key is "return" or "tab" or "space" or "escape" or "esc" or "delete" or "left" or "right" or "up" or "down" or "home" or "end" or "pageup" or "pagedown" || k.Mods.Contains("ctrl") && k.Key is "a" or "b" or "c" or "f" or "i" or "s" or "u" or "x" or "z");
     }
     /// <summary>Shortcuts that only move, copy, open or save. Any other one in an app has to be vouched for by the model.</summary>
-    private static readonly HashSet<string> everyday = [.. Words.Set("c v x a z y s n o f g t w b i u h p e k + - = 0 1 2 3 4 5 6 7 8 9 , [ ] left right up down home end").Select(k => "ctrl+" + k),
+    private static readonly HashSet<string> everyday = [.. Words.Set("c v x a z y s n o f g t w b i u h p e + - = 0 1 2 3 4 5 6 7 8 9 , [ ] left right up down home end").Select(k => "ctrl+" + k),
         .. Words.Set("z s v t n g left right up down home end").Select(k => "ctrl+shift+" + k)];
     public static bool IsEveryday(Keys k) => everyday.Contains(string.Join('+', new[] { "ctrl", "alt", "shift" }.Where(k.Mods.Contains).Append(k.Key)));
 

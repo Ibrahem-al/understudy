@@ -156,7 +156,7 @@ public sealed partial class Session
         }
     }
 
-    private const string changed = "NOT DONE: the user said yes, but the text around this control has changed since, so it may be about something else now. Look, and call ask_user again if it is still the right one. If something there changes all the time, such as a countdown, say so instead of asking over and over";
+    internal const string Changed = "NOT DONE: the user said yes, but the text around this control has changed since, so it may be about something else now. Look, and call ask_user again if it is still the right one. If something there changes all the time, such as a countdown, say so instead of asking over and over";
     /// <summary>Why an action must not be done now, or null.</summary>
     private async Task<string?> Refusal(Act a, int n, ISurface w)
     {
@@ -195,12 +195,12 @@ public sealed partial class Session
             case Is.Never: Refused = true; return $"NOT DONE: {verdict.Why}";
             case Is.Ask:
                 if (await allowed(verdict.Kind)) return null;
-                if (isOther) return changed;
+                if (isOther) return Changed;
                 if (w.IsTheirApp && a.Kind == "double_click") return $"NOT DONE: {what} {verdict.Kind.Words()}, so the user has to agree first. Click it once, call ask_user with key return, and press exactly that right after a yes";
                 return $"NOT DONE: {what} {verdict.Kind.Words()}, so the user has to agree first. Set everything else, then call ask_user with {(a.Kind == "click" && a.Id != null ? "the id of this control" : Front == null ? "this action" : a.Kind is "menu" or "key" ? $"this in {a.Kind}" : "exactly this in action")}, and do exactly that right after a yes: a yes is for one step, and ends when anything else is done first";
             default:
                 if (a.Harmless || await allowed(verdict.Kind)) return null;
-                return isOther ? changed : $"NOT DONE: {what} possibly {verdict.Kind.Words()}. If it really does, call ask_user first. If it can easily be undone or only opens something, repeat the action with \"harmless\": true";
+                return isOther ? Changed : $"NOT DONE: {what} possibly {verdict.Kind.Words()}. If it really does, call ask_user first. If it can easily be undone or only opens something, repeat the action with \"harmless\": true";
         }
     }
     /// <summary>Marks a yes as used when its step is done, and ends it when something else is done instead.</summary>

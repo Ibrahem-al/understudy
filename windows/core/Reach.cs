@@ -80,12 +80,21 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     }
     /// <summary>What was just read is as good as reading it again.</summary>
     private async Task Current() { if (Awake.Now - looked > 0.15) await Read(); }
-    public async Task<Control?> About(Act a) { await Current(); return reading.About(a, app.Title, marked); }
-    public async Task<string> Row(Act a) { await Current(); return reading.Row(a); }
+    public async Task<Control?> About(Act a)
+    {
+        await Current();
+        judged = a.Id == null && a.Kind is ("type" or "key") ? reading.Focused?.Key : null;
+        return reading.About(a, app.Title, marked);
+    }
+    /// <summary>What had the keyboard when a key without a number was judged.</summary>
+    private string? judged;
+    public async Task<string> Row(Act a) { await Current(); return agreed = reading.Row(a); }
+    /// <summary>What a step is about, as it was when it was judged: what stands around it, and what it is dropped on.</summary>
+    private string? agreed, dropped;
     public async Task<View> Mark() { var v = await Read(); marked = reading.Marked(); return v; }
     public async Task<(bool IsDrop, string Text)?> Under(Act a)
     {
-        if (a is { Kind: "drag", ToX: { } x, ToY: { } y }) { await Current(); return (true, reading.Drop(x, y)); }
+        if (a is { Kind: "drag", ToX: { } x, ToY: { } y }) { await Current(); return (true, dropped = reading.Drop(x, y)); }
         return Rules.IsExplorer(app.Title) && Rules.Opens(a) ? (false, await Row(a)) : null;
     }
     public void Halt() { isGone = true; pass.End(); }
@@ -105,6 +114,8 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
             if (n == null) return $"[{i}] is no longer in the window";
             if (!n.IsEnabled) return $"[{i}] is disabled";
         }
+        // A moment has gone by since then.
+        if (a.Guarded && agreed is { } was && reading.Row(a) != was || a is { Kind: "drag", ToX: { } dx, ToY: { } dy } && dropped is { } onto && reading.Drop(dx, dy) != onto) return Session.Changed;
         var role = n == null ? "" : reading.Role(n) ?? "";
         // A real click goes to whatever lies there, and only this control was judged.
         async Task<string?> covered() => n != null && !await app.IsSeen(n) ? $"NOT DONE: something lies over [{a.Id}], or it is scrolled out of sight. Look again. If it does show there, click its place with x and y" : null;
@@ -294,6 +305,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         // Not when it has the keyboard already, because that would drop what is selected in it.
         if (n != null && (await app.Focused())?.Key != n.Key) await app.Focus(n);
         if ((await Astray(n, a.Id, a.Kind == "key" ? text : null) ?? Refusal) is { } no) return no;
+        if (n == null && judged is { } j && await app.Focused() is { } has && has.Key != j) return "NOT DONE: something else has got the keyboard just now. Look again";
         var k = Keys.Read(text);
         if (a.Kind == "key" && k.Key == "v" && k.Mods.Contains("ctrl") && app.HasCopiedSecret) return "NOT DONE: what the user has copied is a password, and those are off limits";
         // Copying and saving leave it as it is.

@@ -197,6 +197,7 @@ public sealed class Front
     /// <summary>Not only moved the mouse, so something else may be in front or selected now. What they type in another app changes nothing here.</summary>
     public void Pressed()
     {
+        passes.ForEach(p => p.Press());
         if (desktop.Who() is { } p && pids.Count > 0 && !pids.Contains(p)) { wasElsewhere = true; return; }
         Arrived();
         (Touches, lastPress) = (Touches + 1, Awake.Now);

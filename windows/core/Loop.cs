@@ -74,6 +74,10 @@ public sealed class Pass
     /// <summary>For a task of the user's own: whether it is its turn at their cursor and keyboard. Others may work beside it.</summary>
     public void Hands(bool isOn) { lock (gate) hasHands = isOn; }
     public bool MayTouch { get { lock (gate) return hasHands; } }
+    private double pressed = double.NegativeInfinity;
+    /// <summary>When the user themselves last pressed something, anywhere.</summary>
+    public double Pressed { get { lock (gate) return pressed; } }
+    public void Press() { lock (gate) pressed = Awake.Now; }
     /// <summary>Why nothing may be pressed now, or null.</summary>
     public string? Refusal
     {
