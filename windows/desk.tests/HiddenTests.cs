@@ -78,16 +78,16 @@ public class HiddenTests : Real
     [WebFact] public void NothingOfAPageStays() => OnWindows(async () =>
     {
         var folder = Home.Path("web");
-        string[] left() => Directory.Exists(folder) ? Directory.GetDirectories(folder, "page-*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }) : [];
+        string[] left() => Directory.Exists(folder) ? Directory.GetDirectories(folder, "WV2Profile_page-*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }) : [];
         var (p, _) = await Open("/page.html");
-        // Which folders there are while a page is open.
-        try { Shots.Note($"a hidden page keeps its things in: {string.Join(' ', left().Select(d => Path.GetRelativePath(folder, d)))}; there are: {string.Join(' ', Directory.GetDirectories(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }).Select(d => Path.GetRelativePath(folder, d)))}"); }
+        // If the engine calls them something else one day, this says so.
+        try { Expect(left().Length > 0, string.Join(' ', Directory.GetDirectories(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 1 }))); }
         finally { await p.Close(); }
-        Expect(await Until(() => Task.FromResult(left().Length == 0), 20), string.Join(' ', left()));
+        Expect(await Until(() => Task.FromResult(left().Length == 0), 30), string.Join(' ', left()));
         var old = Path.Combine(Path.GetTempPath(), $"us-web-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(Path.Combine(old, "EBWebView", "page-0123456789ab", "Cache"));
+        Directory.CreateDirectory(Path.Combine(old, "EBWebView", "WV2Profile_page-0123456789ab", "Cache"));
         Directory.CreateDirectory(Path.Combine(old, "EBWebView", "Default"));
-        File.WriteAllText(Path.Combine(old, "EBWebView", "page-0123456789ab", "Cache", "x"), "x");
+        File.WriteAllText(Path.Combine(old, "EBWebView", "WV2Profile_page-0123456789ab", "Cache", "x"), "x");
         HiddenPage.Tidy(old);
         Expect(Directory.GetDirectories(Path.Combine(old, "EBWebView")) is [var one] && one.EndsWith("Default"));
         Directory.Delete(old, true);

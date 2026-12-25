@@ -507,6 +507,7 @@ public sealed class BrowserSurface : ISurface, IBefore
             return m == null ? $"no option \"{text}\". Options: {string.Join(", ", options().Select(reading.Label).Take(80))}" : isDone ? null : $"\"{text}\" can't be chosen in [{i}]";
         }
         if (role != "field") return $"[{i}] is not a field; click it instead";
+        var stood = n.Value ?? "";
         if (!await page.Write(n, text))
         {
             // Some editors take only keys.
@@ -523,7 +524,13 @@ public sealed class BrowserSurface : ISurface, IBefore
                 if (part != "") await page.Type(part);
             }
         }
-        for (var k = 0; k < 8; k++) { await Look(); if (reading.Same(n) is not { } now || Same(now.Value, text)) return null; await Task.Delay(40); }
+        // A slow browser still says for a while what was there before.
+        for (var began = Awake.Now; ; await Task.Delay(40))
+        {
+            await Look();
+            if (reading.Same(n) is not { } now || Same(now.Value, text)) return null;
+            if (Awake.Now - began > (Same(now.Value, stood) ? 2 : 0.35)) break;
+        }
         return $"[{i}] now shows \"{(reading.Same(n)?.Value ?? "").Cut(200)}\"";
     }
     private static bool Same(string? a, string b) { static string p(string? s) => Rx.Replace((s ?? "").Replace('\u00A0', ' '), @"\s+", " ", false).Trim(); return p(a) == p(b); }

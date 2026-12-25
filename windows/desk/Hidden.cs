@@ -75,11 +75,11 @@ public sealed class HiddenPage : ISurface, IPatient
     }
     private static int isTidy;
     private const string private_ = "page-";
-    /// <summary>Each page takes its profile with it. When the app ended in the middle, by a crash or without power, some are left, and they go now.</summary>
+    /// <summary>The engine removes the profiles of closed pages when it ends itself, soon after the last page. When the app ended in the middle, by a crash or without power, some are left, and they go now.</summary>
     internal static void Tidy(string folder)
     {
         if (!Directory.Exists(folder)) return;
-        foreach (var d in Directory.GetDirectories(folder, private_ + "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true }))
+        foreach (var d in Directory.GetDirectories(folder, $"WV2Profile_{private_}*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true }))
             try { Directory.Delete(d, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
     /// <summary>Whether the engine is on this PC. Every Windows 11 has it, unless somebody has taken it away.</summary>

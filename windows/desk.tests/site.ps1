@@ -19,6 +19,8 @@ foreach ($n in 'SkipTermsOfUse', 'DontCheckDefaultBrowser', 'DisableTelemetry', 
 foreach ($n in 'OverrideFirstRunPage', 'OverridePostUpdatePage') { Set-ItemProperty $firefox $n '' }
 Set-ItemProperty "$firefox\UserMessaging" SkipOnboarding 1 -Type DWord
 Set-ItemProperty "$firefox\Certificates" ImportEnterpriseRoots 1 -Type DWord
+# Firefox asks whether it may put itself on the taskbar, with a message over whatever is in front.
+foreach ($p in 'HKCU:', 'HKLM:') { New-Item -Force "$p\SOFTWARE\Policies\Microsoft\Windows\Explorer" | Out-Null; Set-ItemProperty "$p\SOFTWARE\Policies\Microsoft\Windows\Explorer" NoPinningToTaskbar 1 -Type DWord }
 # The question about Linux comes to the front again and again in the middle of a test, so what asks it starts something else that ends at once.
 Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | ForEach-Object { $by = Get-CimInstance Win32_Process -Filter "ProcessId = $($_.ParentProcessId)"; Write-Host "Here before any test: $($_.CommandLine), started by $($by.Name) $($by.CommandLine)" }
 $linux = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'

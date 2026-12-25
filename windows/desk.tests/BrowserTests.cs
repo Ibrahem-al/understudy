@@ -175,11 +175,13 @@ public class BrowserTests : Real
         Expect(down is { Page: > 200, List: 0 }, $"{down}");
         var up = await to("up");
         Expect(up.Page < down.Page && up.List == 0, $"{up}");
-        while (up.Page > 0) up = await to("up");
+        // Firefox brings the first line into view, and the edge above it stays.
+        for (var k = 0; k < 8 && up.Page > 40; k++) up = await to("up");
+        Expect(up.Page <= 40, $"{up}");
         // With the number of something in the list it is the list that moves.
         var row = await web.Id("Row 1", "button");
         var list = await to("down", row);
-        Expect(list is { Page: 0, List: > 50 }, $"{list}\n{await b.Around(s.Tab, "Row 1")}");
+        Expect(list.Page == up.Page && list.List > 50, $"{list}\n{await b.Around(s.Tab, "Row 1")}");
         var end = await to("end");
         Expect(end.Page > 3000 && await web.Says("The end of the page"), $"{end}");
         // At the end nothing moves any more, neither the page nor what the browser has around it.
