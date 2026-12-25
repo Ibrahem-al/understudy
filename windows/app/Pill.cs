@@ -17,7 +17,7 @@ internal sealed class Pill : Floating
     public Action Leaves { get; set; } = () => { };
     public IReadOnlyList<Card> Cards { get; private set; } = [];
     private readonly Border ground = new() { Background = Look.Float };
-    private List<(Card Card, int Lines, FrameworkElement View)> built = [];
+    private List<(Card Card, int Lines, bool IsWide, FrameworkElement View)> built = [];
     private Box? box;
     private int steps;
 
@@ -51,23 +51,23 @@ internal sealed class Pill : Floating
         Build(lines);
         while (lines > 2 && Cards.Any(c => c.Kind is CardKind.Good or CardKind.Bad) && HeightOf(ground, on) > on.Work.Bottom - top - 8 * on.Scale) Build(lines /= 2);
         Place(on, top);
-        if (!IsVisible) { Show(); Place(on, top); }
+        if (!IsVisible) { Appear(); Place(on, top); }
         Settle();
     }
     private void Build(int lines)
     {
         if (Cards is [{ IsQuiet: true } one]) { built = []; ground.Child = CardView.Quiet(one, false, t => Pressed(t), steps); return; }
         // A card that stays the same keeps its view, so that a change in another one can't swallow a click or hold its Allow again.
-        var old = built;
-        built = [.. Cards.Select(c => (c, lines, old.FirstOrDefault(o => o.Card.Equals(c) && (o.Lines == lines || c.Kind is not (CardKind.Good or CardKind.Bad))).View ?? CardView.Of(c, lines, t => Pressed(t), steps)))];
+        var (old, isWide) = (built, Cards.Any(c => c.IsWide));
+        built = [.. Cards.Select(c => (c, lines, isWide, old.FirstOrDefault(o => o.Card.Equals(c) && (o.Lines == lines || c.Kind is not (CardKind.Good or CardKind.Bad)) && (o.IsWide == isWide || c.IsWide)).View ?? CardView.Of(c, lines, t => Pressed(t), steps, isWide)))];
         var all = new StackPanel();
-        foreach (var (i, (card, _, view)) in built.Index())
+        foreach (var (i, (_, _, _, view)) in built.Index())
         {
             if (i > 0) { var r = Look.Rule(); r.Margin = new(Look.Edge, 0, Look.Edge, 0); all.Children.Add(r); }
             if (view.Parent is Panel p) p.Children.Remove(view);
             all.Children.Add(view);
         }
-        if (Cards.Any(c => c.IsWide)) all.Width = Look.Wide;
+        if (isWide) all.Width = Look.Wide;
         ground.Child = all;
     }
     /// <summary>Where each yes is on the screen. One that was somewhere else a moment ago waits again before it works.</summary>

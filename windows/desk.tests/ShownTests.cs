@@ -41,11 +41,22 @@ public class ShownTests : Real
     }
     private static void Dress(bool isDark) { Look.Fixed = isDark; Look.Follow(); Application.Current.ThemeMode = isDark ? ThemeMode.Dark : ThemeMode.Light; }
     /// <summary>What is on the screen there, with a little around it.</summary>
-    private static async Task Shot(string name, Window w)
+    private async Task Shot(string name, Window w)
     {
         await Task.Delay(400);
         var f = Win.Frame(Win.H(new WindowInteropHelper(w).Handle));
+        // All of it is drawn: along its right edge there is only its ground, which is hardly clear.
+        bool isDrawn()
+        {
+            var strip = new FormatConvertedBitmap(Pictures.Screen(new(f.Right - 12, f.Y, 1, f.Height)), PixelFormats.Bgra32, null, 0);
+            var p = new byte[strip.PixelHeight * 4];
+            strip.CopyPixels(p, 4, 0);
+            var c = Look.Ground.Color;
+            return p.Chunk(4).Count(x => Math.Abs(x[0] - c.B) < 40 && Math.Abs(x[1] - c.G) < 40 && Math.Abs(x[2] - c.R) < 40) > strip.PixelHeight * 0.6;
+        }
+        var isThere = await Until(() => Task.FromResult(isDrawn()));
         Shots.Screen(name, new(f.X - 24, f.Y - 24, f.Width + 48, f.Height + 48));
+        Expect(isThere, $"{name} shows something else there");
     }
     private static readonly Card ask = new(CardKind.Ask, "OK to go on?", "Send the message “See you at nine” to the hiking club?", "Allow click [12 button “Send”] on mail.example.") { Buttons = [new("Allow", new(Tap.Yes, 1), true), new("Don’t allow", new(Tap.No, 1))] },
         good = new(CardKind.Good, "find out what a pen costs at shop.example", "The cheapest pen is 5 dollars.") { Buttons = [new("Copy", new(Tap.Copy, 2)), new("Open page", new(Tap.Page, 2)), new("", new(Tap.Dismiss, 2))] },
@@ -154,7 +165,7 @@ public class ShownTests : Real
         guard.Listen(true);
         var before = new Window { Title = "Before", Width = 300, Height = 200, Left = 20, Top = 500 };
         before.Show();
-        before.Activate();
+        await Win.ComeForward(Win.H(new WindowInteropHelper(before).Handle));
         foreach (var isDark in new[] { true, false })
         {
             Dress(isDark);
@@ -227,6 +238,7 @@ public class ShownTests : Real
                 w.Open(Section.Access);
                 w.UpdateLayout();
                 await ClickOn(The(w, "Ask each time"));
+                Expect(await Until(() => Task.FromResult(PresentationSource.CurrentSources.OfType<HwndSource>().Any(x => x.RootVisual is FrameworkElement { IsVisible: true } r && r.GetType().Name == "PopupRoot"))), $"no list, {Win.Title(Win.Front)}");
                 await Shot($"window-list-{look}.png", w);
                 await Send.Press("down", 0, () => { });
                 await Send.Press("enter", 0, () => { });

@@ -17,5 +17,5 @@ foreach ($n in 'SkipTermsOfUse', 'DontCheckDefaultBrowser', 'DisableTelemetry', 
 foreach ($n in 'OverrideFirstRunPage', 'OverridePostUpdatePage') { Set-ItemProperty $firefox $n '' }
 Set-ItemProperty "$firefox\UserMessaging" SkipOnboarding 1 -Type DWord
 Set-ItemProperty "$firefox\Certificates" ImportEnterpriseRoots 1 -Type DWord
-# A machine that has just been set up shows a page about privacy over everything.
-Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# A machine that has just been set up shows a page about privacy over everything, or the Start menu.
+Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

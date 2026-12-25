@@ -4,6 +4,14 @@ using Understudy.Windows;
 
 namespace Understudy.Tests;
 
+/// <summary>Every test here is one of these. They use the mouse, the keyboard, the volume and the browsers of the PC they run on, so on somebody's own PC they only run when that is really wanted: with UNDERSTUDY_SCREEN_TESTS=1.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public class FactAttribute : Xunit.FactAttribute
+{
+    internal static string? No { get; } = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" || Environment.GetEnvironmentVariable("UNDERSTUDY_SCREEN_TESTS") == "1" ? null : "It takes over the mouse, the keyboard and the browsers of this PC. To let it: UNDERSTUDY_SCREEN_TESTS=1";
+    public FactAttribute() => Skip = No;
+}
+
 /// <summary>Tests with real windows. They take the mouse and the keyboard, one after the other.</summary>
 public abstract class Real : Checks
 {

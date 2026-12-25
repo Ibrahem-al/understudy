@@ -376,5 +376,17 @@ internal sealed class PageReach(Frame frame, TabId tab, Pass pass) : Reach(frame
             return null;
         });
     }
+    /// <summary>In Edge and Chrome a page isn't told when a text with formats in it is set this way, so it would send or keep the old one. There it says no, and the text is typed. Such a text can be read
+    /// part by part, and a plain field has no parts.</summary>
+    public override async Task<bool> Write(Node n, string text)
+    {
+        if (frame.Maker.Kind == "MozillaWindowClass") return await base.Write(n, text);
+        async Task<bool> hasParts() { try { return await Eyes.Do(() => Eyes.Inside(Eyes.Few(E(n))).Any()); } catch (Eyes.Gone) { return false; } }
+        if (await hasParts()) return false;
+        if (!await base.Write(n, text)) return false;
+        // An empty one looks like a plain field until something is in it.
+        for (var end = Awake.Now + 0.4; text != "" && Awake.Now < end; await Task.Delay(30)) if (await hasParts()) return false;
+        return true;
+    }
     public override async Task<bool> ComeForward() => await Bring(frame.Window) && await Seen() != null;
 }

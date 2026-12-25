@@ -46,6 +46,16 @@ public sealed class ReadingTests : Checks
         Expect(about(2).Contains("Delete prod-app?") && !about(2).Contains("a.txt"), about(2));
         Expect(r.About(new("click", id: all[2]), "", null) is { IsInDialog: true, Name: "Go on" });
     }
+    /// <summary>A post or a card can often be pressed as a whole, and one reads it all the same.</summary>
+    [Fact] public void WhatCanBePressedIsStillRead()
+    {
+        static Node card(string key, params Node[] inside) => new Node { Key = key, Type = Node.Group, Can = Can.Press, Rect = new(0, y + 22, 1000, 60) }.Add(inside);
+        var (_, v) = Read(Doc(card("long", N(Node.Text, string.Join(' ', Enumerable.Repeat("The museum opens at nine.", 6))), N(Node.Text, "It closes at six.")), card("short", N(Node.Text, "Tickets"), N(Node.Text, "from 5 dollars"))));
+        Expect(v.Text.Contains("[1 clickable]") && v.Text.Contains("It closes at six.") && v.Text.Contains("[2 clickable \"Tickets from 5 dollars\"]"), v.Text);
+        // A choice that says in two ways that it is made.
+        (_, v) = Read(Doc(new Node { Key = "r", Type = Node.Radio, Name = "Large", IsOn = true, IsSelected = true, Can = Can.Toggle | Can.Select, Rect = new(0, 20, 20, 20) }));
+        Expect(v.Text.Contains("radio \"Large\" (on)]"), v.Text);
+    }
     /// <summary>Only what is different is told again, as long as that is clear.</summary>
     [Fact] public void WhatHasChanged()
     {

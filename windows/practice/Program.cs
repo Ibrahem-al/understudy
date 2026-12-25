@@ -57,7 +57,9 @@ internal sealed class Main : Window
         name.KeyDown += (_, e) => { if (e.Key == Key.Return) Say($"sent {name.Text}"); };
         var password = Named(new PasswordBox(), "Password", "password");
         var agree = new CheckBox { Content = "Agree" };
-        agree.Click += (_, _) => Say($"agree {agree.IsChecked}");
+        // Not Click: pressed through UI Automation, a checkbox of WPF changes without one.
+        agree.Checked += (_, _) => Say($"agree {agree.IsChecked}");
+        agree.Unchecked += (_, _) => Say($"agree {agree.IsChecked}");
         var colour = Named(new ComboBox(), "Colour", "colour");
         foreach (var c in new[] { "Red", "Green", "Blue" }) colour.Items.Add(c);
         colour.SelectedIndex = 0;

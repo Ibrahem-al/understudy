@@ -264,7 +264,8 @@ public sealed class Reading(bool isPage)
             if (isRow) rows++;
             if (Role(n) is { } role)
             {
-                var inner = role != "field" && role != "select" && HasControls(n);
+                // Something large that can be pressed as a whole, such as a post, is read like the rest of the page.
+                var inner = role != "field" && role != "select" && HasControls(n) || role == "clickable" && n.Children.Count > 0 && Label(n).Length > 90;
                 var label = inner || role == "row" ? "" : Label(n);
                 var i = IdOf(n);
                 v.Items.Add(new(i, Place(r), label != "" || inner || role == "row"));
@@ -298,7 +299,7 @@ public sealed class Reading(bool isPage)
         }
         if (role == "slider" && !string.IsNullOrEmpty(n.Value)) o += $" = {n.Value}";
         if (n.IsOn is { } on) o += on ? " (on)" : " (off)"; else if (role is "checkbox" or "switch") o += " (off)";
-        if (n.IsSelected) o += role == "radio" ? " (on)" : " (selected)"; else if (role == "radio" && n.IsOn == null) o += " (off)";
+        if (n.IsSelected && !(role == "radio" && n.IsOn != null)) o += role == "radio" ? " (on)" : " (selected)"; else if (role == "radio" && n.IsOn == null) o += " (off)";
         if (n.IsOpen == true) o += " (expanded)";
         if (!n.IsEnabled) o += " (disabled)";
         if (label == "" && role is not ("field" or "select" or "checkbox" or "radio")) o += $" (no label, at {(int)n.Rect.MidX},{(int)n.Rect.MidY})";

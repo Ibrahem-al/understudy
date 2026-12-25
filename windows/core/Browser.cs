@@ -414,6 +414,14 @@ public sealed class BrowserSurface : ISurface, IBefore
             var m = options().FirstOrDefault(o => bare(o) == want) ?? options().FirstOrDefault(o => bare(o).StartsWith(want, StringComparison.Ordinal));
             var isDone = m != null && (await page.Select(m) || await page.Press(m));
             if (isOpened) await page.Open(n, false);
+            // Firefox shows the list in a window that nobody can read. Closed, the letters that are typed choose in it.
+            if (m == null && want != "" && options().Count == 0 && await page.Focus(n) && await Astray(n, i) is null)
+            {
+                var typed = Rx.Replace(text, @"\s+", " ", false).Trim();
+                await page.Type(typed);
+                for (var k = 0; k < 12; k++) { await Look(); if (reading.Same(n) is not { } now || Same(now.Value, text)) return null; await Task.Delay(40); }
+                return $"its options can't be read. After typing \"{typed.Cut(80)}\" [{i}] shows \"{(reading.Same(n)?.Value ?? "").Cut(200)}\"";
+            }
             return m == null ? $"no option \"{text}\". Options: {string.Join(", ", options().Select(reading.Label).Take(80))}" : isDone ? null : $"\"{text}\" can't be chosen in [{i}]";
         }
         if (role != "field") return $"[{i}] is not a field; click it instead";
@@ -424,7 +432,13 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (!await page.Focus(n) || await Astray(n, i) is not null) return $"[{i}] can't be set; click it and use type";
             await page.Key("ctrl+a", 0.03);
             if (await Astray(n, i) is { } no) return no;
-            await page.Type(text);
+            if (text == "") await page.Key("delete", 0.03);
+            // In many editors Enter alone sends what is written, and nobody was asked about that.
+            foreach (var (l, part) in text.ReplaceLineEndings("\n").Split('\n').Index())
+            {
+                if (l > 0) await page.Key("shift+return", 0.03);
+                if (part != "") await page.Type(part);
+            }
         }
         for (var k = 0; k < 8; k++) { await Look(); if (reading.Same(n) is not { } now || Same(now.Value, text)) return null; await Task.Delay(40); }
         return $"[{i}] now shows \"{(reading.Same(n)?.Value ?? "").Cut(200)}\"";

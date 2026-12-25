@@ -253,6 +253,23 @@ public sealed class GettingInTests : BrowserTests
         Expect(note.Values.Values.SequenceEqual(["hello"]));
         Expect(!(await s.Do([new("key", "tab")], 1)).Failed && asked.Count == 1);
     });
+    /// <summary>What can only be filled in with keys, as they would do it.</summary>
+    [Fact] public void WhatOnlyTakesKeys() => Loop.Run(async () =>
+    {
+        var s = Begin(Of(), "write on pad.example what I tell you");
+        await s.Open("https://pad.example/");
+        browser.Put(browser.Last, "https://pad.example/", "<page title='Pad'><select id='c' label='Colour' options='Red,Green,Blue'/><input id='t' keys='1' label='Letter'/></page>");
+        var page = await s.Look();
+        int colour = Find(page.Text, "Colour"), letter = Find(page.Text, "Letter");
+        var r = await s.Do([new("set", "Blue", colour)]);
+        Expect(!r.Failed && browser.Last.Values.Values.SequenceEqual(["Blue"]), r.Text);
+        r = await s.Do([new("set", "Violet", colour)]);
+        Expect(r.Text.Contains("shows \"Blue\""), r.Text);
+        browser.Typed.Clear();
+        // Enter alone would send it in many chats.
+        await s.Do([new("set", "Dear all\nhello", letter)]);
+        Expect(browser.Typed.SequenceEqual(["ctrl+a", "“Dear all”", "shift+return", "“hello”"]), string.Join(' ', browser.Typed));
+    });
     /// <summary>Their mail and messages take their word for it. The rest of the same site doesn't.</summary>
     [Fact] public void OnlyMessagesTheyMean() => Loop.Run(async () =>
     {

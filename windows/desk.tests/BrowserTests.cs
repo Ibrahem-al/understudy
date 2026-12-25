@@ -49,6 +49,7 @@ public class BrowserTests : Real
         Expect(await web.Click("Button in the frame") is var inner && inner == null, inner);
         Expect(await web.Says("Pressed in the frame"), await web.Text());
         Expect(await web.Click("More") is null);
+        Expect(await web.Says("menuitem \"Rename\""), await web.Text());
         Expect(await web.Click("Rename", "menuitem") is var renamed && renamed == null, renamed);
         Expect(await web.Says("renamed"), await web.Text());
         var secret = await web.Do("do", "type", "id", await web.Id("Password", "field"), "text", "x");
@@ -60,7 +61,7 @@ public class BrowserTests : Real
         Expect(await web.Click("A card", "clickable") is var card && card == null, card);
         Expect(await web.Says("card"), await web.Text());
         Expect(await web.Do("do", "scroll", "text", "end") is var end && end == null, end);
-        Expect((await web.Text()).Contains("The end of the page"));
+        Expect(await web.Says("The end of the page"), await web.Text());
         for (var k = 0; k < 6 && !(await web.Text()).Contains("Ask first"); k++) await web.Do("do", "scroll", "text", "up");
         // A question of the page.
         Expect(await web.Click("Ask first") is var ask && ask == null, ask);

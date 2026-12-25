@@ -14,7 +14,7 @@ public sealed class PageTests : Checks
     [Fact] public void TheTasks() => Loop.Run(async () =>
     {
         var e = Of();
-        Expect(e.Home() is { Title: "Nothing is going on", Act: null } h && !Rows(h).Any() && h.None != "");
+        Expect(e.Home() is { Title: "Nothing is going on", Act: null } h && !Rows(h).Any() && h.None.StartsWith("Press Ctrl+Alt+Space and type"));
         var id = e.Typed("when does the train leave?");
         Expect(e.Home() is var now && now.Title == "Nothing needs you" && now.Parts[0].Rows.Single() is { Mark: Mark.Working } r && r.Acts.Select(a => a.Title).SequenceEqual(["Pause", "Stop"]), string.Join('|', Rows(now)));
         Expect(e.Press(The(now, $"task {id}").Acts[0]) && The(e.Home(), $"task {id}") is { Mark: Mark.Paused, Acts: [{ Title: "Go on", IsYes: true }, _] });

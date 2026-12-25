@@ -75,7 +75,7 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
         if (isOpen) p.Expand(); else p.Collapse();
         return true;
     });
-    public Task<bool> Write(Node n, string text) => Do(() =>
+    public virtual Task<bool> Write(Node n, string text) => Do(() =>
     {
         // Windows's own fields want both signs for a new line. A page has only one.
         if (Has<IUIAutomationValuePattern>(E(n), P.UIA_ValuePatternId) is not { } p || p.CurrentIsReadOnly) return false;

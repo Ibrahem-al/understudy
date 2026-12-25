@@ -121,8 +121,16 @@ internal sealed class Eyes
 
     private const int most = 30_000;
     /// <summary>As the rest of the program knows it, with everything that came along.</summary>
-    internal static Node Node(IUIAutomationElement e, bool isPage, bool isDialog = false) { var left = most; return Node(e, isPage, isDialog, 0, ref left); }
-    private static Node Node(IUIAutomationElement e, bool isPage, bool isDialog, int depth, ref int left)
+    internal static Node Node(IUIAutomationElement e, bool isPage, bool isDialog = false)
+    {
+        var left = most;
+        // In Firefox everything that lies in something with an answer to a click says that it can be pressed.
+        var tells = true;
+        if (isPage) try { tells = e.CurrentFrameworkId.ToString() != "Gecko"; } catch (COMException) { }
+        return Node(e, isPage, isDialog, 0, tells ? null : false, ref left);
+    }
+    /// <param name="isIn">In Firefox: whether it lies in something that can be pressed.</param>
+    private static Node Node(IUIAutomationElement e, bool isPage, bool isDialog, int depth, bool? isIn, ref int left)
     {
         left--;
         var type = Number(e, Id.UIA_ControlTypePropertyId);
@@ -147,7 +155,8 @@ internal sealed class Eyes
         var can = Can.None;
         // In Firefox the words around a field can be pressed as well, which only leads into the field.
         var isWords = isPage && type == Understudy.Node.Group && Text(e, Id.UIA_AriaRolePropertyId) == "" && Inside(e).Any(c => Number(c, Id.UIA_ControlTypePropertyId) is Understudy.Node.Edit or Understudy.Node.ComboBox or Understudy.Node.CheckBox or Understudy.Node.Radio or Understudy.Node.Slider or Understudy.Node.Spinner);
-        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) && !isWords || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
+        var isEcho = isIn == true && type is Understudy.Node.Text or Understudy.Node.Group or Understudy.Node.Image or Understudy.Node.Pane or Understudy.Node.Custom or Understudy.Node.ListItem or Understudy.Node.List or Understudy.Node.Table or Understudy.Node.DataItem;
+        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) && !isWords && !isEcho || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
         if (hasToggle) can |= Can.Toggle;
         if (hasSelection) can |= Can.Select;
         var state = canOpen ? Number(e, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId) : 3;
@@ -164,7 +173,7 @@ internal sealed class Eyes
             IsPassword = isPassword, IsReadOnly = hasValue && isReadOnly, IsOn = toggle switch { 1 => true, 0 or 2 => false, _ => null }, IsOpen = state switch { 0 => false, 1 or 2 => true, _ => null }, Can = can, Handle = e,
             IsDialog = isDialog || Flag(e, Id.UIA_IsDialogPropertyId) || type == Understudy.Node.Window && depth > 0 && (Flag(e, Id.UIA_WindowIsModalPropertyId) || Text(e, Id.UIA_ClassNamePropertyId) == "#32770"),
         };
-        if (depth < 120) foreach (var c in Inside(e)) { if (left <= 0) break; n.Add(Node(c, isPage, false, depth + 1, ref left)); }
+        if (depth < 120) foreach (var c in Inside(e)) { if (left <= 0) break; n.Add(Node(c, isPage, false, depth + 1, isIn == null ? null : isIn == true || can.HasFlag(Can.Press), ref left)); }
         return n;
     }
     private static string? Chosen(IUIAutomationElement e)

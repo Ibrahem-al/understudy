@@ -29,7 +29,7 @@ $Target = if ($env:UNDERSTUDY_APPS) { Join-Path $env:UNDERSTUDY_APPS 'Understudy
 $Data = if ($env:UNDERSTUDY_HOME) { $env:UNDERSTUDY_HOME } else { Join-Path $Local 'Understudy' }
 $Program = Join-Path $Target 'understudy.exe'
 $App = Join-Path $Target 'app\UnderstudyApp.exe'
-$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Understudy.lnk'
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs', 'DoNotVerify')) 'Understudy.lnk'
 $Out = Join-Path $Here 'publish'
 $Log = Join-Path $Out 'setup.log'
 $OwnSdk = Join-Path $Here '.dotnet'
@@ -243,7 +243,7 @@ function Install-All {
     if ($IsTest) { return } # a test copy isn't started, and is in no menu
     & $Program shortcut
     $path = Get-UserPath
-    if (-not (Test-InPath)) { Set-UserPath ((@($path.TrimEnd(';'), $Target) | Where-Object { $_ }) -join ';') }
+    if (-not (Test-InPath)) { Set-UserPath $(if (-not $path) { $Target } elseif ($path.EndsWith(';')) { "$path$Target;" } else { "$path;$Target" }) }
     $other = Get-Command understudy -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($other -and $other.Path -ne $Program) { Write-Host "Another program is called understudy too, and comes first in the PATH: $($other.Path)" }
     & $Program start
@@ -282,11 +282,15 @@ function Uninstall-All {
         if ($all -and (Test-Ours $Program)) {
             if (Test-Program has-key) { if (Test-Program forget-key) { Write-Host '  the API key in the Windows Credential Manager' } else { Write-Host '  could not remove the API key from the Windows Credential Manager ("Understudy: Anthropic API key")' } }
         }
-        elseif ($all) { Write-Host '  not looked for: the API key. If you gave it one, take "Understudy: Anthropic API key" out of the Windows Credential Manager' }
+        elseif ($all) {
+            # Without the program, Windows's own command does it.
+            $null = & (Join-Path $env:SystemRoot 'System32\cmdkey.exe') '/delete:Understudy: Anthropic API key'
+            if ($LASTEXITCODE -eq 0) { Write-Host '  the API key in the Windows Credential Manager' }
+        }
         Remove-Things 'its entry in the Start menu' @($Shortcut)
         $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
         if ($run) { try { if ($run.GetValue('Understudy')) { $run.DeleteValue('Understudy', $false); Write-Host '  the start when you sign in' } } finally { $run.Dispose() } }
-        if (Test-InPath) { Set-UserPath (@((Get-UserPath) -split ';' | Where-Object { $_ -and -not (Test-Entry $_) }) -join ';'); Write-Host '  the command from your PATH' }
+        if (Test-InPath) { Set-UserPath (@((Get-UserPath) -split ';' | Where-Object { -not (Test-Entry $_) }) -join ';'); Write-Host '  the command from your PATH' }
     }
     if ([IO.Directory]::Exists($Target)) {
         if (Test-There $Program) { Move-Away $Program }

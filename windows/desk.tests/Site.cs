@@ -20,6 +20,7 @@ internal static class Site
         return s.Certificates.FirstOrDefault(c => c.FriendlyName == "Understudy practice site");
     }
     public static bool IsThere => certificate != null;
+    internal static string? Missing => IsThere ? null : "the practice site isn't set up on this machine (site.ps1)";
     private static readonly Lazy<Task> running = new(Start);
     public static Task Run() => running.Value;
     /// <summary>What was asked for, without pictures.</summary>
@@ -90,8 +91,8 @@ internal static class Site
 }
 
 /// <summary>Only where the practice site can be reached.</summary>
-public sealed class WebFactAttribute : FactAttribute { public WebFactAttribute() { if (!Site.IsThere) Skip = "the practice site isn't set up on this machine (site.ps1)"; } }
-public sealed class WebTheoryAttribute : TheoryAttribute { public WebTheoryAttribute() { if (!Site.IsThere) Skip = "the practice site isn't set up on this machine (site.ps1)"; } }
+public sealed class WebFactAttribute : FactAttribute { public WebFactAttribute() => Skip = No ?? Site.Missing; }
+public sealed class WebTheoryAttribute : TheoryAttribute { public WebTheoryAttribute() => Skip = FactAttribute.No ?? Site.Missing; }
 
 /// <summary>A web page as a task sees it.</summary>
 internal sealed class Web(ISurface s)
@@ -101,7 +102,9 @@ internal sealed class Web(ISurface s)
     public async Task<int> Id(string name, string role = "[a-z ]+")
     {
         var text = await Text();
-        var m = Rx.Make($@"\[(\d+) {role} ""{System.Text.RegularExpressions.Regex.Escape(name)}").Match(text);
+        var n = System.Text.RegularExpressions.Regex.Escape(name);
+        // Hidden pages have the words where the page has them, before a field and behind a checkbox.
+        var m = new[] { $@"\[(\d+) {role} ""{n}", $@"{n}:? \[(\d+) {role}\b", $@"\[(\d+) {role} \(o(?:n|ff)\)\] {n}" }.Select(p => Rx.Make(p).Match(text)).FirstOrDefault(m => m.Success, System.Text.RegularExpressions.Match.Empty);
         return m.Success ? int.Parse(m.Groups[1].Value) : throw new Failure($"no {role} {name} in\n{text}");
     }
     public async Task<string?> Do(params object[] act)

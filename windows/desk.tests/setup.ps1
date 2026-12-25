@@ -29,7 +29,7 @@ if ($IsBare) {
 $target = if ($IsBare) { Join-Path $env:UNDERSTUDY_APPS 'Understudy' } else { Join-Path $local 'Programs\Understudy' }
 $data = if ($IsBare) { $env:UNDERSTUDY_HOME } else { Join-Path $local 'Understudy' }
 $program = Join-Path $target 'understudy.exe'
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Understudy.lnk'
+$link = Join-Path ([Environment]::GetFolderPath('Programs', 'DoNotVerify')) 'Understudy.lnk'
 function Get-RawPath { (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
 
 function Setup([int]$wanted, [string[]]$switches) {
@@ -111,9 +111,12 @@ Expect ((Ask '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ta
 
 Setup 0 '-Agents', '-Remove'; Has '^ok +Codex +taken out$'
 foreach ($f in $settings.Keys) { Expect ([IO.File]::ReadAllText((Join-Path $env:USERPROFILE $f)) -eq $settings[$f]) "$f isn't as it was" }
+if (-not $IsBare) { cmdkey '/generic:Understudy: Anthropic API key' /user:x /pass:a-test | Out-Null }
 Setup 0 '-Uninstall'; Has '^Removed:'; Has 'your PATH|test|what was built'
 Expect (Test-Path -LiteralPath (Join-Path $data 'tasks.json')) 'their tasks are gone, and nobody said so'
+if (-not $IsBare) { Expect ("$(cmdkey /list)" -match 'Anthropic') 'their key is gone, and nobody said so' }
 Setup 0 '-Uninstall', '-Everything'
+if (-not $IsBare) { Has '^  the API key'; Expect ("$(cmdkey /list)" -notmatch 'Anthropic') 'the key is still there' }
 $agent.StandardInput.Close()
 [void]$agent.WaitForExit(10000)
 foreach ($x in $target, $data, (Join-Path $repo 'windows/publish'), (Join-Path $repo 'windows/.dotnet'), (Join-Path $repo 'windows/core/obj')) { Expect (-not (Test-Path -LiteralPath $x)) "$x is still there: $(Get-ChildItem -LiteralPath $x -Recurse -Name -ErrorAction SilentlyContinue | Select-Object -First 10)" }

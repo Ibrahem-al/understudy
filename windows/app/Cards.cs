@@ -21,7 +21,8 @@ internal static class CardView
         if (b.IsYes) k.Hold();
         return k;
     }
-    public static FrameworkElement Of(Card c, int lines, Action<Tag> press, int steps = 0) => c.IsQuiet ? Quiet(c, true, press, steps) : c.IsWide ? Wide(c, lines, press) : Row(c, press);
+    /// <param name="isWide">There are questions or results beside it, so its edges are where theirs are.</param>
+    public static FrameworkElement Of(Card c, int lines, Action<Tag> press, int steps = 0, bool isWide = true) => c.IsQuiet ? Quiet(c, true, press, steps) : c.IsWide ? Wide(c, lines, press) : Row(c, isWide, press);
 
     public static string Many(Card c) => c.Kind switch { CardKind.Waits => c.Count == 1 ? "A question waits for you" : $"{c.Count} questions wait for you", CardKind.Held => c.Count == 1 ? "1 task is paused" : $"{c.Count} tasks are paused", _ => c.Count == 1 ? "1 task goes on" : $"{c.Count} tasks go on" };
     /// <summary>A ring and a number. A click shows the tasks, or what was folded.</summary>
@@ -30,14 +31,14 @@ internal static class CardView
         FrameworkElement mark = c.Kind switch { CardKind.Waits => Look.Icon(Look.Sign.Needs, 14, Look.Amber), CardKind.Held => Look.Icon(Look.Sign.Pause, 12, Look.Grey), _ => new Ring(isFoot ? 14 : 13, steps) };
         var words = Look.Label(isFoot ? Many(c) : $"{c.Count}", 13, isFoot ? FontWeights.Medium : FontWeights.Bold, c.Kind == CardKind.Waits ? Look.Amber : isFoot ? Look.Grey : Look.Text);
         var row = Look.Row(8, mark, words);
-        (row.Margin, row.HorizontalAlignment) = (isFoot ? new(Look.Edge - 2, 7, Look.Edge, 9) : new(14, 5, 14, 6), isFoot ? HorizontalAlignment.Left : HorizontalAlignment.Center);
+        (row.Margin, row.HorizontalAlignment) = (isFoot ? new(Look.Edge - 1, 9, Look.Edge, 11) : new(14, 5, 14, 6), isFoot ? HorizontalAlignment.Left : HorizontalAlignment.Center);
         var p = new Plate(row, () => press(new(Tap.Unfold)));
         var about = $"{c.Title}{(c.Text == "" ? "" : $": {c.Text}")}";
         p.ToolTip = about.Cut(300);
         return p.Named(c.Kind == CardKind.Waits ? $"{Many(c)}. {c.Text}" : $"{Many(c)}. {about}", c.Kind == CardKind.Waits ? "Shows it" : "Shows the tasks");
     }
     /// <summary>One line: the user's screen, or work that is paused.</summary>
-    private static FrameworkElement Row(Card c, Action<Tag> press)
+    private static FrameworkElement Row(Card c, bool isWide, Action<Tag> press)
     {
         var mark = c.Kind == CardKind.Screen ? Look.Icon(Look.Sign.Cursor, 15, Look.Blue) : Look.Icon(Look.Sign.Pause, 13, Look.Grey);
         var text = c.Text == "" ? null : Look.Label(c.Text, 13, color: Look.Grey);
@@ -48,7 +49,7 @@ internal static class CardView
         left.Margin = new(0, 0, 8, 0);
         words.Children.Insert(0, left);
         var all = Look.Between(words, 8, [c.Detail == "" ? null : Look.Label(c.Detail, 13, color: Look.Grey), .. c.Buttons.Select(b => Button(b, press, 28))]);
-        (all.Margin, all.MaxWidth, all.Height) = (new(18, 8, 9, 8), Look.Wide - 27, 30);
+        (all.Margin, all.MaxWidth, all.Height) = (isWide ? new(Look.Edge - 1, 9, Look.Edge, 9) : new(18, 8, 9, 8), Look.Wide - 27, 30);
         return Grouped(all, c);
     }
     /// <summary>A question or a result.</summary>

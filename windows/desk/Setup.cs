@@ -82,7 +82,7 @@ public static class Setup
     }
 
     /// <summary>Understudy in the Start menu. It opens the window, not only the sign beside the clock.</summary>
-    public static string Shortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), $"{Home.Name}.lnk");
+    public static string Shortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs, Environment.SpecialFolderOption.DoNotVerify), $"{Home.Name}.lnk");
     public static void MakeShortcut(string? at = null)
     {
         at ??= Shortcut;

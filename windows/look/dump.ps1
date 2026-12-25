@@ -56,6 +56,7 @@ foreach ($n in $browsers.Keys) {
     Start-Process $exe ($first + $page); Start-Sleep 12
     Look $n @('--file', "$n.exe", '--page')
     Picture $n
+    Look "$n-list" @('--file', "$n.exe", '--page', '--open', 'Colour')
     # A second tab, and a page that asks something.
     Start-Process $exe ($page + '?confirm'); Start-Sleep 5
     Look "$n-confirm" @('--file', "$n.exe", '--page')

@@ -146,6 +146,9 @@ internal static class Win
             if (isThere()) return true;
             if (Awake.Now > end) return false;
             if (PInvoke.SetForegroundWindow(h) && isThere()) return true;
+            // Windows only lets the program change what is in front that the last input came from.
+            Send.Nothing();
+            if (PInvoke.SetForegroundWindow(h) && isThere()) return true;
             uint mine = PInvoke.GetCurrentThreadId(), other = Front is var f && !f.IsNull ? Thread(f) : 0;
             if (other == 0 || other == mine || IsAbove(Pid(Front))) continue;
             PInvoke.AttachThreadInput(mine, other, true);

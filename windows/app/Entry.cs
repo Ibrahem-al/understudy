@@ -210,13 +210,13 @@ internal sealed class Entry : Floating
             Add(null);
             Update();
             Place(on, on.Work.Y + 8 * on.Scale);
-            Show();
+            Appear();
             Place(on, on.Work.Y + 8 * on.Scale);
             Opened();
         }
         isLending = false;
         // Whoever has just pressed the shortcut or the sign beside the clock may bring a window to the front, and that is us.
-        PInvoke.SetForegroundWindow(Handle);
+        if (!PInvoke.SetForegroundWindow(Handle) || Win.Front != Handle) Win.ComeForward(Handle, 0.5).Go();
         Activate();
         typing.Focus();
         Keyboard.Focus(typing);

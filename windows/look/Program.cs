@@ -9,6 +9,7 @@ using Windows.Win32.UI.Accessibility;
 // look "part of a title"    everything in the first window with that title
 // look --file x.exe         everything in all windows of that program
 // ... --page                a page is told from a window by where its address is, and what the browser says of its state comes along
+// ... --open "name"      opens the list with this name first, and shows all that is in it then, also what is not meant for screen readers
 // look --apps               the programs in the Start menu, and what the rules say about each
 Console.OutputEncoding = new UTF8Encoding(false);
 static string line(Node n) => string.Join(' ', new[]
@@ -30,6 +31,9 @@ if (args is ["--apps"])
 }
 var isPage = args.Contains("--page");
 args = [.. args.Where(a => a != "--page")];
+var o = Array.IndexOf(args, "--open");
+var open = o >= 0 ? args[o + 1] : null;
+if (open != null) args = [.. args.Where((_, k) => k != o && k != o + 1)];
 var all = Win.All();
 if (args.Length == 0) { foreach (var h in all) Console.WriteLine($"{Win.N(h):X} {Win.Class(h)} {Words.Quote(Win.Title(h))} {Win.Program(Win.Real(h))} {Win.Frame(h)}{(Win.IsProper(h) ? "" : " (no window of an app)")}{(Win.IsMinimised(h) ? " minimised" : "")}"); return; }
 var some = args is ["--file", var f] ? all.Where(h => (Win.File(Win.Real(h)) ?? "").EndsWith(f, StringComparison.OrdinalIgnoreCase)).ToList() : [.. all.Where(h => Win.Title(h).Contains(args[0], StringComparison.OrdinalIgnoreCase)).Take(1)];
@@ -41,6 +45,24 @@ foreach (var h in some)
     await Eyes.Shared.Do(() => Eyes.Shared.Whole(h));
     await Task.Delay(1500);
     print(await Eyes.Shared.Do(() => Eyes.Node(Eyes.Shared.Whole(h), isPage)), 0);
+    if (open != null) Console.WriteLine(await Eyes.Shared.Do(() =>
+    {
+        if (Eyes.Node(Eyes.Shared.Whole(h), isPage).All().FirstOrDefault(n => n.Type == Node.ComboBox && n.Name == open) is not { Handle: IUIAutomationElement e }) return $"no list {open}";
+        if (Reach.Has<IUIAutomationExpandCollapsePattern>(e, UIA_PATTERN_ID.UIA_ExpandCollapsePatternId) is not { } p) return "it doesn't open";
+        p.Expand();
+        Thread.Sleep(1500);
+        var all = new StringBuilder($"^^^ {open} is {p.CurrentExpandCollapseState} now\n");
+        var walker = ((IUIAutomation)new CUIAutomation8()).RawViewWalker;
+        void walk(IUIAutomationElement x, int depth)
+        {
+            all.AppendLine($"{new string(' ', depth * 2)}{x.CurrentControlType} {Words.Quote(x.CurrentName.ToString())} aria={x.CurrentAriaRole} control={x.CurrentIsControlElement} off={x.CurrentIsOffscreen} select={Reach.Has<IUIAutomationSelectionItemPattern>(x, UIA_PATTERN_ID.UIA_SelectionItemPatternId) != null}");
+            for (var c = walker.GetFirstChildElement(x); c != null && depth < 6; c = walker.GetNextSiblingElement(c)) walk(c, depth + 1);
+        }
+        walk(e, 0);
+        foreach (var w in Win.All().Where(w => Win.Pid(w) == Win.Pid(h))) all.AppendLine($"{Win.N(w):X} {Win.Class(w)} {Words.Quote(Win.Title(w))} {Win.Frame(w)}");
+        p.Collapse();
+        return all.ToString();
+    }));
     if (!isPage) continue;
     // The page has a window of its own in some browsers.
     List<HWND> inner = [];

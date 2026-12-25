@@ -48,6 +48,7 @@ WindowFromPoint
 SendInput
 SetCursorPos
 GetCursorPos
+InvalidateRect
 GetSystemMetrics
 SetWindowsHookEx
 CallNextHookEx

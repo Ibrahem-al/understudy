@@ -125,6 +125,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
                     case "a": into.Add(made(Node.Link, Can.Press, url: new Uri(new Uri(p.Address), at("href")!).AbsoluteUri)); return;
                     case "button": into.Add(made(Node.Button, Can.Press)); return;
                     case "input": into.Add(made(Node.Edit, Can.Write, value: p.Values.GetValueOrDefault(key, ""), secret: at("type") == "password")); return;
+                    // Its list can't be read, as in Firefox.
+                    case "select": into.Add(made(Node.ComboBox, Can.Open, value: p.Values.GetValueOrDefault(key, at("options")!.Split(',')[0]))); return;
                     case "textarea": into.Add(made(Node.Edit, Can.Write, value: p.Values.GetValueOrDefault(key, ""), height: 200)); return;
                     case "h1": { var h = new Node { Key = key, Type = Node.Text, Aria = "heading", Name = name, Rect = Next(false) }; into.Add(new Node { Key = key + "g", Type = Node.Group, Aria = "heading", Rect = h.Rect }.Add(new Node { Key = key, Type = Node.Text, Name = name, Rect = h.Rect })); return; }
                     default:
@@ -162,7 +164,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         }
         public Task<bool> Select(Node n) => Task.FromResult(false);
         public Task<bool> Open(Node n, bool isOpen) => Task.FromResult(false);
-        public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write)) return Task.FromResult(false); P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
+        public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write) || (n.Handle as XElement)?.Attribute("keys") != null) return Task.FromResult(false); P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
         public Task<bool> Focus(Node n) { P.Keyboard = n.Key; return Task.FromResult(true); }
         public Task<bool> Raise(Node window) => Task.FromResult(false);
         public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Task.FromResult(true);
@@ -175,7 +177,14 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         public Task Drag(double x, double y, double toX, double toY, bool isRight, double seconds) { Ask(); return Task.CompletedTask; }
         public Task Wheel(double x, double y, bool isUp) { Ask(); return Task.CompletedTask; }
         public Task Key(string key, double hold) { Ask(); b.Typed.Add(key); return Task.CompletedTask; }
-        public Task Type(string text) { Ask(); b.Typed.Add($"“{text}”"); if (P.Keyboard is { } k) P.Values[k] = P.Values.GetValueOrDefault(k, "") + text; return Task.CompletedTask; }
+        public async Task Type(string text)
+        {
+            Ask();
+            b.Typed.Add($"“{text}”");
+            if (await Focused() is not { } n || P.Keyboard is not { } k) return;
+            if (n.Type != Node.ComboBox) P.Values[k] = P.Values.GetValueOrDefault(k, "") + text;
+            else if (((string)((XElement)n.Handle!).Attribute("options")!).Split(',').FirstOrDefault(o => o.StartsWith(text, StringComparison.OrdinalIgnoreCase)) is { } o) P.Values[k] = o;
+        }
     }
 }
 

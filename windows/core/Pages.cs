@@ -54,7 +54,7 @@ public static class Pages
     private static string First(string s) => s.Trim().Split('\n')[0].Trim();
     private static string Large(string s) => s == "" ? s : char.ToUpperInvariant(s[0]) + s[1..];
 
-    public static Page Home(this Engine e)
+    public static Page Home(this Engine e, bool hasShortcut = true)
     {
         var desk = e.Desk;
         var lines = desk.Lines;
@@ -68,7 +68,7 @@ public static class Pages
         {
             Act = lines.Count + others.Count > 1 ? PageAct.Of("Stop all", Tap.StopAll) : null, Asks = asks,
             Parts = [new("Now", [.. lines.Where(l => !l.IsInLine).Select(Line), .. others]), new("In line", [.. lines.Where(l => l.IsInLine).Select(Line)]), new("Earlier today", [.. old.Where(isToday).Select(Over)]), new("Before", [.. old.Where(j => !isToday(j)).Select(Over)])],
-            None = "Type what you need. What you ask for, and what agents do for you, shows here.",
+            None = $"{(hasShortcut ? $"Press {Shortcuts.Shown(e.Settings.Shortcut)}" : "Click the sign beside the clock")} and type what you need. What you ask for, and what agents do for you, shows here.",
         };
     }
     internal static Row Line(TaskLine l)

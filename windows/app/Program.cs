@@ -109,7 +109,7 @@ internal sealed class Controller : IDisposable
                 case TaskRow.Press.Stop: d.Stop(id); break;
             }
         };
-        window.Make = s => s switch { Section.Home => engine.Home(), Section.Access => engine.Access(), Section.Check => engine.Check(Facts), _ => engine.Options(Facts) };
+        window.Make = s => s switch { Section.Home => engine.Home(hasShortcut), Section.Access => engine.Access(), Section.Check => engine.Check(Facts), _ => engine.Options(Facts) };
         window.Pressed = Pressed;
         window.Tapped = Tapped;
         window.IsVisibleChanged += (_, _) => Listen();
@@ -121,7 +121,7 @@ internal sealed class Controller : IDisposable
         };
         ears.Clicked = () => entry.Toggle();
         ears.Menu = Menu;
-        ears.Woken = () => { LookUp(); window.Open(window.Now); window.Come(); };
+        ears.Woken = () => { LookUp(); window.Open(window.IsVisible ? window.Now : First); window.Come(); };
         ears.Ending = engine.ShutDown;
         ears.Changed = () =>
         {
@@ -145,9 +145,10 @@ internal sealed class Controller : IDisposable
         pc.Programs.Read(0).Go();
         LookUp();
         Update();
-        // The first time there is something to set up.
-        if (isSeen) { window.Open(engine.Desk.Jobs.Count == 0 && pc.Key() == null ? Section.Check : Section.Home); window.Come(); }
+        if (isSeen) { window.Open(First); window.Come(); }
     }
+    /// <summary>What the window opens with. In the beginning there is something to set up.</summary>
+    private Section First => engine.Desk.Jobs.Count == 0 && pc.Key() == null ? Section.Check : window.Now;
     private void SetShortcut() => hasShortcut = ears.Listen(box, engine.Settings.Shortcut, entry.Toggle);
     /// <summary>What the page "Ready?" says. Looked up when it opens, because it takes a moment.</summary>
     private void LookUp()

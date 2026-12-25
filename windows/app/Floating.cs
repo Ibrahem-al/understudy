@@ -87,6 +87,12 @@ internal abstract class Floating : Window
         finally { isPlacing = false; }
         return at;
     }
+    /// <summary>Shows it, and draws all of it once more when that is over. A window that has just got its size may otherwise only have the parts in it that changed afterwards.</summary>
+    protected void Appear()
+    {
+        Show();
+        Dispatcher.BeginInvoke(() => PInvoke.InvalidateRect(Handle, default(RECT?), false), System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
     /// <summary>How high something would be, in pixels.</summary>
     protected static double HeightOf(FrameworkElement e, Screen on) { e.Measure(new(on.Work.Width / on.Scale - 16, double.PositiveInfinity)); return e.DesiredSize.Height * on.Scale; }
     public Box? Frame => IsVisible ? Win.Frame(Handle) : null;

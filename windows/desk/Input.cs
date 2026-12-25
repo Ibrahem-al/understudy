@@ -62,6 +62,8 @@ internal static class Send
         i.Anonymous.ki = new() { wVk = k, wScan = (ushort)PInvoke.MapVirtualKeyEx((uint)k, MAP_VIRTUAL_KEY_TYPE.MAPVK_VK_TO_VSC, layout), dwFlags = (isUp ? KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP : 0) | (extended.Contains(k) ? KEYBD_EVENT_FLAGS.KEYEVENTF_EXTENDEDKEY : 0) };
         return i;
     }
+    /// <summary>Input that does nothing: the mouse stays where it is.</summary>
+    public static void Nothing() { PInvoke.SendInput([new INPUT { type = INPUT_TYPE.INPUT_MOUSE }], Marshal.SizeOf<INPUT>()); Last = PInvoke.GetTickCount(); }
     private static INPUT Letter(char c, bool isUp)
     {
         var i = new INPUT { type = INPUT_TYPE.INPUT_KEYBOARD };
