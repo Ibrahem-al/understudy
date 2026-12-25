@@ -45,7 +45,8 @@ public static class JsonParts
 /// <summary>All spending goes through here, so the limits hold for everything together.</summary>
 public sealed class Purse
 {
-    private readonly double month, day, total;
+    private double month, day;
+    private readonly double total;
     private readonly string? file;
     private readonly Lock gate = new();
     private double spent;
@@ -63,6 +64,8 @@ public sealed class Purse
     public double Spent { get { lock (gate) return spent; } }
     public double ThisMonth { get { lock (gate) return book.GetValueOrDefault(Today()[..7]); } }
 
+    /// <summary>The user has changed their limits. They hold from the next step on.</summary>
+    public void Limit(double month, double day) { lock (gate) (this.month, this.day) = (month, day); }
     public void Check()
     {
         lock (gate)
