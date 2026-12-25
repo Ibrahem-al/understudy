@@ -7,7 +7,7 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 283 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 285 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
@@ -33,6 +33,7 @@ What Windows made different from the Mac:
 - Chrome sometimes shows screen readers no button to go back and none to load the page again, though nothing else has changed. Then going back is done with Alt+Left, and a tab without a page counts as loading.
 - On a slow machine Firefox, just started, shows screen readers what has changed only many seconds later.
 - Firefox calls everything pressable that lies in something pressable, and doesn't say what a closed list offers.
+- Windows doesn't say which button Return presses in a window. So any button around the field that needs a yes counts, and the question says that Return may press it. That asks more often than on the Mac, for example when "Delete" stands beside "Add".
 - A window's place has an edge that one doesn't see. Places are counted from the edge that one does see, as in the picture.
 - The model gets pictures that are at most 1280 pixels wide. The places it names are turned back into places in the window before anything is judged or clicked.
 - An app that knows nothing of large displays draws itself small, and Windows makes that larger for the eye. Its picture is made larger in the same way.

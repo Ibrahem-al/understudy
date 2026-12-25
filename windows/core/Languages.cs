@@ -43,6 +43,11 @@ public static class Languages
     /// <summary>One way to write each letter. A Turkish capital İ is an i like any other.</summary>
     private static string Same(string s) => s.Normalize(NormalizationForm.FormC).Replace('İ', 'I');
 
+    /// <summary>A field that looks for something or leaves something out of a list.</summary>
+    internal static bool Searches(string name) => looks.IsMatch(Same(name));
+    private static readonly Regex looks = Words(@"suchen?|durchsuchen|suchbegriff|filtern|recherche[r]?|chercher|filtrer|buscar|busca|búsqueda|buscador|filtrar|cerca|cercare|ricerca|filtra|zoek|zoeken|filteren|pesquisar?|procurar|søg|søk|sök|hae|haku|etsi|suodata|szukaj|wyszukaj|wyszukiwanie|filtruj|hledat|vyhledat|hledání|vyhledávání|hľadať|vyhľadať|vyhľadávanie|filtrovat|filtrovať|caut[ăa]|c[ăa]utare|filtreaz[ăa]|keresés|keres|szűrés|arama|ara|filtrele|αναζήτηση|φίλτρο|поиск|искать|найти|фильтр|пошук|шукати|знайти|фільтр|cari|pencarian|telusuri|tìm|tìm kiếm|lọc",
+        @"بحث|ابحث|إبحث|تصفية|جستجو|جست.?وجو|חיפוש|חפש|סינון|खोज|ढूंढ|ค้นหา|検索|探す|絞り込|搜索|搜尋|搜寻|查找|查询|查詢|筛选|篩選|검색|찾기|필터");
+
     internal static Kind? Risk(string name)
     {
         var s = Same(name);

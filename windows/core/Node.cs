@@ -367,8 +367,8 @@ public sealed class Reading(bool isPage)
         if (n == null)
         {
             // Return may press a window's button even when nothing in it says that it has the keyboard.
-            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || Submits(w) is not { } main) return null;
-            return new Control(submits: main, around: TextOf(w, 1500));
+            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || Submits(w) is not ({ } main, var may)) return null;
+            return new Control(submits: main, around: TextOf(w, 1500)) { IsGuess = may };
         }
         // The text on a button says less than the button.
         if (a.Kind.Contains("click")) for (var (p, k) = (n, 0); p != null && k < 6; p = p.Parent, k++) if (Role(p) is { } r && r != "window") { if (r != "row" || p == n) n = p; break; }
@@ -377,9 +377,10 @@ public sealed class Reading(bool isPage)
         var dialog = DialogOf(n);
         var isField = role == "field" || n.IsPassword;
         var words = string.Join(' ', label, n.Id, n.Help);
+        var (submits, isGuess) = isField || a.Kind is "type" or "key" ? Submits(n) : default;
         var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && (a.Kind == "key" || a.Kind == "type" && Rules.IsLines(a.Text)) && FormOf(n) is { } f && f.All().Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
-            isField || a.Kind is "type" or "key" ? Submits(n) : null, isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", dialog != null, LanguageOf(n));
-        return c with { IsOld = marked == null || marked.Contains(n.Key) };
+            submits, isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", dialog != null, LanguageOf(n));
+        return c with { IsGuess = isGuess, IsOld = marked == null || marked.Contains(n.Key) };
     }
     private static string LanguageOf(Node n) => new[] { n }.Concat(n.Up()).Select(p => p.Language).FirstOrDefault(l => l != "") ?? "";
     /// <summary>A button with only a picture on it often says in its own name what it does.</summary>
@@ -391,7 +392,7 @@ public sealed class Reading(bool isPage)
     private static bool IsMessage(string s) => Rx.Has(s, "message|comment|reply|post|chat|write|tweet|happening|e?mail|nachricht|kommentar|antwort|mensaje|comentario|respuesta|mensagem|comentário|messaggio|commento|risposta|bericht|reactie|besked|svar|meddelande|melding|viesti|komment|wiadomo|zpráv|správ|mesaj|yorum|üzenet|μήνυμα|σχόλι|сообщени|комментар|повідомлен|коментар|ответ|pesan|komentar|tin nhắn|bình luận|رسالة|تعليق|הודעה|תגובה|संदेश|टिप्पणी|ข้อความ|メッセージ|コメント|返信|消息|评论|評論|留言|訊息|메시지|댓글");
     private static Node? FormOf(Node n) => n.Up().FirstOrDefault(p => p.Aria is "form" or "search" || p.Aria is "dialog" or "alertdialog");
     /// <summary>The button that Return would press here. Windows doesn't say which one that is, so of those that belong to it the one that does the most.</summary>
-    private string? Submits(Node n)
+    private (string? Name, bool IsGuess) Submits(Node n)
     {
         IEnumerable<Node> buttons(Node p) => p.All().Where(x => x.Type is Node.Button or Node.SplitButton && x.IsEnabled && !IsWindowButton(x) && Label(x) != "");
         Node? box = null;
@@ -403,30 +404,37 @@ public sealed class Reading(bool isPage)
         }
         else if (DialogOf(n) is { } dialog) box = dialog;
         else return Beside(n);
-        if (box == null) return null;
+        if (box == null) return default;
         var all = buttons(box).Take(40).Select(b => (Name: Label(b), Verdict: Rules.Press(Label(b), "button", isPage ? "" : TextOf(box, 1500)))).ToList();
-        if (all.Count == 0) return null;
-        return all.FirstOrDefault(b => b.Verdict.Is == Is.Ask).Name ?? all.FirstOrDefault(b => b.Verdict.Is == Is.Unsure).Name ?? all[0].Name;
+        if (all.Count == 0) return default;
+        // On a page it is the button of the form. In a dialog it can be any one of several.
+        var sure = all.FirstOrDefault(b => b.Verdict.Is == Is.Ask).Name;
+        if (!isPage && all.Count > 1 && (sure ?? Rules.Risky(all.Select(b => b.Name)).Name) is { } risky) return (risky, true);
+        return (sure ?? all.FirstOrDefault(b => b.Verdict.Is == Is.Unsure).Name ?? all[0].Name, false);
     }
     /// <summary>What holds things of its own, so that a button in there has nothing to do with a field elsewhere in the window.</summary>
     private static readonly HashSet<int> apart = [Node.TitleBar, Node.MenuBar, Node.Menu, Node.ToolBar, Node.StatusBar, Node.Tabs, Node.List, Node.Tree, Node.Grid, Node.Table, Node.ListItem, Node.DataItem, Node.TreeItem, Node.Header, Node.ComboBox, Node.Spinner, Node.ScrollBar];
-    private const string leads = @"search|find|filter|address|location|\bpath\b|\burl\b|go to|go\b.{0,12}\b(file|line|page|folder)|quick open|such|buscar|cherch|cerca|zoek|sök|søg|szukaj|filtr|adress|dirección|indirizzo|поиск|найти|検索|搜索|查找|검색|بحث|חיפוש";
+    private const string leads = @"search|find|filter|address|location|\bpath\b|\burl\b|go to|go\b.{0,12}\b(file|line|page|folder)|quick open|such|buscar|cherch|cerca|zoek|sök|søg|szukaj|filtr|adress|dirección|indirizzo";
     /// <summary>A window that is no dialog can have a button for Return too, and Windows doesn't say which one that is. So when one of those beside a field needs a yes, it may be that one. Return in a search
     /// or an address is for what belongs to that field, and in a text of several lines it is a new line.</summary>
-    private string? Beside(Node n)
+    private (string? Name, bool IsGuess) Beside(Node n)
     {
-        if (Role(n) is not ("field" or "checkbox" or "radio" or "select" or "slider" or "stepper") || IsTall(n)) return null;
-        var isSearch = Rx.Has(string.Join(' ', Label(n), n.Id, n.Class), leads);
+        if (Role(n) is not ("field" or "checkbox" or "radio" or "select" or "slider" or "stepper") || IsTall(n)) return default;
+        var isSearch = Rx.Has(string.Join(' ', Label(n), n.Id, n.Class), leads) || Rules.Searches(Label(n));
+        string? other = null;
         static IEnumerable<Node> buttons(Node p, Node? but) => p.Children.Where(c => c != but).SelectMany(c => c.Type is Node.Button or Node.SplitButton ? c.IsEnabled && !IsWindowButton(c) ? [c] : [] : apart.Contains(c.Type) ? [] : buttons(c, null));
         var last = n;
         foreach (var p in n.Up())
         {
             var some = buttons(p, last).Select(Label).Where(l => l != "").Take(60).ToList();
-            if (some.FirstOrDefault(l => Rules.Judge(new Act("click"), new Control("button", l), true, true).Is == Is.Ask) is { } main) return main;
-            if (isSearch && some.Count > 0 || apart.Contains(p.Type) || p.Type == Node.Window) return null;
+            // The strictest one counts, also when it stands further away.
+            var (name, isSure) = Rules.Risky(some);
+            if (isSure) return (name, true);
+            if (!isSearch) other ??= name;
+            if (isSearch && some.Count > 0 || apart.Contains(p.Type) || p.Type == Node.Window) break;
             last = p;
         }
-        return null;
+        return (other, other != null);
     }
     /// <summary>Whether it is for a text of several lines, as far as one can tell.</summary>
     internal static bool IsTall(Node n) => n.Type == Node.Document || n.Rect.Height > 100 || n.Value?.AsSpan().TrimEnd("\r\n").IndexOfAny('\n', '\r') >= 0;

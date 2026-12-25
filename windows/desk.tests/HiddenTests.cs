@@ -41,6 +41,8 @@ public class HiddenTests : Real
         var (p, web) = await Open("/page.html");
         try
         {
+            // What is embedded in a page can come a little later than the page.
+            Expect(await web.Says("Button in the frame"), await web.Text());
             var text = await web.Text();
             foreach (var s in new[] { "Practice page", "Press me", "Nothing yet", "First letter", "Inside the frame", "Button in the frame" }) Expect(text.Contains(s), $"{s} is missing in\n{text}");
             Expect(await web.Click("Press me") is null);

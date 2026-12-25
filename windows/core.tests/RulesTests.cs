@@ -219,6 +219,29 @@ public class RulesTests : Checks
         Expect(type("e", C("button", name: "Archive")).Is == Is.Unsure && type("#", C()).Is == Is.Unsure && type("Bl", C("select", name: "Colour")) == Verdict.Fine);
         Expect(type("yes\n", C("dialog", name: "Delete 3 files?")) == Verdict.Ask(Kind.Delete));
     }
+    // A sign such as Escape in a text closes or presses something, on a page and in an app.
+    [Fact] public void NoKeysHiddenInAText()
+    {
+        foreach (var isApp in new[] { false, true }) foreach (var kind in new[] { "type", "set" }) foreach (var t in new[] { "a\u001b", "\u0008", "a\u0019b", "\u007f", "a\u009b" })
+            foreach (var c in new[] { C("field", name: "Notes"), C("button", name: "OK"), null }) Expect(Rules.Judge(A(D("do", kind, "text", t, "harmless", true)), c, app: isApp) is { Is: Is.Never } v && v.Why.Contains("a key and no text"), $"{isApp} {kind} {(int)t[^1]}");
+        foreach (var t in new[] { "Zoë 👩\u200D👩\u200D👧 \uF8FF", "a\u200Fb\uFEFF\u00AD", "one\r\ntwo\u2028three", "a\tb", "नमस्ते\u200D", "" }) Expect(!Rules.HoldsKeys(t), t);
+    }
+    [Fact] public void RiskyButtonsBesideAField()
+    {
+        static string? risky(params string[] names) => Rules.Risky(names).Name;
+        foreach (var s in new[] { "Place order", "Send", "Delete", "Pay 48 dollars", "Buy now", "Submit", "Senden", "Löschen", "Envoyer", "Supprimer", "Enviar", "Eliminar", "Jetzt kaufen", "Acheter", "Comprar", "Отправить", "送信", "删除" })
+        {
+            Expect(risky("Close", s, "More") == s, s);
+            // Nobody but the user can say that it is harmless.
+            foreach (var d in new[] { D("do", "key", "text", "return"), D("do", "key", "text", "ctrl+return"), D("do", "key", "text", "shift+return"), D("do", "type", "text", "2\n") }) Expect(Rules.Judge(A(d), C("field", name: "Quantity", submits: s) with { IsGuess = true }, app: true).Is == Is.Ask, $"{s} {d[^1]}");
+        }
+        Expect(risky("Submit", "Place order") == "Place order" && risky("Delete", "Add") == "Delete" && risky("Submit", "Save") == "Submit");
+        Expect(risky("Share", "Star", "Reply", "Clear", "Create", "OK", "Next", "Play", "Remove", "Search", "Order history", "") == null);
+        // With another key held, Return can still press it.
+        foreach (var k in new[] { "ctrl+return", "shift+return" }) Expect(Rules.Judge(A(D("do", "key", "text", k)), C("button", name: "Place order"), app: true) == Verdict.Ask(Kind.Pay), k);
+        foreach (var s in new[] { "Search", "Find a file", "Filter", "Buscar", "Rechercher", "Pesquisar", "Procurar", "بحث", "חיפוש", "Поиск", "検索", "搜索", "검색", "ค้นหา", "Tìm kiếm", "Ara" }) Expect(Rules.Searches(s), s);
+        foreach (var s in new[] { "Coupon", "Research", "Araba", "Cercado", "Name", "Adresse", "Título", "名前", "Notes", "Quantity", "Caridad", "Haematology" }) Expect(!Rules.Searches(s), s);
+    }
     // What is typed in an app can also press things.
     [Fact] public void TypingInApps()
     {

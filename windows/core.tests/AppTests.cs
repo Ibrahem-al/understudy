@@ -676,14 +676,20 @@ public sealed class AppTests : Checks
             new Thing("top", Node.Pane, "", new Thing("query", Node.Edit, "Search all orders") { Rect = at(110, 100) }, new("go", Node.Button, "Find") { Rect = at(320, 100, 60) }) { Rect = at(100, 95, 800, 30) },
             new Thing("fields", Node.Group, "Your order", new Thing("coupon", Node.Edit, "Coupon") { Rect = at(110, 200) }, new("more", Node.Button, "Details") { Rect = at(320, 200, 60) }, new("notes", Node.Edit, "Remarks") { Rect = at(110, 240, 400, 160) }) { Rect = at(100, 180, 800, 240) },
             new Thing("order", Node.Button, "Place order") { Rect = at(700, 500, 100) }) { Rect = new(100, 50, 800, 600) }], Keyboard = "coupon" } };
-        var s = t.Session("fill in what I say in Notepad");
+        List<string> questions = [];
+        var s = t.Session("fill in what I say in Notepad", (_, d) => { questions.Add(d); return Task.FromResult(false); });
         var v = (await s.Open("Notepad")).Text;
         int id(string what) => Find(v, what);
         async Task never(Act a, string why) { var r = await s.Do([a]); Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why) && t.App.Calls.Count == 0, $"{a.Described}: {r.Text} {string.Join('|', t.App.Calls)}"); }
         int coupon = id("field \"Coupon"), notes = id("field \"Remarks"), query = id("field \"Search"), order = id("button \"Place order");
         foreach (var end in new[] { "\n", "\r", "\u0003", "\u0085", "\u2028", "\f" }) { await never(Do("type", coupon, "x" + end, true), "Place order"); await never(Do("type", order, end, true), "Place order"); }
-        await never(Do("key", coupon, "return", true), "Place order");
-        await never(Do("key", text: "return", harmless: true), "Place order");
+        foreach (var k in new[] { "return", "ctrl+return", "shift+return" }) await never(Do("key", coupon, k, true), "Return may press \"Place order\", and that ");
+        await never(Do("key", text: "return", harmless: true), "Return may press \"Place order\", and that ");
+        // The user is told that nobody knows it for sure.
+        foreach (var (a, words) in new[] { (Do("key", coupon, "return"), "presses “return” in Notepad, and that may press “Place order”"), (Do("type", coupon, "SAVE10\n"), "into “Coupon” in Notepad, where Return may press “Place order”") })
+        {
+            Expect((await s.AskUser("Use the coupon?", null, a)).Yes == false && questions[^1].Contains(words), string.Join(" / ", questions));
+        }
         await never(Do("key", order, "return", true), "Place order");
         await never(Do("type", coupon, "x\ty", true), "a tab");
         await never(Do("key", coupon, "\u0003", true), "no shortcut");
@@ -693,6 +699,15 @@ public sealed class AppTests : Checks
         // A tab that is only written is a part of the text.
         r = await s.Do([Do("set", coupon, "a\tb")]);
         Expect(!r.Failed && t.App["coupon"].Value == "a\tb" && t.App.Calls[^1] == "write coupon", r.Text);
+        // The same in other languages, and for one that only says that it sends something.
+        foreach (var name in new[] { "Supprimer", "Senden", "Submit" })
+        {
+            t.App["order"].Name = name;
+            t.App.Calls.Clear();
+            await Task.Delay(200);
+            await s.Look();
+            foreach (var a in new[] { Do("type", coupon, "x\n", true), Do("key", coupon, "return", true) }) await never(a, $"Return may press \"{name}\", and that ");
+        }
         // With nothing beside it that needs a yes, Return is only Return, whatever the toolbar has.
         t.App.Windows[0].Inside.RemoveAll(x => x.Key == "order");
         await Task.Delay(200);

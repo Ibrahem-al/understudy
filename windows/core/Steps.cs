@@ -175,10 +175,10 @@ public sealed partial class Session
         if (!steps.Contains(a.Kind)) return null;
         var c = await w.About(a);
         if (w.IsApp && c == null && a.Id is { } i) return $"[{i}] is no longer in the window";
-        var button = c != null && (c.Role == "field" || c.Message) ? c.Submits : null;
+        var button = c is { IsGuess: false } && (c.Role == "field" || c.Message) ? c.Submits : null;
         // For a shortcut its own name: the control that has the keyboard says nothing about it.
         var name = button ?? (w.IsApp && (a.Kind == "menu" || a.Kind == "key" && c?.Role != "button" || a.Kind == "right_click" || a.Kind == "set" && c?.Role == "menu button") ? a.Text : c?.Name);
-        var what = name != null ? $"\"{name.Cut(60)}\"" : "this";
+        var what = c is { IsGuess: true, Submits: { } guess } && a.Kind is "key" or "type" ? $"Return may press \"{guess.Cut(60)}\", and that" : name != null ? $"\"{name.Cut(60)}\"" : "this";
         var place = await w.Place();
         var verdict = Rules.Judge(a, c, w.IsApp, w.IsTheirApp, place);
         var on = w.IsTheirApp ? await w.Under(a) : null;
@@ -348,7 +348,7 @@ public sealed partial class Session
         if (verdict.Is is Is.Ask or Is.Unsure) kind = verdict.Kind;
         // A message or a form that Return sends off.
         else if (c.Message) kind = Kind.Send;
-        else if (c.Submits is { } s && Rules.Press(s, "button", c.Around, c.Language) is { Is: Is.Ask } k) kind = k.Kind;
+        else if (Rules.Submits(c) is { Is: Is.Ask } k) kind = k.Kind;
         // Said by us and not by the model, so the user knows what the yes is for.
         if (Words.Typed(press.Text ?? "") is not { } step) return new("That text is too long for the user to see whole (400 characters at most), so they can't agree to it. Do it in smaller steps, or without the part that needs their yes.", true);
         // A row in a list has no name of its own, only the text in it.
@@ -362,11 +362,13 @@ public sealed partial class Session
             "menu" => $"picks {step} from the menus of {place}",
             "right_click" => thing == "" ? $"picks {step} in the menu in {place}" : $"picks {step} in the menu of {thing}in {place}",
             "drag" => $"drags {(thing == "" ? "something " : thing)}in {place} {(onOther == "" ? "to another place" : $"onto {Words.Quote(onOther)}")}",
-            "set" or "type" when action != null => $"enters {step} {(thing == "" ? "" : "into " + thing)}in {place}{(press.Kind != "type" || !Rules.IsLines(press.Text) ? "" : isField && c.Submits is { } main ? $", which presses {Words.Quote(main)} with Return" : ", with Return")}",
+            "set" or "type" when action != null => $"enters {step} {(thing == "" ? "" : "into " + thing)}in {place}{(press.Kind != "type" || !Rules.IsLines(press.Text) ? "" : c.IsGuess ? "" : isField && c.Submits is { } main ? $", which presses {Words.Quote(main)} with Return" : ", with Return")}",
             _ when c.Name == "" => $"on {place}",
-            _ when isField => (c.Submits is { } b ? $"presses {Words.Quote(b)} with Return, " : "") + $"in {Words.Quote(c.Name)} on {place}",
+            _ when isField => (!c.IsGuess && c.Submits is { } b ? $"presses {Words.Quote(b)} with Return, " : "") + $"in {Words.Quote(c.Name)} on {place}",
             _ => $"presses {Words.Quote(c.Name)} on {place}",
         };
+        // Nobody knows it for sure, and it is said like that.
+        if (c is { IsGuess: true, Submits: { } may } && (press.Kind == "key" ? Keys.Read(press.Text ?? "").Key == "return" : press.Kind != "set" && (action == null || Rules.IsLines(press.Text)))) detail += (press.Kind == "key" ? ", and that may press " : ", where Return may press ") + Words.Quote(may);
         // The question has to be about what is there now, and the yes about what was there when they read it. So it only comes up once a slow app has shown what they
         // opened there last: later, a yes would be for something they haven't seen.
         var isTheirs = w.IsTheirApp;

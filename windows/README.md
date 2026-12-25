@@ -69,7 +69,7 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 283 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 285 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
 | Clicks by a place in a picture | a window 1,800 pixels wide on a display of 1920 x 1080, with everything drawn at 100 % and at 150 %, and with an app that knows nothing of that and is made larger by Windows |
 | Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, scroll, follow links, files to save, questions of a page, private windows |

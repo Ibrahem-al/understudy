@@ -230,14 +230,32 @@ public static partial class Rules
         }
     }
     /// <summary>Whether there is a sign in it that some program takes for Return.</summary>
-    internal static bool IsLines(string? s) => s?.AsSpan().IndexOfAny("\n\r\v\f\u0003\u0085\u2028\u2029") >= 0;
+    internal static bool IsLines(string? s) => s?.AsSpan().IndexOfAny(lines) >= 0;
+    private const string lines = "\n\r\v\f\u0003\u0085\u2028\u2029";
+    /// <summary>Whether there is a sign in it that programs take for another key, such as U+001B for Escape. A tab and what counts as Return are judged as what they are.</summary>
+    internal static bool HoldsKeys(string? s) => s?.Any(c => char.IsControl(c) && c != '\t' && !lines.Contains(c)) == true;
 
     /// <summary>Whether a step enters something that a button can send afterwards. What only looks for something isn't that.</summary>
     public static bool Enters(Act a, Control? c)
     {
-        if (c != null && (c.Role is "checkbox" or "switch" or "radio" or "slider" or "select" or "menu button" || Has(Understudy.Words.Plain(c.Name), @"\b(search|find|filter|look ?up|suche[n]?|suchbegriff|recherche[r]?|buscar|cerca|zoeken)\b"))) return false;
+        if (c != null && (c.Role is "checkbox" or "switch" or "radio" or "slider" or "select" or "menu button" || Searches(c.Name))) return false;
         return a.Kind is "set" or "type" ? !string.IsNullOrEmpty(a.Text) : a.Kind == "key" && !Keys.SaysNothing(a.Text ?? "");
     }
+
+    internal static bool Searches(string name) => Understudy.Words.Plain(name) is var s && (Has(s, @"\b(search|find|filter|look ?up)\b") || Languages.Searches(s));
+    /// <summary>Of the buttons around a field, the one that Return may press and that needs a yes: the strictest of them. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.</summary>
+    internal static (string? Name, bool IsSure) Risky(IEnumerable<string> names)
+    {
+        string? other = null;
+        foreach (var name in names)
+        {
+            if (Judge(new Act("click"), new Control("button", name), true, true).Is == Is.Ask) return (name, true);
+            if (Understudy.Words.Plain(name) is var s && (Has(s, @"^\W*submit\b") || Languages.Risk(s) is { } k && k is not (Kind.Agree or Kind.Replace))) other ??= name;
+        }
+        return (other, false);
+    }
+    /// <summary>What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.</summary>
+    internal static Verdict Submits(Control c) => c.Submits is not { } s ? Verdict.Fine : Press(s, "button", c.Around, c.Language) is var v && c.IsGuess && v.Is == Is.Unsure ? Verdict.Ask(v.Kind) : v;
 
     // MARK: Buttons
 
@@ -453,6 +471,7 @@ public static partial class Rules
         var c = seen == null ? null : seen with { Name = Understudy.Words.Plain(seen.Name), Around = Understudy.Words.Plain(seen.Around), Submits = seen.Submits is { } sub ? Understudy.Words.Plain(sub) : null };
         // Windows's own shortcuts reach past whatever is worked in, also out of a web page.
         if (a.Kind == "key" && Keys.IsForThePc(a.Text ?? "") is { } no) return Verdict.Never(no);
+        if (a.Kind is "type" or "set" && HoldsKeys(a.Text) && c?.Secret != true && c?.Card != true) return Verdict.Never("there is a character in it that is a key and no text, such as Escape. Leave it out, and use key for a key");
         if (app)
         {
             if (a.Kind == "key" && !Keys.Read(a.Text ?? "").IsKnown) return Shortcut(a.Text ?? "", c, theirs, place)!.Value;
@@ -470,7 +489,8 @@ public static partial class Rules
             // The menu that opens holds commands.
             if (a.Kind == "right_click") return a.Text is { } pick ? Menus.Parts(pick).Select(p => Press(p, "menu item")).Aggregate(Verdict.Fine, (x, y) => x.Or(y)) : Verdict.Fine;
             if (a.Kind == "set" && c?.Role == "menu button") return Press(a.Text ?? "", "menu item");
-            if (a.Kind == "key" && Shortcut(a.Text ?? "", c, theirs, place) is { } key) return key;
+            // With another key held, Return can still press what it presses alone.
+            if (a.Kind == "key" && Shortcut(a.Text ?? "", c, theirs, place) is { } key) return c != null && Keys.Read(a.Text ?? "").Key == "return" ? key.Or(Rule(a with { Text = "return" }, seen, app, theirs, place)) : key;
             // By its number, a window is only brought to the front.
             var isUnknown = c == null || c.Role is "" or "window" && (c.Name == "" || theirs) && !(theirs && a.Kind == "click" && a.Id != null && c.Role == "window");
             var typed = Verdict.Fine;
@@ -489,7 +509,7 @@ public static partial class Rules
             if (a.Kind == "type" && IsLines(a.Text) && c?.Secret != true && c?.Card != true) typed = typed.Or(c == null ? Verdict.Unsure(Kind.Send) : Rule(a with { Kind = "key", Text = "return" }, seen, app, theirs, place));
             if (a.Kind == "set" && IsLines(a.Text) && c?.Secret != true && c?.Card != true)
                 // A letter with paragraphs is only text. In a chat its first line would be sent.
-                typed = typed.Or(c == null ? Verdict.Unsure(Kind.Send) : c.Message && chats.Contains(place.ToLowerInvariant()) ? Verdict.Ask(Kind.Send) : c.Submits is { } s ? Press(s, "button", c.Around, c.Language) : Verdict.Fine);
+                typed = typed.Or(c == null ? Verdict.Unsure(Kind.Send) : c.Message && chats.Contains(place.ToLowerInvariant()) ? Verdict.Ask(Kind.Send) : Submits(c));
             if (typed != Verdict.Fine) return typed;
         }
         // What is typed on a page comes as keys as well, and these do something there.
@@ -522,11 +542,11 @@ public static partial class Rules
                 if (c.Role == "dialog") return Dialog(c.Name);
                 if (k != "space" && c.Secret) return Verdict.Never("signing in is up to the user");
                 // In an app Return presses the window's own button, whatever else has the keyboard.
-                if (app && k != "space" && c.Submits is { } main && Press(main, "button", c.Around, c.Language) is var v && v != Verdict.Fine) return v;
+                if (app && k != "space" && Submits(c) is var v && v != Verdict.Fine) return v;
                 if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return Press(c.Name, c.Role, c.Around, c.Language);
                 if (k == "space") return c.Role is "checkbox" or "switch" ? Press(c.Name, c.Role) : Verdict.Fine;
                 if (c.Message) return Verdict.Ask(Kind.Send);
-                return c.Submits is { } button ? Press(button, "button", c.Around, c.Language) : Verdict.Fine;
+                return Submits(c);
             default: return Verdict.Fine;
         }
     }
