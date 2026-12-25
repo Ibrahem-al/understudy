@@ -659,23 +659,28 @@ public sealed class TabTests : BrowserTests
     [Fact] public void AnAgentsTurnStepsAside() => Loop.Run(async () =>
     {
         List<bool> moved = [];
-        var desk = new Desk(null, async (_, _, _) => { await Task.Delay(400); return new(JobState.Done, ""); }) { IsFront = _ => true };
+        var isDone = false;
+        var desk = new Desk(null, async (_, _, _) => { while (!isDone) await Task.Delay(10); return new(JobState.Done, ""); }) { IsFront = _ => true };
         desk.TurnMoved = isAside => { moved.Add(isAside); if (!isAside) desk.ResumeTurn(); }; // as the app does
         var t = desk.AskForScreen("Claude", "to look", 1);
         desk.GiveScreen(1);
         var until = desk.Turn!.Until!.Value;
         Expect(desk.Turn.Id == t.Id);
         var a = desk.Add("mine", "You", true);
-        await Task.Delay(200);
+        await Eventually("it steps aside", () => desk.IsTurnAside);
+        await Task.Delay(400);
         Expect(desk.IsUserWatching && desk.IsTurnAside && desk.Turn?.IsPaused == true && moved.SequenceEqual([true]));
+        isDone = true;
         Expect((await desk.Wait(a.Id, 3))?.State == JobState.Done);
         Expect(!desk.IsTurnAside && desk.Turn?.Id == t.Id && !desk.Turn.IsPaused && moved.SequenceEqual([true, false]) && (desk.Turn.Until!.Value - until).TotalSeconds > 0.3);
         // One that only waits isn't even asked about meanwhile.
         desk.TakeBack();
+        isDone = false;
         var b = desk.Add("mine again", "You", true);
-        await Task.Delay(100);
+        await Eventually("it works", () => desk.Job(b.Id)?.State == JobState.Working);
         var n = desk.AskForScreen("Codex", "to look", 1);
         Expect(desk.IsUserWatching && desk.Question == null && desk.TurnOf(n.Id)?.State == TurnState.Waiting);
+        isDone = true;
         Expect((await desk.Wait(b.Id, 3))?.State == JobState.Done);
         Expect(desk.Question?.Kind == Asks.Screen);
         desk.StopAll();

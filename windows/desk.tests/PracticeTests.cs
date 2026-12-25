@@ -1,0 +1,158 @@
+using System.Diagnostics;
+using Understudy.Windows;
+
+namespace Understudy.Tests;
+
+/// <summary>Reads and uses the practice app the way a task of the user's does.</summary>
+public class PracticeTests : Real
+{
+    [Fact] public void ReadsAndPresses() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        var text = await p.Text();
+        foreach (var s in new[] { "Press me", "Ask first", "Name", "Agree", "Colour", "Letter 1", "Small", "Nothing yet" }) Expect(text.Contains(s), $"{s} is missing in\n{text}");
+        Expect(p.App.IsInFront);
+        Expect(await p.Do("action", "click", "id", await p.Id("Press me")) is null);
+        Expect(await p.Says("pressed"), await p.Said());
+        Expect(await p.Do("action", "click", "id", await p.Id("Not now")) is { } off && off.Contains("disabled"));
+        Expect(await p.Do("action", "set", "id", await p.Id("Agree"), "text", "on") is null);
+        Expect(await p.Says("agree True"), await p.Said());
+        Expect(await p.Do("action", "click", "id", await p.Id("Large")) is null);
+        Expect(await p.Says("size Large"), await p.Said());
+        Expect(await p.Do("action", "set", "id", await p.Id("Colour"), "text", "Blue") is var chosen && chosen == null, chosen);
+        Expect(await p.Says("colour Blue"), await p.Said());
+        Expect(await p.Do("action", "set", "id", await p.Id("Name", "field"), "text", "Grüße, 你好") is var set && set == null, set);
+        Expect(await p.Says("name is Grüße, 你好"), await p.Said());
+    });
+    [Fact] public void Types() => Go(async () =>
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"us practice ä {Guid.NewGuid():N}.txt");
+        File.WriteAllText(file, "old text");
+        await using var p = await Practice.Open(file);
+        var name = await p.Id("Name", "field");
+        Expect(await p.Do("action", "type", "id", name, "text", "Émile 😀 (1 + 1)\n") is var typed && typed == null, typed);
+        Expect(await p.Says("sent Émile 😀 (1 + 1)"), await p.Said());
+        // Selected with the keyboard and typed over.
+        Expect(await p.Do("action", "key", "id", name, "text", "ctrl+a") is null);
+        Expect(await p.Do("action", "type", "id", name, "text", "new") is null);
+        Expect(await p.Says("name is new"), await p.Said());
+        Expect(await p.Do("action", "key", "id", name, "text", "backspace") is null);
+        Expect(await p.Says("name is ne"), await p.Said());
+        var notes = await p.Id("Notes", "field");
+        Expect(await p.Do("action", "set", "id", notes, "text", "first line\nsecond line") is var set && set == null, set);
+        Expect(await p.Do("action", "key", "text", "ctrl+s") is var saved && saved == null, saved);
+        Expect(File.ReadAllText(file).ReplaceLineEndings("\n") == "first line\nsecond line", File.ReadAllText(file));
+        File.Delete(file);
+    });
+    [Fact] public void LeavesPasswordsAlone() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        var id = await p.Id("Password", "field");
+        Expect((await p.App.About(A(D("action", "type", "id", id, "text", "x"))))?.Secret == true);
+        Expect(await p.Do("action", "type", "id", id, "text", "secret") is { } no && no.Contains("off limits"));
+        // Also when it has the keyboard, and nobody named it.
+        await p.Do("action", "click", "id", id);
+        Expect(await p.Do("action", "type", "text", "secret") is { } n && n.Contains("off limits"));
+        Expect(!(await p.Text()).Contains("secret"));
+    });
+    [Fact] public void OpensMenusAndDialogs() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        Expect(await p.Do("action", "menu", "text", "File > Export > As text") is var m && m == null, m);
+        Expect(await p.Says("exported as text"), await p.Said());
+        Expect(await p.Do("action", "menu", "text", "File > Greyed") is { } grey && grey.Contains("greyed out"));
+        Expect(await p.Do("action", "menu") is { } names && names.Contains("Help"));
+        var row = await p.Id("Letter 2");
+        Expect(await p.Do("action", "right_click", "id", row, "text", "Rename") is var picked && picked == null, picked);
+        Expect(await p.Says("renamed letter 2"), await p.Said());
+        // A button that only answers when its dialog is closed.
+        var began = Awake.Now;
+        Expect(await p.Do("action", "click", "id", await p.Id("Ask first")) is var asked && asked == null, asked);
+        Expect(Awake.Now - began < 4, $"{Awake.Now - began} s");
+        Expect(await Until(async () => (await p.Text()).Contains("Throw everything away?")), await p.Text());
+        var control = await p.App.About(A(D("action", "click", "id", await p.Id("Yes", "button"))));
+        Expect(control?.IsInDialog == true, $"{control}");
+        Expect(await p.Do("action", "click", "id", await p.Id("Yes", "button")) is null);
+        Expect(await p.Says("thrown away"), await p.Said());
+    });
+    [Fact] public void UsesTheCursor() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        Expect(await p.Do("action", "double_click", "id", await p.Id("Letter 3")) is var d && d == null, d);
+        Expect(await p.Says("opened letter 3"), await p.Said());
+        // A place in the window, counted from its corner.
+        var spot = (await p.Real.Look()).SelectMany(n => n.All()).First(n => n is { Name: "Press me", Type: Node.Button });
+        var at = Win.Frame(Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle));
+        Expect(await p.Do("action", "click", "x", spot.Rect.MidX - at.X, "y", spot.Rect.MidY - at.Y) is var c && c == null, c);
+        Expect(await p.Says("pressed"), await p.Said());
+        var before = (await p.Real.Look()).SelectMany(n => n.All()).First(n => n.Name == "Letter 1").Rect.Y;
+        Expect(await p.Do("action", "scroll", "id", await p.Id("Letter 1"), "text", "down") is var s && s == null, s);
+        var after = (await p.Real.Look()).SelectMany(n => n.All()).FirstOrDefault(n => n.Name == "Letter 1")?.Rect.Y;
+        Expect(after is not { } y || y < before, $"{before} → {after}");
+    });
+    [Fact] public void StopsWhenItHasTo() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        var name = await p.Id("Name", "field");
+        p.Pass.Hands(false);
+        // Without the cursor and the keyboard it can still press what can be pressed without them.
+        Expect(await p.Do("action", "click", "id", await p.Id("Press me")) is null);
+        Expect(await p.Says("pressed"));
+        Expect(await Throws<NeedsHands>(() => p.Do("action", "double_click", "id", p.Id("Letter 1").Result)));
+        Expect(await Throws<NeedsHands>(() => p.Do("action", "type", "id", name, "text", "x")));
+        p.Pass.Hands(true);
+        p.Pass.Pause();
+        var id = await p.Id("Press me");
+        Expect(await p.Do("action", "click", "id", id) is { } no && no.Contains("using the PC themselves"));
+        p.Pass.Resume();
+        // Stopped in the middle of a word.
+        var typing = p.Real.Type(new string('a', 4000));
+        await Task.Delay(400);
+        p.Pass.End();
+        Expect(await Throws<Failure>(() => typing));
+        var said = await p.Said();
+        await Task.Delay(300);
+        Expect(await p.Said() == said);
+    });
+    [Fact] public void WaitsForNoHangingApp() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        await p.Do("action", "click", "id", await p.Id("Hang"));
+        var began = Awake.Now;
+        Expect(await Throws<Busy>(() => p.App.Read()));
+        Expect(Awake.Now - began < 16.5, $"{Awake.Now - began}");
+        // And it goes on as if nothing had been.
+        Expect(await Until(async () => { try { return (await p.Said()).EndsWith("back again"); } catch (Busy) { return false; } }, 30));
+        Expect(await p.Do("action", "click", "id", await p.Id("Press me")) is null);
+        Expect(await p.Says("pressed"));
+    });
+    [Fact] public void TakesPictures() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        var v = await p.App.Read();
+        var shot = await p.App.Shoot();
+        Expect(shot is { Width: > 500, Height: > 500 } && shot.Bytes.Length > 5000, $"{shot.Width}x{shot.Height}, {shot.Bytes.Length}");
+        Shots.Keep("practice.png", shot.Bytes);
+        Shots.Keep("practice-marked.jpg", new Pictures().Marked(shot, v.Items));
+        var a = A(D("action", "click", "id", await p.Id("Press me")));
+        Expect(await p.App.Spot(a) is { Width: > 20 });
+        if (await p.App.Spot(a) is { } r) Shots.Keep("practice-about.jpg", new Pictures().About(r, shot));
+    });
+    [Fact] public void OpensAndCloses() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        Expect(Desktop.Running().Any(a => a.Pid == p.Real.Pid && a.IsInFront), string.Join(", ", Desktop.Running()));
+        Expect(string.Equals(Desktop.InFront(), Practice.Exe, StringComparison.OrdinalIgnoreCase), Desktop.InFront());
+        Expect(Desktop.Who() == p.Real.Pid);
+        Expect(await Desktop.Quit(Desktop.Running().First(a => a.Pid == p.Real.Pid)));
+        Expect(await Until(() => Task.FromResult(p.Real.HasQuit)));
+        Expect(await Throws<Quit>(() => p.App.Read()));
+    });
+}
+
+/// <summary>Pictures that a person looks at afterwards.</summary>
+internal static class Shots
+{
+    private static readonly string? folder = Environment.GetEnvironmentVariable("UNDERSTUDY_SHOTS");
+    public static void Keep(string name, byte[]? bytes) { if (folder == null || bytes == null) return; Directory.CreateDirectory(folder); File.WriteAllBytes(Path.Combine(folder, name), bytes); }
+}

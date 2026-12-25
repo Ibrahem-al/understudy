@@ -7,6 +7,9 @@ foreach ($p in 'Microsoft\Edge', 'Google\Chrome') { New-Item -Force "HKLM:\SOFTW
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' HideFirstRunExperience 1 -Type DWord
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' BrowserSignin 0 -Type DWord
 
+# A machine that has just been set up shows a page about privacy over everything.
+Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
 function Picture([string]$name) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen

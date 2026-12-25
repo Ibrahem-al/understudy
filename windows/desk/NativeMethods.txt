@@ -157,3 +157,12 @@ GetFinalPathNameByHandle
 LockSetForegroundWindow
 CoAllowSetForegroundWindow
 IBindCtx
+SHQueryUserNotificationState
+EqualSid
+CREDENTIALW
+CRED_TYPE
+CRED_PERSIST
+SendNotifyMessage
+HWND_BROADCAST
+SYSTEM_POWER_CAPABILITIES
+IUIAutomationSelectionPattern

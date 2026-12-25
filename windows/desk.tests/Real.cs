@@ -1,0 +1,61 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Understudy.Windows;
+
+namespace Understudy.Tests;
+
+/// <summary>Tests with real windows. They take the mouse and the keyboard, one after the other.</summary>
+public abstract class Real : Checks
+{
+    internal static readonly Programs Programs = new();
+    internal static readonly Desktop Desktop = new(Programs);
+    [ModuleInitializer] internal static void Use()
+    {
+        // Never the folder or the pipe of an app that is installed here.
+        Environment.SetEnvironmentVariable("UNDERSTUDY_HOME", Path.Combine(Path.GetTempPath(), $"us-home-{Environment.ProcessId}"));
+        Later.Trouble = e => Console.Error.WriteLine(e);
+        Rules.Apps = Programs;
+        Session.Drawing = new Pictures();
+    }
+    protected static void Go(Func<Task> what) => Loop.Run(what);
+    /// <summary>What a task of the user's own has that is at work before them.</summary>
+    protected static Pass Begun(bool hands = true) { var p = new Pass(); p.Begin(); p.Hands(hands); return p; }
+    protected static async Task<bool> Until(Func<Task<bool>> f, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if (await f()) return true; return false; }
+}
+
+/// <summary>The practice app, started anew for one test.</summary>
+internal sealed class Practice : IAsyncDisposable
+{
+    private static readonly string exe = Understudy.Windows.Programs.Real(Path.Combine(AppContext.BaseDirectory, "Practice.exe"))!;
+    public AppSurface App { get; private set; } = null!;
+    public RealApp Real { get; private set; } = null!;
+    public Pass Pass { get; private set; } = null!;
+    public static string Exe => exe;
+    public static async Task<Practice> Open(string? file = null, Pass? pass = null)
+    {
+        var p = new Practice { Pass = pass ?? new Pass() };
+        if (pass == null) { p.Pass.Begin(); p.Pass.Hands(true); }
+        p.Real = (RealApp)await Tests.Real.Desktop.Work(exe, file == null ? [] : [file], p.Pass, false, default);
+        p.App = new AppSurface(p.Real, p.Pass, file == null ? null : [file]);
+        for (var end = Awake.Now + 15; Awake.Now < end && !(await p.App.Read()).Text.Contains("Press me"); await Task.Delay(50)) { }
+        return p;
+    }
+    public async Task<string> Text() => (await App.Read()).Text;
+    /// <summary>What the app itself says has happened in it.</summary>
+    public async Task<string> Said() => (await Real.Look()).SelectMany(n => n.All()).FirstOrDefault(n => n.Id == "said")?.Name ?? "";
+    public async Task<bool> Says(string what, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if ((await Said()).EndsWith(": " + what, StringComparison.Ordinal)) return true; return false; }
+    /// <summary>The number of the control with this name, as the model would find it.</summary>
+    public async Task<int> Id(string name, string? role = null)
+    {
+        var text = await Text();
+        var line = text.Split('\n').FirstOrDefault(l => l.Contains(name) && l.Contains('[') && (role == null || l.Contains(role))) ?? throw new Failure($"no {role} {name} in\n{text}");
+        return int.Parse(Rx.Make(@"\[(\d+)\]").Match(line[..(line.IndexOf(name, StringComparison.Ordinal) + name.Length)] is var before && before.Contains('[') ? before : line).Groups[1].Value);
+    }
+    public async Task<string?> Do(params object[] act)
+    {
+        var a = Make.A(act);
+        await App.About(a);
+        return await App.Do(a);
+    }
+    public ValueTask DisposeAsync() { try { using var p = Process.GetProcessById(Real.Pid); p.Kill(); p.WaitForExit(3000); } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { } return ValueTask.CompletedTask; }
+}

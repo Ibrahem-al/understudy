@@ -486,7 +486,8 @@ public sealed class AppTests : Checks
             Expect(!(await s.Open("Calculator")).Failed && !(await s.Do([Do("key", text: "ctrl+i", harmless: true)])).Failed);
             may = true;
             while (t.Notepad["title"].Value != "beside it") await Task.Delay(10);
-            await Task.Delay(1300);
+            await Eventually("the older one waits", () => !string.IsNullOrEmpty(t.Desk.Job(1)?.Why));
+            await Task.Delay(300);
             Expect(!t.Calls.Contains("key ctrl+b") && t.Desk.Job(1)?.Why == "it goes on after “Calculator”", t.Desk.Job(1)?.Why);
             Expect(!(await s.Do([Do("key", text: "ctrl+u", harmless: true)])).Failed);
             isOver = true;

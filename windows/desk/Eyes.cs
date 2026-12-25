@@ -130,6 +130,9 @@ internal sealed class Eyes
         }
         // A page says where it is this way.
         else if (type == Understudy.Node.Document && isPage && string.IsNullOrEmpty(value) && hasLegacy) value = Text(e, Id.UIA_LegacyIAccessibleValuePropertyId);
+        // Some lists that open say what is chosen only this way, and some fields only what is written in them.
+        else if (!isPage && !hasValue && type == Understudy.Node.ComboBox) value = Chosen(e);
+        else if (!isPage && !hasValue && !isPassword && type is Understudy.Node.Edit or Understudy.Node.Document && Flag(e, Id.UIA_IsTextPatternAvailablePropertyId)) value = Written(e);
         var can = Can.None;
         if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
         if (hasToggle) can |= Can.Toggle;
@@ -143,11 +146,19 @@ internal sealed class Eyes
         {
             Key = Key(e), Type = type, Aria = Text(e, Id.UIA_AriaRolePropertyId).ToLowerInvariant(), Name = name, Help = Text(e, Id.UIA_HelpTextPropertyId), Value = value, Id = Text(e, Id.UIA_AutomationIdPropertyId), Class = Text(e, Id.UIA_ClassNamePropertyId), Url = url,
             Language = Language(Number(e, Id.UIA_CulturePropertyId)), Rect = Rect(e), IsEnabled = Flag(e, Id.UIA_IsEnabledPropertyId), HasKeyboard = Flag(e, Id.UIA_HasKeyboardFocusPropertyId), IsSelected = hasSelection && Flag(e, Id.UIA_SelectionItemIsSelectedPropertyId),
-            IsPassword = isPassword, IsReadOnly = isReadOnly, IsOn = toggle switch { 1 => true, 0 or 2 => false, _ => null }, IsOpen = state switch { 0 => false, 1 or 2 => true, _ => null }, Can = can, Handle = e,
+            IsPassword = isPassword, IsReadOnly = hasValue && isReadOnly, IsOn = toggle switch { 1 => true, 0 or 2 => false, _ => null }, IsOpen = state switch { 0 => false, 1 or 2 => true, _ => null }, Can = can, Handle = e,
             IsDialog = isDialog || Flag(e, Id.UIA_IsDialogPropertyId) || type == Understudy.Node.Window && depth > 0 && (Flag(e, Id.UIA_WindowIsModalPropertyId) || Text(e, Id.UIA_ClassNamePropertyId) == "#32770"),
         };
         if (depth < 120) foreach (var c in Inside(e)) { if (left <= 0) break; n.Add(Node(c, isPage, false, depth + 1, ref left)); }
         return n;
+    }
+    private static string? Chosen(IUIAutomationElement e)
+    {
+        try { return (e.GetCurrentPattern(UIA_PATTERN_ID.UIA_SelectionPatternId) as IUIAutomationSelectionPattern)?.GetCurrentSelection() is { Length: > 0 } s ? s.GetElement(0).CurrentName.ToString() : null; } catch (COMException) { return null; }
+    }
+    private static string? Written(IUIAutomationElement e)
+    {
+        try { return (e.GetCurrentPattern(UIA_PATTERN_ID.UIA_TextPatternId) as IUIAutomationTextPattern)?.DocumentRange.GetText(200_000).ToString(); } catch (COMException) { return null; }
     }
     private static readonly ConcurrentDictionary<int, string> languages = [];
     private static string Language(int id) => id is 0 or 0x1000 ? "" : languages.GetOrAdd(id, i => { try { return CultureInfo.GetCultureInfo(i).TwoLetterISOLanguageName; } catch (CultureNotFoundException) { return ""; } });
