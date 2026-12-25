@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Understudy.Windows;
 
 namespace Understudy.Tests;
@@ -17,8 +18,10 @@ public abstract class Real : Checks
 {
     internal static readonly Programs Programs = new();
     internal static readonly Desktop Desktop = new(Programs);
+    [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(nint context);
     [ModuleInitializer] internal static void Use()
     {
+        SetProcessDpiAwarenessContext(-4); // as the app does it: places are in real pixels
         // Never the folder or the pipe of an app that is installed here.
         Environment.SetEnvironmentVariable("UNDERSTUDY_HOME", Path.Combine(Path.GetTempPath(), $"us-home-{Environment.ProcessId}"));
         Later.Trouble = e => Console.Error.WriteLine(e);
@@ -60,8 +63,16 @@ internal sealed class Practice : IAsyncDisposable
     public RealApp Real { get; private set; } = null!;
     public Pass Pass { get; private set; } = null!;
     public static string Exe => exe;
-    public static async Task<Practice> Open(string? file = null, Pass? pass = null)
+    /// <param name="isOld">As an app that knows nothing of displays where everything is larger.</param>
+    public static async Task<Practice> Open(string? file = null, Pass? pass = null, bool isOld = false)
     {
+        if (isOld)
+        {
+            var i = new ProcessStartInfo(exe) { UseShellExecute = false };
+            i.Environment["__COMPAT_LAYER"] = "DPIUNAWARE";
+            using var its = Process.Start(i)!;
+            await Task.Run(() => its.WaitForInputIdle(15_000));
+        }
         var p = new Practice { Pass = pass ?? new Pass() };
         if (pass == null) { p.Pass.Begin(); p.Pass.Hands(true); }
         p.Real = (RealApp)await Tests.Real.Desktop.Work(exe, file == null ? [] : [file], p.Pass, false, default);

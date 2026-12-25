@@ -7,7 +7,7 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 271 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 275 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
@@ -32,6 +32,8 @@ What Windows made different from the Mac:
 - In Edge and Chrome, rich text fields take a value without telling the page. They are typed into.
 - Firefox calls everything pressable that lies in something pressable, and doesn't say what a closed list offers.
 - A window's place has an edge that one doesn't see. Places are counted from the edge that one does see, as in the picture.
+- The model gets pictures that are at most 1280 pixels wide. The places it names are turned back into places in the window before anything is judged or clicked.
+- An app that knows nothing of large displays draws itself small, and Windows makes that larger for the eye. Its picture is made larger in the same way.
 
 ## 3. The pipe, the command, the tools for agents
 

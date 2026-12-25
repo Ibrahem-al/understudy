@@ -366,6 +366,57 @@ public sealed class GettingInTests : BrowserTests
         await s.Do([new("set", "Dear all\nhello", letter)]);
         Expect(browser.Typed.SequenceEqual(["ctrl+a", "“Dear all”", "shift+return", "“hello”"]), string.Join(' ', browser.Typed));
     });
+    private const string cart = "<form><input label='Coupon'/><button>Place order</button></form><form><input label='Name again'/><button>Delete project</button></form><form><input label='City' most='4'/><button>Find</button></form>"
+        + "<form><input label='Username'/><input type='password' label='Password'/><button>Continue</button></form><input keys='1' label='Letter'/>";
+    /// <summary>What is typed comes as keys, and Return, Tab and space do more than write.</summary>
+    [Fact] public void TypingPressesNothingUnasked() => Loop.Run(async () =>
+    {
+        List<string> asked = [];
+        var says = false;
+        var s = Begin(Of(), "write on pad.example what I tell you", (q, how) => { asked.Add(how); return Task.FromResult(says); });
+        await s.Open("https://pad.example/");
+        browser.Put(browser.Last, "https://pad.example/", $"<page title='Cart'>{cart}<p>{string.Concat(Enumerable.Repeat("A long page is none where people sign in. ", 90))}</p></page>");
+        var p = browser.Last;
+        var text = (await s.Look()).Text;
+        int id(string name) => Find(text, name);
+        async Task never(Act a, string why) { var r = await s.Do([a]); Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why) && p.Done.Count == 0, $"{a}: {r.Text} {string.Join(' ', p.Done.Keys)}"); }
+        await never(new("type", "SAVE10\n", id("Coupon")), "Place order");
+        await never(new("type", "atlas\n", id("Name again")), "Delete project");
+        await never(new("type", "\n", id("Place order")), "Place order");
+        await never(new("type", " ", id("Place order")), "Place order");
+        await never(new("type", "x\t\n", id("Coupon")), "a tab");
+        await never(new("type", "x\tsecret", id("Username")), "a tab");
+        await never(new("type", "ada\n", id("Username")), "password");
+        await never(new("set", "x\ty", id("Letter")), "a tab");
+        // Saying that it is harmless changes nothing.
+        await never(new("type", "SAVE10\n", id("Coupon"), true), "Place order");
+        await never(new("type", "x\t\n", id("Coupon"), true), "a tab");
+        Expect(p.Values.Values.All(v => v == ""), string.Join('|', p.Values.Values));
+        // Without a number it is about what has the keyboard, and a letter alone may be a shortcut.
+        p.Keyboard = null;
+        await never(new("type", "x"), "possibly");
+        // The text alone is only a text, and with a yes the rest is done too.
+        Expect(!(await s.Do([new("type", "SAVE10", id("Coupon"))])).Failed && p.Values.ContainsValue("SAVE10") && p.Done.Count == 0);
+        says = true;
+        var order = new Act("type", "\n", id("Coupon"));
+        await s.AskUser("Place the order?", null, order);
+        Expect(asked is [var how] && how.Contains("presses “Place order” with Return"), string.Join(' ', asked));
+        Expect(!(await s.Do([order])).Failed && p.Done.GetValueOrDefault("Place order") == 1);
+        // A field that is full passes the keyboard on, and then Return would be for something else.
+        var r = await s.Do([new("type", "Lima\n", id("City"))]);
+        Expect(r.Text.Contains("something else has the keyboard") && !p.Done.ContainsKey("Find") && p.Values.ContainsValue("Lima"), r.Text);
+    });
+    /// <summary>In the field of a question that the page asks, Return is its OK.</summary>
+    [Fact] public void ReturnAnswersAQuestion() => Loop.Run(async () =>
+    {
+        var s = Begin(Of(), "tidy up on mine.example");
+        await s.Open("https://mine.example/projects");
+        browser.Last.Asks = ("Type the name to delete the project", "delete");
+        browser.HasField = true;
+        var id = Find((await s.Look()).Text, "Answer");
+        foreach (var a in new Act[] { new("type", "atlas\n", id), new("key", "return", id) }) { var r = await s.Do([a]); Expect(r.Failed && r.Text.Contains("NOT DONE") && !browser.Last.Done.ContainsKey("delete"), r.Text); }
+        Expect(!(await s.Do([new("type", "the atlas", id)])).Failed);
+    });
     /// <summary>A browser may do it when asked, say that it did and not do it, or not offer it at all.</summary>
     [Fact] public void EveryPageScrolls() => Loop.Run(async () =>
     {
@@ -854,8 +905,6 @@ public sealed class TabTests : BrowserTests
         Expect(await login("look up the order number in my email")("google.com", "to read", "mail.google.com/mail") && asked.Count == 3);
         Expect(await Throws<Failure>(() => one("chase.com", "", "chase.com/")));
     });
-    [Fact] public void TheVoiceSaysWhatWasReadBefore() =>
-        Expect(Session.Carried("to look it up · after reading mine.example and google.com") == "after reading mine.example and google.com" && Session.Carried("to look it up") == null);
 
     /// <summary>Between an agent's turn and the user's task: theirs is on at once, and the agent goes on afterwards with the time it had left.</summary>
     [Fact] public void AnAgentsTurnStepsAside() => Loop.Run(async () =>

@@ -46,17 +46,20 @@ public static class Wire
         try { await pipe.ConnectAsync(300, stop).ConfigureAwait(false); }
         catch (TimeoutException) { return null; }
         catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { throw new Failure($"{Home.Name} runs with other rights than this. Use it from a terminal or agent that was not started as administrator"); }
-        if (!IsApp(pipe)) throw new Failure($"something else than {Home.Name} answers in its place, so nothing was sent");
+        catch (UnauthorizedAccessException) { throw new NoEntry($"{Home.Name} runs with other rights than this. Use it from a terminal or agent that was not started as administrator"); }
+        if (!IsApp(pipe)) throw new NoEntry($"something else than {Home.Name} answers in its place, so nothing was sent");
         try
         {
             await Write(pipe, new() { ["command"] = command, ["args"] = args.DeepClone(), ["who"] = who }, stop).ConfigureAwait(false);
-            var r = Parse(await ReadLine(pipe, mostAnswered, stop).ConfigureAwait(false)) ?? throw new Failure($"{Home.Name} closed the connection");
+            var r = Parse(await ReadLine(pipe, mostAnswered, stop).ConfigureAwait(false)) ?? throw new NoEntry($"{Home.Name} closed the connection");
             if (r.Text("error") is { } e) throw new Failure(e);
             return r["result"] is JsonObject o ? (JsonObject)o.DeepClone() : [];
         }
-        catch (IOException) { throw new Failure($"{Home.Name} closed the connection"); }
+        catch (IOException) { throw new NoEntry($"{Home.Name} closed the connection"); }
     }
+
+    /// <summary>The app is there, but nothing gets through to it.</summary>
+    public sealed class NoEntry(string why) : Failure(why);
 
     private static FileStream? only;
     /// <summary>False when another copy is already running. Held until this one ends: looking whether the pipe is there would let two that start together both win.</summary>

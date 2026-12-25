@@ -91,7 +91,12 @@ public sealed record View(List<string> Lines, List<Item> Items) { public View() 
 public enum Left { Nothing, Field, Question }
 
 /// <summary>A picture of a window, as the bytes of a PNG or JPEG.</summary>
-public sealed record Picture(byte[] Bytes, int Width, int Height);
+public sealed record Picture(byte[] Bytes, int Width, int Height)
+{
+    /// <summary>How much smaller the model gets a picture of this size. More costs more and shows no more, and what is still bigger is made smaller on its way, after which a place in it would be another one.</summary>
+    public static double ScaleOf(double width, double height) => width <= 0 || height <= 0 ? 1 : new[] { 1, 1280 / width, 1568 / height, Math.Sqrt(1_150_000 / (width * height)) }.Min();
+    public double Scale => ScaleOf(Width, Height);
+}
 
 /// <summary>A web page or a window that can be read as text and acted on.</summary>
 public interface ISurface
@@ -113,6 +118,8 @@ public interface ISurface
     Task<View> Mark() => Read();
     /// <summary>Nothing more is pressed from here on, also not by an action that is under way. Comes before <see cref="Close"/>, which can take a while.</summary>
     void Halt() { }
+    /// <summary>A step with its places in the window's own pixels. The model names them as they are in the picture it has seen, and that can be a smaller one. It comes before anything else, so that what is judged, what the user is asked about and what is pressed are the same place.</summary>
+    Act InPixels(Act a) => a;
     /// <summary>Null when it worked, otherwise what went wrong, in words the model can use.</summary>
     Task<string?> Do(Act a);
     /// <summary>The field that has the keyboard is left, as it will be when <paramref name="a"/> is done, so that the user is asked about what will really be there.</summary>

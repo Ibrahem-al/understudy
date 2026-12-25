@@ -47,6 +47,8 @@ public interface IApp : IReach
     Task<List<Node>> Others();
     Task<bool> ComeForward();
     Task<Picture> Shoot();
+    /// <summary>The task is done with it. The program itself stays as it is, and can still come to the front.</summary>
+    void Close();
 }
 
 /// <summary>An app of the user's own, on their screen. It is never ended or saved from here.</summary>
@@ -100,8 +102,17 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         return Rules.IsExplorer(app.Title) && Rules.Opens(a) ? (false, await Row(a)) : null;
     }
     public void Halt() { isGone = true; pass.End(); }
-    public Task Close() { Halt(); return Task.CompletedTask; }
-    public Task<Picture> Shoot() => app.Shoot();
+    public Task Close() { Halt(); app.Close(); return Task.CompletedTask; }
+    /// <summary>The size that the window had in the last picture.</summary>
+    private (double Width, double Height)? pictured;
+    public async Task<Picture> Shoot() { var p = await app.Shoot(); pictured = (p.Width, p.Height); return p; }
+    private (double Width, double Height) Size => reading.Roots.FirstOrDefault() is { } r ? (r.Rect.Width, r.Rect.Height) : default;
+    public Act InPixels(Act a)
+    {
+        var (w, h) = pictured ?? Size;
+        var k = Picture.ScaleOf(w, h);
+        return a with { X = a.X / k, Y = a.Y / k, ToX = a.ToX / k, ToY = a.ToY / k };
+    }
     public async Task<Box?> Spot(Act a) { await Current(); return a.Id is { } i && reading.Of(i) is { } n && await app.IsSeen(n) ? n.Rect with { X = n.Rect.X - reading.Origin.X, Y = n.Rect.Y - reading.Origin.Y } : null; }
 
     public async Task<string?> Do(Act a)
@@ -116,6 +127,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
             if (n == null) return $"[{i}] is no longer in the window";
             if (!n.IsEnabled) return $"[{i}] is disabled";
         }
+        if ((a.ToX != null || a.Id == null && a.X != null) && pictured is { } p && (Math.Abs(p.Width - Size.Width) > 1 || Math.Abs(p.Height - Size.Height) > 1)) return "NOT DONE: the window in front has another size than in the picture you have seen, so something else is at that place. Look again";
         // A moment has gone by since then.
         if (a.Guarded && agreed is { } was && reading.Row(a) != was || a is { Kind: "drag", ToX: { } dx, ToY: { } dy } && dropped is { } onto && reading.Drop(dx, dy) != onto) return Session.Changed;
         var role = n == null ? "" : reading.Role(n) ?? "";
@@ -327,7 +339,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         var wanted = text.Trim('\n', '\r');
         var field = await app.Focused();
         var was = field?.Value;
-        await app.Type(text);
+        if (await Lines(app, text) is { } part) return part;
         if (wanted == "" || field == null || was == null) return null;
         string? now = null;
         for (var t = 0; t < 20; t++) { now = (await app.Focused()) is { } f && f.Key == field.Key ? f.Value : null; if (now == null || now.Replace("\r\n", "\n").Replace('\r', '\n').Contains(wanted.Replace("\r\n", "\n"))) return null; await Task.Delay(25); }
@@ -336,6 +348,29 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         var same = 0;
         while (same < Math.Min(now!.Length, was.Length) && now[same] == was[same]) same++;
         return $"typed, but the app changed the text. From there on it shows \"{now[same..].Cut(200)}\"";
+    }
+    /// <summary>Types it line by line. A new line is Return, and only what has the keyboard now was judged for that. After it something else may have the keyboard, such as the next field, and the rest isn't for that.</summary>
+    internal static async Task<string?> Lines(IReach r, string text)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        if (lines.Length == 1) { await r.Type(text); return null; }
+        var at = await r.Focused();
+        async Task<bool> moved() => at == null || (await r.Focused())?.Key != at.Key;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var isMore = lines.Skip(i).Any(l => l != "");
+            if (i > 0)
+            {
+                if (at != null && await moved()) return "NOT DONE: something else has the keyboard now, so Return was not pressed, and only a part is typed. Look again";
+                await r.Key("return", 0.03);
+                if (!isMore) continue;
+                // What Return does comes a moment later. In a text of several lines it is only a new line.
+                if (at == null || !Reading.IsTall(at)) await Task.Delay(120);
+                if (await moved()) return $"NOT DONE: Return was pressed after line {i} of {lines.Length}, and the rest was not typed, because something else has the keyboard now. Look again";
+            }
+            if (lines[i] != "") await r.Type(lines[i]);
+        }
+        return null;
     }
     private static string Stamp(string? file) { try { return file != null && new FileInfo(file) is { Exists: true } f ? $"{f.Length} {f.LastWriteTimeUtc.Ticks}" : ""; } catch (IOException) { return ""; } }
 

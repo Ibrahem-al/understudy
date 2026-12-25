@@ -85,6 +85,6 @@ public static class Letters
 }
 
 /// <summary>Why something didn't work, in words for the user or the model.</summary>
-public sealed class Failure(string why) : Exception(why) { public override string ToString() => Message; }
+public class Failure(string why) : Exception(why) { public override string ToString() => Message; }
 /// <summary>The user has stopped this, or whoever wanted it is gone.</summary>
 public sealed class Stopped() : OperationCanceledException("stopped") { public override string ToString() => "stopped"; }

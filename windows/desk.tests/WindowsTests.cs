@@ -73,6 +73,53 @@ public class WindowsTests : Real
         h.Listen(false);
         Expect(!h.IsListening && !h.IsDown);
     });
+    /// <summary>What listens to the user's hand and what reads a window has a thread of its own, and none of them stays, however soon it is over.</summary>
+    [Fact] public void NoThreadStays() => Go(async () =>
+    {
+        static int threads() { using var p = System.Diagnostics.Process.GetCurrentProcess(); return p.Threads.Count; }
+        using var guard = new Guard(SynchronizationContext.Current!);
+        using var hands = new Hands(SynchronizationContext.Current!);
+        async Task round(int k)
+        {
+            guard.Listen(true);
+            hands.Listen(true);
+            var e = new Eyes("a test");
+            if (k % 4 > 0) await Task.Delay(k % 4);
+            guard.Listen(false);
+            hands.Listen(false);
+            e.Close();
+        }
+        for (var k = 0; k < 4; k++) await round(k);
+        await Task.Delay(1000);
+        var before = threads();
+        for (var k = 0; k < 60; k++) await round(k);
+        Expect(await Until(() => Task.FromResult(threads() < before + 20), 10), $"{before} → {threads()}");
+    });
+    /// <summary>The switch that lets a program's clicks count is for test copies: not where the user's own tasks are, and not in the copy that is installed, whatever way leads there.</summary>
+    [Fact] public void OnlyATestCopyHasATestHand()
+    {
+        var local = Path.Combine(Path.GetTempPath(), $"us-hand-{Guid.NewGuid():N}");
+        string own = Path.Combine(local, "Understudy"), app = Path.Combine(local, "Programs", "Understudy", "app"), installed = Path.Combine(app, "UnderstudyApp.exe"), test = Path.Combine(local, "a test"), built = Path.Combine(local, "built", "UnderstudyApp.exe");
+        foreach (var f in new[] { Path.Combine(own, "settings.json"), installed, Path.Combine(test, "settings.json"), built }) { Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, "{}"); }
+        // Links that lead there under another name.
+        string link(string name, string to)
+        {
+            var from = Path.Combine(local, name);
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", from, to]) { CreateNoWindow = true, UseShellExecute = false })!;
+            p.WaitForExit();
+            Expect(p.ExitCode == 0 && Directory.Exists(from), name);
+            return from;
+        }
+        string toOwn = link("other", own), toApp = link("more", app);
+        try
+        {
+            Expect(Guard.IsTest(test, built, "1", local));
+            foreach (var wish in new[] { null, "", "0", "true" }) Expect(!Guard.IsTest(test, built, wish, local), $"{wish}");
+            foreach (var data in new[] { null, own, own + "\\", own.ToUpperInvariant(), own.Replace('\\', '/'), Path.Combine(test, "..", "understudy"), toOwn }) Expect(!Guard.IsTest(data, built, "1", local), data);
+            foreach (var program in new[] { "", installed, installed.ToUpperInvariant(), Path.Combine(app, "..", "app", "UnderstudyApp.exe"), Path.Combine(toApp, "UnderstudyApp.exe"), Path.Combine(local, "Programs", "Understudy", "another.exe") }) Expect(!Guard.IsTest(test, program, "1", local), program);
+        }
+        finally { Directory.Delete(toOwn); Directory.Delete(toApp); Directory.Delete(local, true); }
+    }
     [Fact] public void TurnsKnobs()
     {
         var k = new RealKnobs();

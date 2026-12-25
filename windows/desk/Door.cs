@@ -64,6 +64,16 @@ public static class Door
         finally { PInvoke.CloseHandle(p); }
     }
 
+    /// <summary>Whether Windows has given this program the rights of an administrator that the user otherwise doesn't have. The app has the usual ones, so it can't look at who this is, and lets it in no more than a stranger.</summary>
+    public static unsafe bool IsRaised()
+    {
+        HANDLE t;
+        if (!PInvoke.OpenProcessToken(PInvoke.GetCurrentProcess(), TOKEN_ACCESS_MASK.TOKEN_QUERY, &t)) return false;
+        uint kind = 0, n = 0;
+        try { return PInvoke.GetTokenInformation(t, TOKEN_INFORMATION_CLASS.TokenElevationType, &kind, sizeof(uint), &n) && kind == 2; } // TokenElevationTypeFull. An administrator without a second kind of rights has 1
+        finally { PInvoke.CloseHandle(t); }
+    }
+
     // MARK: Who calls
 
     [StructLayout(LayoutKind.Sequential)] private struct Basic { public nint Status, Peb, Affinity, Priority, Id, Parent; }

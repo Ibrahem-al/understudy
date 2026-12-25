@@ -90,7 +90,7 @@ public sealed class Purse
     }
 }
 
-public sealed class Claude
+public sealed class Claude : IDisposable
 {
     private static readonly Uri real = new("https://api.anthropic.com/");
     private readonly HttpClient http;
@@ -111,6 +111,8 @@ public sealed class Claude
         // No redirect is followed, so the key goes to nobody else.
         http = new HttpClient(to ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, MaxConnectionsPerServer = 20, ConnectTimeout = TimeSpan.FromSeconds(20), PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5) }) { Timeout = Timeout.InfiniteTimeSpan };
     }
+
+    public void Dispose() => http.Dispose();
 
     /// <summary>Opens the connection ahead of time, so the first answer of a task comes sooner.</summary>
     public void Warm() => _ = Task.Run(async () =>

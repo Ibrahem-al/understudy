@@ -31,7 +31,7 @@ public sealed partial class Session
         {
             if (Front is not { } f || f.Returns == returns.GetValueOrDefault(n) || a.Kind == "scroll") return false;
             (yes, old) = (null, []);
-            failed = $"Action {k + 1} ({a.Described}) was NOT DONE: another task of the user's has worked in here since you last looked, so something else may be open now. See what is there, and go on from that.";
+            failed = $"Action {k + 1} ({list[k].Described}) was NOT DONE: another task of the user's has worked in here since you last looked, so something else may be open now. See what is there, and go on from that.";
             return true;
         }
         void handsDone() { if (w is IBefore b) Front?.HandsDone(b); }
@@ -39,7 +39,7 @@ public sealed partial class Session
         {
             while (i < list.Count)
             {
-                var a = list[i];
+                var (a, told) = (w.InPixels(list[i]), list[i].Described);
                 bool isNews()
                 {
                     if (!hasNews()) return false;
@@ -70,7 +70,7 @@ public sealed partial class Session
                     // It goes on when they let go of the mouse and the keyboard. Before it is judged, because they may have changed something.
                     if (w is BrowserSurface s)
                     {
-                        if (await Carries(a, s) is { } no) { failed = $"Action {i + 1} ({a.Described}) was NOT DONE: {no.Text}"; break; }
+                        if (await Carries(a, s) is { } no) { failed = $"Action {i + 1} ({told}) was NOT DONE: {no.Text}"; break; }
                         if (Front != null) { if (isReal) { await Front.Hands(true); await Front.LetGo(); } else await Front.HandsOff(s); }
                         if (isAnothers(a, i)) break;
                     }
@@ -85,7 +85,7 @@ public sealed partial class Session
                             if (a.Id != null && a.Kind is not ("drag" or "key") && await Maybe(() => Still(w)) is { } shows && seen.GetValueOrDefault(n) is { } last && shows.SequenceEqual(last.Lines)) touches[n] = Front.Touches;
                             else
                             {
-                                failed = $"Action {i + 1} ({a.Described}) was NOT DONE: the user has used the mouse or the keyboard since you last looked, so something else may be in front or selected now. See what is there, and go on from that.";
+                                failed = $"Action {i + 1} ({told}) was NOT DONE: the user has used the mouse or the keyboard since you last looked, so something else may be in front or selected now. See what is there, and go on from that.";
                                 break;
                             }
                         }
@@ -125,10 +125,10 @@ public sealed partial class Session
                 isReal = false;
                 i++;
                 Actions++;
-                Log.Add(a.Described + (wrong != null ? $"  -> {wrong}" : ""));
+                Log.Add(told + (wrong != null ? $"  -> {wrong}" : ""));
                 if (wrong != null)
                 {
-                    failed = $"Action {i} ({a.Described}) {(wrong.StartsWith("NOT DONE") ? "was " : "failed: ")}{wrong}." + (i < list.Count ? " The ones after it were not done." : "");
+                    failed = $"Action {i} ({told}) {(wrong.StartsWith("NOT DONE") ? "was " : "failed: ")}{wrong}." + (i < list.Count ? " The ones after it were not done." : "");
                     break;
                 }
             }
@@ -311,7 +311,7 @@ public sealed partial class Session
         if (q == "") return new("Say in the question what you are about to do.", true);
         if (id == null && action == null) return new("Give the id of the control you will press after a yes, so the user sees what the yes is for.", true);
         var press = action ?? new Act("click");
-        press = press with { Id = press.Id ?? id };
+        press = w.InPixels(press with { Id = press.Id ?? id });
         var kind = Kind.Other;
         var isClick = press.Kind.Contains("click");
         var then = isClick ? await w.About(press) : null;
@@ -346,7 +346,7 @@ public sealed partial class Session
             "menu" => $"picks {step} from the menus of {place}",
             "right_click" => thing == "" ? $"picks {step} in the menu in {place}" : $"picks {step} in the menu of {thing}in {place}",
             "drag" => $"drags {(thing == "" ? "something " : thing)}in {place} {(onOther == "" ? "to another place" : $"onto {Words.Quote(onOther)}")}",
-            "set" or "type" when action != null => $"enters {step} {(thing == "" ? "" : "into " + thing)}in {place}",
+            "set" or "type" when action != null => $"enters {step} {(thing == "" ? "" : "into " + thing)}in {place}{(press.Kind != "type" || !Rules.IsLines(press.Text) ? "" : isField && c.Submits is { } main ? $", which presses {Words.Quote(main)} with Return" : ", with Return")}",
             _ when c.Name == "" => $"on {place}",
             _ when isField => (c.Submits is { } b ? $"presses {Words.Quote(b)} with Return, " : "") + $"in {Words.Quote(c.Name)} on {place}",
             _ => $"presses {Words.Quote(c.Name)} on {place}",

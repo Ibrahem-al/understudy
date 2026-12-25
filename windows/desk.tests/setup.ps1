@@ -134,12 +134,15 @@ public static bool Has(string name) { IntPtr e; return CredReadW(name, 1, 0, out
 '@
 if (-not $IsBare) { Expect ([Test.Vault]::Write($key, 'a-test')) 'no key could be saved'; cmdkey /list | Select-String 'Target|Anthropic' | ForEach-Object { Write-Host "$_" } }
 Setup 0 '-Uninstall'; Has '^Removed:'; Has 'your PATH|test|what was built'
+# The agent still runs, with the command as it was before the update.
+Has '^An agent that is open still uses .*understudy-\w+\.old'
 Expect (Test-Path -LiteralPath (Join-Path $data 'tasks.json')) 'their tasks are gone, and nobody said so'
 if (-not $IsBare) { Expect ([Test.Vault]::Has($key)) 'their key is gone, and nobody said so' }
 $agent.StandardInput.Close()
 [void]$agent.WaitForExit(10000)
 Setup 0 '-Uninstall', '-Everything'
 if (-not $IsBare) { Has '^  the API key'; Expect (-not [Test.Vault]::Has($key)) 'the key is still there' }
+Expect (-not (Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'understudy-*.old')) 'what was moved away is still there'
 foreach ($x in $target, $data, (Join-Path $repo 'windows/publish'), (Join-Path $repo 'windows/.dotnet'), (Join-Path $repo 'windows/core/obj')) { Expect (-not (Test-Path -LiteralPath $x)) "$x is still there: $(Get-ChildItem -LiteralPath $x -Recurse -Name -ErrorAction SilentlyContinue | Select-Object -First 10)" }
 if (-not $IsBare) { Expect (-not (Test-Path -LiteralPath $link) -and (Get-RawPath) -eq $path) "the Start menu or the PATH: $(Get-RawPath) instead of $path" }
 $left = @('.codex', '.cursor', '.gemini', '.agents', '.claude', '.config', 'AppData/Roaming/Code' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE $_) -Force -Recurse -ErrorAction SilentlyContinue } | Where-Object { $_.Name -like '*understudy*' })

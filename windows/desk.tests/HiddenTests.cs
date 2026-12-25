@@ -59,7 +59,8 @@ public class HiddenTests : Real
             Expect(await web.Says("Throw everything away?"), await web.Text());
             Expect(await web.Click("Cancel") is null);
             Expect(await web.Says("kept"), await web.Text());
-            Expect(await p.Shoot() is { Width: > 500 } shot && shot.Bytes.Length > 3000);
+            // A pixel in the picture is one of the page, so nothing has to be made bigger or smaller.
+            Expect(await p.Shoot() is { Width: > 500, Scale: 1 } shot && shot.Bytes.Length > 3000);
             Shots.Keep("hidden.png", (await p.Shoot()).Bytes);
             Expect(await web.Click("Another page", "link") is null);
             await p.Settle();
@@ -70,6 +71,67 @@ public class HiddenTests : Real
             // Nobody has noticed anything.
             Expect(Win.Front == front && Send.Last == at);
             Expect(Win.All().All(h => Win.Pid(h) != Win.Us));
+        }
+        finally { await p.Close(); }
+    });
+    /// <summary>What a page has left goes with it, and what a crash has left goes at the next start.</summary>
+    [WebFact] public void NothingOfAPageStays() => OnWindows(async () =>
+    {
+        var folder = Home.Path("web");
+        string[] left() => Directory.Exists(folder) ? Directory.GetDirectories(folder, "page-*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2 }) : [];
+        var (p, _) = await Open("/page.html");
+        try { Shots.Note($"a hidden page keeps its things in: {string.Join(' ', left().Select(d => Path.GetRelativePath(folder, d)))}"); }
+        finally { await p.Close(); }
+        Expect(await Until(() => Task.FromResult(left().Length == 0), 20), string.Join(' ', left()));
+        var old = Path.Combine(Path.GetTempPath(), $"us-web-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(old, "EBWebView", "page-0123456789ab", "Cache"));
+        Directory.CreateDirectory(Path.Combine(old, "EBWebView", "Default"));
+        File.WriteAllText(Path.Combine(old, "EBWebView", "page-0123456789ab", "Cache", "x"), "x");
+        HiddenPage.Tidy(old);
+        Expect(Directory.GetDirectories(Path.Combine(old, "EBWebView")) is [var one] && one.EndsWith("Default"));
+        Directory.Delete(old, true);
+    });
+    /// <summary>Return, Tab and space do more than write, so what is typed is judged for them too.</summary>
+    [WebFact] public void TypingPressesNothingUnasked() => OnWindows(async () =>
+    {
+        var (p, web) = await Open("/cart");
+        try
+        {
+            var says = false;
+            var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(says));
+            s.Add(p);
+            async Task never(string kind, string text, string name, string role, string why)
+            {
+                var r = await s.Do([new(kind, text, await web.Id(name, role), true)]);
+                Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why), $"{kind} {name}: {r.Text}");
+                Expect((await web.Text()).Contains("Nothing yet"), await web.Text());
+            }
+            await never("type", "SAVE10\n", "Coupon", "field", "Place order");
+            await never("type", "atlas\n", "Name again", "field", "Delete project");
+            await never("type", "\n", "Place order", "button", "Place order");
+            await never("type", " ", "Place order", "button", "Place order");
+            await never("type", "x\t\n", "Coupon", "field", "a tab");
+            await never("type", "x\tsecret", "Username", "field", "a tab");
+            await never("type", "ada\n", "Username", "field", "password");
+            await never("set", "x\ty", "Coupon", "field", "a tab");
+            await never("type", "x\n", "Voucher", "field", "Buy now");
+            await never("key", "return", "Voucher", "field", "Buy now");
+            // The text alone is only a text, and Return in a harmless form asks nobody.
+            var coupon = await web.Id("Coupon", "field");
+            var r = await s.Do([new("type", "SAVE10", coupon)]);
+            Expect(!r.Failed && (await web.Text()).Contains("SAVE10") && (await web.Text()).Contains("Nothing yet"), r.Text);
+            r = await s.Do([new("type", "Rom\n", await web.Id("City", "field"))]);
+            Expect(!r.Failed && await web.Says("1: found Rom"), r.Text);
+            // With a yes it is done.
+            says = true;
+            var order = new Act("type", "\n", coupon);
+            Expect((await s.AskUser("Place the order?", null, order)).Yes == true);
+            r = await s.Do([order]);
+            Expect(!r.Failed && await web.Says("2: ordered SAVE10"), r.Text);
+            // The field is full, and what has the keyboard then is something else.
+            Expect(await web.On("set", "City", "field", "") is null);
+            r = await s.Do([new("type", "Lima\n", await web.Id("City", "field"))]);
+            Expect(r.Text.Contains("something else has the keyboard") && !(await web.Text()).Contains("3: "), r.Text);
         }
         finally { await p.Close(); }
     });

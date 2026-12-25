@@ -133,6 +133,8 @@ internal sealed class Knob : Button
     }
     /// <summary>It has just come up, or it was somewhere else a moment ago.</summary>
     public void Hold() => (ready, isHeld) = (Awake.Now + 0.7, false);
+    /// <summary>It doesn't work yet.</summary>
+    internal bool IsWaiting => Awake.Now < ready;
     private bool IsByHand => PresentationSource.FromVisual(this) is HwndSource s && Guard?.IsByHand(s.Handle) == true;
     private void Begin() => isHeld = !NeedsHand || Awake.Now >= ready && IsByHand;
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { Begin(); base.OnMouseLeftButtonDown(e); }
@@ -149,6 +151,34 @@ internal sealed class Knob : Button
     protected override AutomationPeer OnCreateAutomationPeer() => NeedsHand ? new ByHand(this) : base.OnCreateAutomationPeer();
     /// <summary>What a screen reader hears of it. It offers no way to press it, because any program could use that way too.</summary>
     private sealed class ByHand(Knob k) : ButtonAutomationPeer(k) { public override object? GetPattern(PatternInterface p) => p == PatternInterface.Invoke ? null : base.GetPattern(p); }
+}
+
+/// <summary>Where each yes in a window is on the screen. One that has just come up, or was somewhere else a moment ago, waits before it works: the second click of two was meant for what was there before.</summary>
+internal sealed class YesPlaces
+{
+    private Dictionary<Knob, Point> places = [];
+    /// <summary>After everything in there has got its place.</summary>
+    public void Settle(FrameworkElement all)
+    {
+        all.UpdateLayout();
+        Dictionary<Knob, Point> now = [];
+        foreach (var k in Knobs(all).Where(k => k.IsYes && k.IsVisible))
+        {
+            var p = now[k] = k.PointToScreen(new(0, 0));
+            if (!places.TryGetValue(k, out var was) || Math.Abs(was.X - p.X) > 1 || Math.Abs(was.Y - p.Y) > 1) k.Hold();
+        }
+        places = now;
+    }
+    /// <summary>None of them counts as seen any more.</summary>
+    public void Forget() => places = [];
+    public static IEnumerable<Knob> Knobs(DependencyObject o)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
+        {
+            var c = VisualTreeHelper.GetChild(o, i);
+            if (c is Knob k) yield return k; else foreach (var x in Knobs(c)) yield return x;
+        }
+    }
 }
 
 /// <summary>Work that goes on. It moves by a step with everything that happens, and never by itself, so it costs nothing.</summary>

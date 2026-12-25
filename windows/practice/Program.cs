@@ -66,7 +66,8 @@ internal sealed class Main : Window
         colour.SelectionChanged += (_, _) => Say($"colour {colour.SelectedItem}");
         var sizes = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var s in new[] { "Small", "Large" }) { var r = new RadioButton { Content = s, Margin = new(0, 0, 12, 0) }; r.Checked += (_, _) => Say($"size {s}"); sizes.Children.Add(r); }
-        var press = new Button { Content = "Press me" };
+        // In a colour of its own, so that a test can find it in a picture.
+        var press = new Button { Content = "Press me", Background = System.Windows.Media.Brushes.Gold };
         press.Click += (_, _) => Say("pressed");
         var ask = new Button { Content = "Ask first" };
         ask.Click += (_, _) => Say(MessageBox.Show(this, "Throw everything away?", "Are you sure?", MessageBoxButton.YesNo) == MessageBoxResult.Yes ? "thrown away" : "kept");

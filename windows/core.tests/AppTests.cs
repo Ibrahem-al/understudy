@@ -67,8 +67,9 @@ public sealed class AppTests : Checks
         Expect((await menu("File > Delete")).Text.Contains("NOT DONE") && t.App.Calls.Count(c => c == "press delete") == 1);
         // Opened a second time it is the same one, and at the end it stays open.
         Expect(!(await s.Open("Notepad")).Failed && t.Opened.Count == 1);
+        Expect(!t.App.IsClosed);
         await s.Close();
-        Expect(!t.App.HasQuit && !t.Desktop.Log.Any(l => l.StartsWith("quit")));
+        Expect(t.App.IsClosed && !t.App.HasQuit && !t.Desktop.Log.Any(l => l.StartsWith("quit")));
     });
     [Fact] public void RiskyKeysWaitForAYes() => Loop.Run(async () =>
     {
@@ -666,6 +667,96 @@ public sealed class AppTests : Checks
     // MARK: Files
 
     private static Thing Row(string key, string file, params string[] more) => new(key, Node.DataItem, "", [new($"{key} name", Node.Text, file) { Rect = new(0, 0, 200, 20) }, .. more.Select((m, i) => new Thing($"{key} {i}", Node.Text, m) { Rect = new(200, 0, 200, 20) })]) { Rect = new(0, 0, 800, 20), IsSelected = true, TakesFocus = true };
+    /// <summary>Return in a window that isn't a dialog. Windows doesn't say which button it presses, so what stands beside the field counts.</summary>
+    [Fact] public void ReturnInAWindow() => Loop.Run(async () =>
+    {
+        static Box at(double x, double y, double w = 200, double h = 24) => new(x, y, w, h);
+        var t = new Stand { Makes = p => new(p, new()) { Windows = [new("window", Node.Window, "Shop",
+            new Thing("bar", Node.ToolBar, "", new Thing("trash", Node.Button, "Delete") { Rect = at(110, 60, 60) }) { Rect = at(100, 55, 800, 30) },
+            new Thing("top", Node.Pane, "", new Thing("query", Node.Edit, "Search all orders") { Rect = at(110, 100) }, new("go", Node.Button, "Find") { Rect = at(320, 100, 60) }) { Rect = at(100, 95, 800, 30) },
+            new Thing("fields", Node.Group, "Your order", new Thing("coupon", Node.Edit, "Coupon") { Rect = at(110, 200) }, new("more", Node.Button, "Details") { Rect = at(320, 200, 60) }, new("notes", Node.Edit, "Remarks") { Rect = at(110, 240, 400, 160) }) { Rect = at(100, 180, 800, 240) },
+            new Thing("order", Node.Button, "Place order") { Rect = at(700, 500, 100) }) { Rect = new(100, 50, 800, 600) }], Keyboard = "coupon" } };
+        var s = t.Session("fill in what I say in Notepad");
+        var v = (await s.Open("Notepad")).Text;
+        int id(string what) => Find(v, what);
+        async Task never(Act a, string why) { var r = await s.Do([a]); Expect(r.Failed && r.Text.Contains("NOT DONE") && r.Text.Contains(why) && t.App.Calls.Count == 0, $"{a.Described}: {r.Text} {string.Join('|', t.App.Calls)}"); }
+        int coupon = id("field \"Coupon"), notes = id("field \"Remarks"), query = id("field \"Search"), order = id("button \"Place order");
+        foreach (var end in new[] { "\n", "\r", "\u0003", "\u0085", "\u2028", "\f" }) { await never(Do("type", coupon, "x" + end, true), "Place order"); await never(Do("type", order, end, true), "Place order"); }
+        await never(Do("key", coupon, "return", true), "Place order");
+        await never(Do("key", text: "return", harmless: true), "Place order");
+        await never(Do("key", order, "return", true), "Place order");
+        await never(Do("type", coupon, "x\ty", true), "a tab");
+        await never(Do("key", coupon, "\u0003", true), "no shortcut");
+        // A search is for what belongs to it, and a text of several lines keeps its new lines. Nobody is asked about these.
+        var r = await s.Do([Do("type", query, "pens\n"), Do("key", query, "return"), Do("type", notes, "Dear all,\n\nhello")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["type pens", "key return", "key return", "type Dear all,", "key return", "key return", "type hello"]), $"{r.Text} {string.Join('|', t.App.Calls)}");
+        // A tab that is only written is a part of the text.
+        r = await s.Do([Do("set", coupon, "a\tb")]);
+        Expect(!r.Failed && t.App["coupon"].Value == "a\tb" && t.App.Calls[^1] == "write coupon", r.Text);
+        // With nothing beside it that needs a yes, Return is only Return, whatever the toolbar has.
+        t.App.Windows[0].Inside.RemoveAll(x => x.Key == "order");
+        await Task.Delay(200);
+        t.App.Calls.Clear();
+        r = await s.Do([Do("type", coupon, "x\n")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["type x", "key return"]), $"{r.Text} {string.Join('|', t.App.Calls)}");
+        // It leads into another field, and the rest wasn't for that one.
+        t.App.Windows[0].Inside.Add(new("secret", Node.Edit, "Password") { IsPassword = true, Rect = at(110, 450) });
+        t.App.ReturnTo = "secret";
+        t.App.Calls.Clear();
+        r = await s.Do([Do("type", coupon, "one\ntwo")]);
+        Expect(r.Text.Contains("after line 1 of 2") && t.App.Calls.SequenceEqual(["type one", "key return"]) && string.IsNullOrEmpty(t.App["secret"].Value), $"{r.Text} {string.Join('|', t.App.Calls)}");
+    });
+    /// <summary>The model sees a big window made smaller. Where it points to in there is one place for the rules, for the question and for the click.</summary>
+    [Fact] public void APlaceInAPictureIsThePlaceInTheWindow() => Loop.Run(async () =>
+    {
+        foreach (var (width, height, scale) in new[] { (2560.0, 1400.0, 0.5), (1920, 1080, 1280 / 1920.0), (1200, 800, 1) })
+        {
+            List<string> asked = [];
+            const double left = 100, top = 50;
+            Box at(double x, double y) => new(left + x * width - 40, top + y * height - 12, 80, 24);
+            var t = new Stand { Makes = p =>
+            {
+                var a = new PretendApp(p, new()) { Context = [new("copy", Node.MenuItem, "Copy")], Picture = new([1], (int)width, (int)height) };
+                a.Windows.Clear();
+                // What lies at the same numbers, taken for the window's own, is something else.
+                a.Windows.Add(new("window", Node.Window, "Drawing", new Thing("delete", Node.Button, "Delete") { Rect = at(0.8, 0.8) }, new("next", Node.Button, "Next") { Rect = at(0.4, 0.4) }, new("bare", Node.Button) { Rect = at(0.6, 0.2) },
+                    new("bin", Node.ListItem, "Recycle Bin") { Rect = at(0.9, 0.5) }) { Rect = new(left, top, width, height) });
+                return a;
+            } };
+            var s = t.Session("tidy up in Notepad", (_, d) => { asked.Add(d); return Task.FromResult(true); });
+            await s.Open("Notepad");
+            var text = (await s.Look()).Text;
+            Act on(string kind, double x, double y, string? to = null) => new Act(kind, to, harmless: true) { X = (int)(x * width * scale), Y = (int)(y * height * scale) };
+            bool near(string call, string kind, double x, double y) => Rx.Make(@"^(\w+) (-?[\d.]+),(-?[\d.]+)$").Match(call) is { Success: true } m && m.Groups[1].Value == kind && Math.Abs(double.Parse(m.Groups[2].Value) - left - x * width) < 3 && Math.Abs(double.Parse(m.Groups[3].Value) - top - y * height) < 3;
+            string last() => t.App.Calls.LastOrDefault() ?? "";
+            var spot = Rx.Make(@"no label, at (\d+),(\d+)").Match((await s.Open("Notepad")).Text + text);
+            Expect(spot.Success && Math.Abs(int.Parse(spot.Groups[1].Value) - 0.6 * width * scale) < 2 && Math.Abs(int.Parse(spot.Groups[2].Value) - 0.2 * height * scale) < 2, $"{spot.Value} {width}");
+            var r = await s.Do([on("click", 0.4, 0.4)]);
+            Expect(!r.Failed && near(last(), "click", 0.4, 0.4), $"{width}: {r.Text} {last()}");
+            r = await s.Do([on("right_click", 0.4, 0.4, "Copy")]);
+            Expect(!r.Failed && t.App.Calls[^1] == "press copy" && near(t.App.Calls[^2], "right", 0.4, 0.4), $"{width}: {r.Text} {string.Join('|', t.App.Calls)}");
+            var before = t.App.Calls.Count;
+            var delete = on("click", 0.8, 0.8);
+            r = await s.Do([delete]);
+            Expect(r.Failed && r.Text.Contains("deletes something") && r.Text.Contains(delete.Described) && t.App.Calls.Count == before, $"{width}: {r.Text}");
+            Expect((await s.AskUser("Delete it?", null, delete)).Yes == true && asked[^1].Contains("“Delete”"), string.Join('|', asked));
+            r = await s.Do([delete]);
+            Expect(!r.Failed && near(last(), "click", 0.8, 0.8), $"{width}: {r.Text} {last()}");
+            var drag = on("drag", 0.6, 0.2) with { ToX = 0.9 * width * scale, ToY = 0.5 * height * scale };
+            before = t.App.Calls.Count;
+            Expect((await s.Do([drag])).Text.Contains("NOT DONE") && t.App.Calls.Count == before);
+            Expect((await s.AskUser("Throw it away?", null, drag)).Yes == true && asked[^1].Contains("Recycle Bin"), string.Join('|', asked));
+            r = await s.Do([drag]);
+            Expect(!r.Failed && near(last(), "drag", 0.9, 0.5), $"{width}: {r.Text} {last()}");
+            // The user makes the window smaller, and the picture is of the old one.
+            before = t.App.Calls.Count;
+            t.App.Windows[0].Rect = new(left, top, width - 300, height);
+            r = await s.Do([on("click", 0.4, 0.4)]);
+            Expect(r.Failed && r.Text.Contains("another size") && t.App.Calls.Count == before, $"{width}: {r.Text}");
+        }
+        // Neither wider than this nor bigger than the model takes.
+        foreach (var (w, h) in new[] { (3840, 2160), (1000, 3000), (1280, 1280), (700, 500) }) { var k = Picture.ScaleOf(w, h); Expect(w * k < 1281 && h * k < 1569 && w * k * h * k < 1_151_000 && (k == 1 || w * h > 1_150_000), $"{w} {h} {k}"); }
+    });
     /// <summary>Where a drag ends, and what is opened in File Explorer.</summary>
     [Fact] public void WhatIsUnderneath() => Loop.Run(async () =>
     {

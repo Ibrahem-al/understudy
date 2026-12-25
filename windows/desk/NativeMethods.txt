@@ -58,6 +58,7 @@ MSLLHOOKSTRUCT
 SetWinEventHook
 UnhookWinEvent
 GetMessage
+PeekMessage
 TranslateMessage
 DispatchMessage
 PostThreadMessage
@@ -75,6 +76,7 @@ WM_LBUTTONUP
 OpenProcess
 QueryFullProcessImageName
 OpenProcessToken
+GetCurrentProcess
 GetTokenInformation
 GetSidSubAuthority
 GetSidSubAuthorityCount
@@ -106,6 +108,11 @@ MonitorFromWindow
 MonitorFromPoint
 GetMonitorInfo
 GetDpiForWindow
+GetWindowDpiAwarenessContext
+GetAwarenessFromDpiAwarenessContext
+GetCurrentObject
+GetObject
+BITMAP
 GetNamedPipeClientProcessId
 GetNamedPipeServerProcessId
 IsClipboardFormatAvailable

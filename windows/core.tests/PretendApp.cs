@@ -36,6 +36,8 @@ internal sealed class PretendApp : IApp
     public static string Name(string path) => Rules.Apps.Find(path)?.Title ?? Rules.Title(path);
     public int Pid { get; }
     public bool HasQuit { get; set; }
+    public bool IsClosed { get; private set; }
+    public void Close() => IsClosed = true;
     public bool IsInFront { get; set; } = true;
     public List<string> Calls { get; init; } = [];
     public List<Thing> Windows { get; init; } =
@@ -50,6 +52,8 @@ internal sealed class PretendApp : IApp
     public string Chosen { get; set; } = "";
     /// <summary>Where a tab leads.</summary>
     public string? TabTo { get; set; }
+    /// <summary>What has the keyboard after Return, a moment later.</summary>
+    public string? ReturnTo { get; set; }
     public bool HasCopiedSecret { get; set; }
     public Thing this[string key] => Windows.SelectMany(w => w.All()).First(t => t.Key == key);
     private Thing? Find(string? key) => Windows.SelectMany(w => w.All()).FirstOrDefault(t => t.Key == key);
@@ -73,7 +77,8 @@ internal sealed class PretendApp : IApp
     public Task<Node?> Focused() => Task.FromResult(Look().Result.SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard));
     public Task<List<Node>> Others() => Task.FromResult(Behind.Select(b => new Node { Key = $"behind {b}", Type = Node.Window, Name = b }).ToList());
     public Task<bool> ComeForward() => Task.FromResult(IsInFront = true);
-    public Task<Picture> Shoot() => throw new Failure("no picture here");
+    public Picture? Picture { get; set; }
+    public Task<Picture> Shoot() => Task.FromResult(Picture ?? throw new Failure("no picture here"));
     public Task<bool> Press(Node n)
     {
         if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Press)) return Task.FromResult(false);
@@ -100,6 +105,7 @@ internal sealed class PretendApp : IApp
     public Task Click(double x, double y, int times, bool isRight) { Ask(); Calls.Add($"{(isRight ? "right" : times == 2 ? "double" : "click")} {x},{y}"); if (isRight && Context.Count > 0) Popup("context", Context); return Task.CompletedTask; }
     public Task Drag(double x, double y, double toX, double toY, bool isRight, double seconds) { Ask(); Calls.Add($"drag {toX},{toY}"); return Task.CompletedTask; }
     public Task Wheel(double x, double y, bool isUp) { Ask(); return Task.CompletedTask; }
-    public Task Key(string key, double hold) { Ask(); if (key == "escape") Shut(); Calls.Add($"key {key}"); if (key == "tab" && TabTo != null) Keyboard = TabTo; return Task.CompletedTask; }
+    public Task Key(string key, double hold) { Ask(); if (key == "escape") Shut(); Calls.Add($"key {key}"); if (key == "tab" && TabTo != null) Keyboard = TabTo; if (key == "return" && ReturnTo is { } to) _ = Later(to); return Task.CompletedTask; }
+    private async Task Later(string to) { await Task.Delay(50); Keyboard = to; }
     public Task Type(string text) { Ask(); Calls.Add($"type {text}"); if (Find(Keyboard) is { Type: Node.Edit } t) t.Value += text; return Task.CompletedTask; }
 }

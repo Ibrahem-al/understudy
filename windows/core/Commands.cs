@@ -435,7 +435,7 @@ public sealed class Commands
             {
                 case "open":
                     if (a.Flag("account") == true) throw new Failure("no login of the user can be used here yet. If the task needs one, say so and finish: they have to do that part themselves");
-                    r = await s.Open(Text(a, "address", 2000), [.. a.Texts("files").Select(Agent.Whole)], a.Flag("keep") ?? false, a.Text("why") ?? "");
+                    r = await s.Open(Text(a, "address", 2000), [.. a.Texts("files").Select(f => Agent.Whole(f))], a.Flag("keep") ?? false, a.Text("why") ?? "");
                     break;
                 case "act":
                     if (h.Asking != null) throw new Failure("The user hasn't answered your question yet. Call ask_user with the same question to keep waiting.");

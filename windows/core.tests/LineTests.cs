@@ -208,12 +208,9 @@ public sealed class LineTests : Checks
         d.Add("x", "Codex", false);
         var (d2, w2) = Screen(f);
         Expect(d2.IsKept(k) && d2.IsKept(n) && d2.Lines.Count == 2);
-        // "Do what is on my list."
-        Expect(d.BeginKept().SequenceEqual([k, n]));
-        await Eventually("the first", () => d.Holder(app) == k);
-        Expect(d.Job(n)?.Why == "it comes after “k”");
-        w.End[k] = JobState.Done;
-        await Eventually("then the other", () => d.Holder(app) == n);
+        d.Now(k);
+        await Eventually("they said go", () => d.Holder(app) == k);
+        Expect(d.IsKept(n));
         d.StopAll();
         w2.End[n] = JobState.Done;
         d2.Resume(n);

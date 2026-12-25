@@ -91,8 +91,7 @@ internal sealed class RealApp : Reach, IApp
         if (!IsFront) { if (!Pass.MayTouch) return null; await ToFront(); }
         return await Eyes.Do(() => Eyes.Focused() is { } e && IsFront ? Eyes.Node(e, false) : null);
     }
-    protected override IUIAutomationElement? Base => Main is var m && !m.IsNull ? First(Eyes.Whole(m)) : null;
-    protected override string End => "";
+    protected override async Task<(IUIAutomationElement? First, string End)> Within(bool isAsked) => (isAsked && Main is { IsNull: false } m ? await Eyes.Do(() => First(Eyes.Whole(m))) : null, "");
     /// <summary>The biggest thing in the window that can be scrolled.</summary>
     private static IUIAutomationElement? First(IUIAutomationElement e)
     {
@@ -225,14 +224,14 @@ public sealed class Desktop(Programs programs) : IDesktop
         var title = programs.Find(at)?.Title ?? programs.Find(path)?.Title ?? Rules.Title(path);
         if (Win.IsAbove(pid)) throw Win.Above(title);
         var app = new RealApp(at, title, pid, pass);
-        if (isBehind)
+        try
         {
             // A program that has just started comes to the front by itself, sometimes twice.
-            for (var end = Awake.Now + 1.2; Awake.Now < end && !front.IsNull && Win.IsThere(front); await Task.Delay(50, stop))
-                if (app.IsInFront) { Win.PutBehind(h, front); await Win.ComeForward(front, 0.5); }
+            if (isBehind) for (var end = Awake.Now + 1.2; Awake.Now < end && !front.IsNull && Win.IsThere(front); await Task.Delay(50, stop)) { if (app.IsInFront) { Win.PutBehind(h, front); await Win.ComeForward(front, 0.5); } }
+            else await Win.ComeForward(h, 2.5);
+            return app;
         }
-        else await Win.ComeForward(h, 2.5);
-        return app;
+        catch { app.Close(); throw; }
     }
     private static async Task<HWND> First(Func<Task<HWND>> f, double limit) { try { return await f().Within(limit); } catch (Failure) { return default; } }
 

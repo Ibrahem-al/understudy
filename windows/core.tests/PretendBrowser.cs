@@ -40,6 +40,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
     public bool IsStuck { get; set; }
     /// <summary>So many presses on a button of a question do nothing.</summary>
     public int Deaf { get; set; }
+    /// <summary>Its questions have a field to write in.</summary>
+    public bool HasField { get; set; }
     /// <summary>Whether a page scrolls when it is asked to. Null: it says so, and nothing moves.</summary>
     public bool? Scrolls { get; set; } = true;
     /// <summary>New windows don't come to the front.</summary>
@@ -151,8 +153,11 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             p.Tall = y + 22 + p.Scrolled;
             List<Node> all = [root];
             if (p.Asks is { } q)
+            {
                 all.Add(new Node { Key = root.Key + "?", Type = Node.Window, IsDialog = true, Name = Links.Host(new Uri(p.Address)) + " says", Rect = new(300, 10, 300, 100) }.Add(
                     new Node { Key = root.Key + "?t", Type = Node.Text, Name = q.Text, Rect = new(310, 20, 200, 20) }, new Node { Key = root.Key + "?ok", Type = Node.Button, Name = "OK", Can = Can.Press, Rect = new(310, 50, 40, 20) }, new Node { Key = root.Key + "?no", Type = Node.Button, Name = "Cancel", Can = Can.Press, Rect = new(360, 50, 60, 20) }));
+                if (b.HasField) all[^1].Add(new Node { Key = root.Key + "?f", Type = Node.Edit, Name = "Answer", Can = Can.Write, HasKeyboard = p.Keyboard == root.Key + "?f", Rect = new(310, 35, 200, 20) });
+            }
             return Task.FromResult(all);
         }
         public async Task<Node?> Focused() => (await Look()) is { Count: > 0 } all ? all.SelectMany(r => r.All()).FirstOrDefault(n => n.Key == P.Keyboard) ?? all[0] : null; // otherwise the page itself has it
@@ -197,12 +202,32 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         public Task Click(double x, double y, int count, bool isRight) { Ask(); b.Typed.Add($"click {x},{y}"); return Task.CompletedTask; }
         public Task Drag(double x, double y, double toX, double toY, bool isRight, double seconds) { Ask(); return Task.CompletedTask; }
         public Task Wheel(double x, double y, bool isUp) { Ask(); return Task.CompletedTask; }
-        public Task Key(string key, double hold) { Ask(); b.Typed.Add(key); return Task.CompletedTask; }
+        public async Task Key(string key, double hold) { Ask(); b.Typed.Add(key); if (key is "return" or "tab" or "space") await Hit(key); }
+        /// <summary>What these keys do on a real page: Return in a form presses its button, Tab goes on to the next field or button, and both Return and space press a button that has the keyboard.</summary>
+        private async Task Hit(string key)
+        {
+            var all = (await Look()).SelectMany(r => r.All()).ToList();
+            if (all.FirstOrDefault(n => n.HasKeyboard) is not { Handle: XElement e } n) return;
+            if (key == "tab") { P.Keyboard = all.SkipWhile(x => x != n).Skip(1).FirstOrDefault(x => x.Type is Node.Edit or Node.Button)?.Key; return; }
+            if (n.Type == Node.Button) await Press(n);
+            else if (key == "return" && e.Ancestors("form").FirstOrDefault()?.Descendants("button").FirstOrDefault() is { } main && all.FirstOrDefault(x => x.Handle == main) is { } button) await Press(button);
+        }
         public async Task Type(string text)
         {
             Ask();
             b.Typed.Add($"“{text}”");
+            foreach (var (part, key) in System.Text.RegularExpressions.Regex.Split(text, "(?<=[\n\t])").Select(p => (p.TrimEnd('\n', '\t'), p.EndsWith('\n') ? "return" : p.EndsWith('\t') ? "tab" : "")))
+            {
+                if (part != "") await Letters(part);
+                if (key != "") await Hit(key);
+            }
+        }
+        private async Task Letters(string text)
+        {
             if (await Focused() is not { } n || P.Keyboard is not { } k) return;
+            if (n.Type == Node.Button) { if (text.Contains(' ')) await Hit("space"); return; }
+            // It passes the keyboard on when it is full, as fields for a code do.
+            if ((string?)(n.Handle as XElement)?.Attribute("most") is { } most && text.Length >= int.Parse(most)) { P.Values[k] = text; await Hit("tab"); return; }
             if (n.Type != Node.ComboBox) P.Values[k] = P.Values.GetValueOrDefault(k, "") + text;
             else if (((string)((XElement)n.Handle!).Attribute("options")!).Split(',').FirstOrDefault(o => o.StartsWith(text, StringComparison.OrdinalIgnoreCase)) is { } o) P.Values[k] = o;
         }

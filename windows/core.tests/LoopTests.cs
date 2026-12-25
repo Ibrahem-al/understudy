@@ -143,5 +143,13 @@ public sealed class LoopTests : Checks
             (@"C:\Users\Émile\Documents\Taxes 2024.xlsx", "open Taxes 2024 in Excel", true), (@"C:\Users\Émile\Documents\Taxes 2024.xlsx", "open taxes 2024.xlsx", true), (@"~\Documents\letter.docx", "print the letter", true),
             (@"C:\Users\Émile\Documents\Taxes 2024.xlsx", "open my letter", false), (@"C:\Users\Émile\.ssh\id_rsa", "open my letter", false),
         }) Expect(Agent.IsNamed(file, goal, @"C:\Users\Émile") == isNamed, $"{file} · {goal}");
+        // OneDrive has moved some of their folders, and "~\Desktop" is still what everybody calls it.
+        static string place(string name) => name.ToLowerInvariant() switch { "desktop" => @"C:\Users\Émile\OneDrive\Desktop", "documents" => @"D:\Papers", _ => "" };
+        Expect(Agent.Whole(@"~\Desktop\x.txt", place) == @"C:\Users\Émile\OneDrive\Desktop\x.txt" && Agent.Whole("~/documents/a/b.txt", place) == @"D:\Papers\a\b.txt" && Agent.Whole(@"C:\x.txt", place) == @"C:\x.txt");
+        foreach (var s in new[] { @"~\Pictures\x.png", @"~\Desktop", @"~\Desktops\x.txt", @"~\x.txt" }) Expect(Agent.Whole(s, place) == Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + s[1..], s);
+        foreach (var (file, goal, isNamed) in new[]
+        {
+            (@"C:\Users\Émile\OneDrive\Desktop\x.txt", @"open ~\Desktop\x.txt", true), (@"D:\Papers\a\b.txt", "open ~/documents/a/b.txt", true), (@"D:\Papers\b.txt", "open ~/documents/a/b.txt", false), (@"C:\Users\Émile\Desktop\x.txt", @"open ~\Documents\x.txt", false),
+        }) Expect(Agent.IsNamed(file, goal, @"C:\Users\Émile", place) == isNamed, $"{file} · {goal}");
     }
 }

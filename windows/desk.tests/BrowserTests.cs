@@ -151,6 +151,44 @@ public class BrowserTests : Real
             finally { Site.LetGo(); }
         }, "/slow");
     });
+    /// <summary>The page says itself how far it is scrolled, and the list in it too.</summary>
+    [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
+    public void Scrolls(string file) => Go(() => Open(file, async (b, web, s, pass) =>
+    {
+        async Task<(int Page, int List)> at() { var t = await web.Text(); return Rx.Make(@"page at (\d+), list at (\d+)").Match(t) is { Success: true } m ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : throw new Failure($"it doesn't say where it is\n{t}"); }
+        async Task<(int Page, int List)> to(string where, int? id = null)
+        {
+            var was = await at();
+            var no = id is { } i ? await web.Do("do", "scroll", "id", i, "text", where) : await web.Do("do", "scroll", "text", where);
+            Expect(no == null, $"{where} {id}: {no}");
+            Expect(await Until(async () => await at() != was), $"{where} {id}: still at {was}");
+            // Some glide there.
+            for (var k = 0; k < 20 && await at() is var one && (await Task.Delay(120).ContinueWith(_ => at()).Unwrap()) != one; k++) { }
+            return await at();
+        }
+        Expect(await at() == (0, 0));
+        var down = await to("down");
+        Expect(down is { Page: > 200, List: 0 }, $"{down}");
+        var up = await to("up");
+        Expect(up.Page < down.Page && up.List == 0, $"{up}");
+        while (up.Page > 0) up = await to("up");
+        // With the number of something in the list it is the list that moves.
+        var row = await web.Id("Row 1", "button");
+        var list = await to("down", row);
+        Expect(list is { Page: 0, List: > 50 }, $"{list}");
+        var end = await to("end");
+        Expect(end.Page > 3000 && await web.Says("The end of the page"), $"{end}");
+        // At the end nothing moves any more, neither the page nor what the browser has around it.
+        var (tabs, front) = (await b.Tabs(), Win.Title(Win.Front));
+        var no = await web.Do("do", "scroll", "text", "down");
+        Expect(no?.Contains("any further") == true && await at() == end, no);
+        Expect((await b.Tabs()).SequenceEqual(tabs) && Win.Title(Win.Front) == front);
+        // Edge and Chrome do it when they are asked to, without bringing something into view.
+        await to("up");
+        var before = await at();
+        var isDone = await ((IBrowser)b).Page(s.Tab, pass).Scroll(null, true, false);
+        Expect(isDone == (file != "firefox.exe") && (!isDone || await Until(async () => (await at()).Page < before.Page)), $"{isDone} {before} {await at()}");
+    }, "/long"));
     private static async Task Keep(BrowserSurface s, string file, string what)
     {
         Shots.Keep($"{file}-{what}.txt", System.Text.Encoding.UTF8.GetBytes((await s.Read()).Text));

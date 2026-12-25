@@ -84,9 +84,11 @@ public static class Pages
         string answer = j.Answer.Trim(), first = First(answer), who = j.ByUser ? "" : $"{j.From}: ";
         List<PageAct> more = [PageAct.Of("Copy", Tap.Copy, j.Id)];
         if (j.ByUser) more.Add(new("Do it again", Do.Again, j.Id));
+        List<PageAct> acts = Session.ShownPage(j.Page) != null ? [PageAct.Of(j.Opened ? "Open again" : "Open page", Tap.Page, j.Id)] : [];
+        if (j is { ByUser: true, Cut: true }) acts.Insert(0, PageAct.Of("Go on", Tap.Further, j.Id));
         return new($"task {j.Id}", First(j.Title), who + j.State switch { JobState.Stopped => "Stopped.", JobState.Failed => first.StartsWith("It didn") ? first : $"Didn’t work. {first}".Trim(), _ => first == "" ? "Done." : first }, j.State == JobState.Done ? Mark.Good : Mark.Bad)
         {
-            Acts = Session.ShownPage(j.Page) != null ? [PageAct.Of(j.Opened ? "Open again" : "Open page", Tap.Page, j.Id)] : [],
+            Acts = acts,
             Whole = answer == "" ? "" : who + answer, MoreActs = answer == "" ? [] : more,
         };
     }
@@ -172,7 +174,7 @@ public static class Pages
             e.KeyRow(r),
             row("shortcut", r.Shortcut, r.Shortcut ? $"{Shortcuts.Shown(e.Settings.Shortcut)} opens the box" : $"{Shortcuts.Shown(e.Settings.Shortcut)} belongs to another app", r.Shortcut ? "Type what you want and press Enter." : "Choose another shortcut in Settings. The sign beside the clock opens the box too.", new PageAct("Settings", Do.Look, Text: "settings")),
             row("browser", r.IsBrowserFine, r.IsBrowserFine ? $"Your tasks use {r.Browser}" : $"Your tasks use Microsoft Edge, not {r.Browser}", r.IsBrowserFine ? "Your own one, where you’re signed in." : "Only Edge, Chrome and Firefox can be used. To change it, choose one of them as your browser in Windows."),
-            row("pages", r.HasPages, "Web pages out of sight", r.HasPages ? "Agents’ pages, and yours “in the background”. They’re signed in nowhere." : "The WebView2 Runtime from Microsoft is missing. Run windows\\setup.ps1 again."),
+            row("pages", r.HasPages, "Web pages out of sight", r.HasPages ? "Agents’ pages, and yours “in the background”. They’re signed in nowhere." : "The WebView2 Runtime is missing. Get it from Microsoft: developer.microsoft.com/microsoft-edge/webview2"),
         ];
         if (r.IsAbove) all.Add(row("above", false, "It runs as administrator", "It doesn’t need that, and shouldn’t have it. Quit it and start it from the Start menu."));
         return new(all.All(x => x.Mark == Mark.Good) ? "Ready" : "Almost ready") { Parts = [new("What it needs", all), new("What it can’t use", [new("never", "Windows that run as administrator", "Nor the questions that Windows itself asks on a dark screen. No other program may use those. You do that part.")])] };

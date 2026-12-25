@@ -24,5 +24,4 @@ public static class Links
     public static string Fragment(Uri u) => u.Fragment.StartsWith('#') ? u.Fragment[1..] : u.Fragment;
     /// <summary>The site a page is on: scheme, host and port.</summary>
     public static string Origin(Uri u) => $"{u.Scheme}://{Host(u)}:{u.Port}";
-    public static string Extension(Uri u) { var last = PlainPath(u).Split('/')[^1]; var dot = last.LastIndexOf('.'); return dot > 0 ? last[(dot + 1)..].ToLowerInvariant() : ""; }
 }

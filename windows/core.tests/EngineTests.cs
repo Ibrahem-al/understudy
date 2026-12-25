@@ -165,6 +165,7 @@ public sealed class EngineTests : Checks
         var j = await Over(e, e.Typed("find a train to Lyon"));
         Expect(j is { State: JobState.Failed, Cut: true }, $"{j.State} {j.Answer}");
         Expect(e.Cards([j.Id])[0].Buttons[0] is { Title: "Go on", IsStrong: true });
+        Expect(e.Home().Parts.SelectMany(p => p.Rows).First(r => r.Id == $"task {j.Id}").Acts[0] is { Title: "Go on", Tag.Tap: Tap.Further });
         var next = e.Typed("go on");
         Expect(e.Desk.Job(next) is { Follows: { } f, Goal: "find a train to Lyon" } && f == j.Id);
         await Over(e, next);
@@ -178,6 +179,30 @@ public sealed class EngineTests : Checks
         var again = Of();
         Expect(again.Desk.Jobs.Count == e.Desk.Jobs.Count && again.Settings is { DayLimit: 3, Front: false });
         again.ShutDown();
+    });
+    /// <summary>"Stop" ends what is going on, and no model has to understand it first. With a task chosen in the box, it is only that one.</summary>
+    [Fact] public void TypedStop() => Loop.Run(async () =>
+    {
+        // Nobody answers for a long time, so all of these are still at work.
+        Engine e = Of();
+        claude = new(new PretendClaude.Says(500, "nobody should ask")) { Takes = 60 };
+        int a = e.Typed("find a train to Lyon in the background"), b = e.Typed("find a hotel in Lyon in the background");
+        Task<JsonObject> agent(string c, params object[] o) { var x = O(o); x["session"] = "x"; x["wait"] ??= 0; return e.Commands.Run(c, x, "Codex"); }
+        await agent("queue", "goal", "read a page", "where", "web");
+        await Eventually("both are at work", () => claude.Asked == 2 && e.Desk.Jobs.Count(j => j.State == JobState.Working) == 2);
+        e.Entered("Stop.", a);
+        Expect(e.Desk.Job(a)?.State == JobState.Stopped && e.Desk.Job(b)?.State == JobState.Working && e.Desk.Jobs.Count == 3);
+        e.Entered("ok, stop please");
+        Expect(e.Desk.Jobs.All(j => j.State == JobState.Stopped) && e.Desk.Jobs.Count == 3, string.Join(", ", e.Desk.Jobs.Select(j => $"{j.Goal}: {j.State}")));
+        // With nothing at work, and with a task that is over already, it is no new task either.
+        e.Entered("stop");
+        e.Entered("stop everything", b);
+        await Task.Delay(200);
+        Expect(e.Desk.Jobs.Count == 3 && claude.Asked == 2, $"{e.Desk.Jobs.Count} {claude.Asked}");
+        // This is about something else.
+        e.Entered("stop the music");
+        Expect(e.Desk.Jobs.Count == 4);
+        e.ShutDown();
     });
     /// <summary>The user switches agents off: nothing of theirs goes on, and nothing new comes in.</summary>
     [Fact] public void AgentsCanBeSwitchedOff() => Loop.Run(async () =>

@@ -200,7 +200,6 @@ public static partial class Words
         var w = Name(words);
         return w != "" && all.Any(c => c.Name != "" && c.Name == w && (tab || !c.IsTab) && (c.IsMany || count == 1));
     }
-    public static bool MentionsTabs(string s) => Rx.Has(s, $@"\b(tabs?|open(ed)?|pages?|windows?|{Browser}|browser)\b");
     public static bool MentionsClosing(string s) => Rx.Has(s, @"\b(clos(e|ing)|shut|quit|exit|kill|clear|get(ting)? rid)\b");
 
     /// <summary>Whether they plainly say "close it" about one thing, as a sentence or a part of one: "find the paper tab and close it", "I'm done here, close this one please".

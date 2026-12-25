@@ -43,7 +43,7 @@ internal sealed class Pill : Floating
     /// <summary>The displays have changed, or how large things are on them.</summary>
     public void Again()
     {
-        if (Cards.Count == 0) { Hide(); built = []; ground.Child = null; places = []; return; }
+        if (Cards.Count == 0) { Hide(); built = []; ground.Child = null; places.Forget(); return; }
         var on = box is { } b ? Screen.At((int)b.MidX, (int)b.Y) : Screen.At();
         var top = box is { } o ? o.Bottom + 8 * on.Scale : on.Work.Y + 8 * on.Scale;
         // So high that it fits. A question is there whole, and results are shortened for it.
@@ -52,7 +52,8 @@ internal sealed class Pill : Floating
         while (lines > 2 && Cards.Any(c => c.Kind is CardKind.Good or CardKind.Bad) && HeightOf(ground, on) > on.Work.Bottom - top - 8 * on.Scale) Build(lines /= 2);
         Place(on, top);
         if (!IsVisible) { Appear(); Place(on, top); }
-        Settle();
+        UpdateLayout();
+        places.Settle(ground);
     }
     private void Build(int lines)
     {
@@ -70,27 +71,7 @@ internal sealed class Pill : Floating
         if (isWide) all.Width = Look.Wide;
         ground.Child = all;
     }
-    /// <summary>Where each yes is on the screen. One that was somewhere else a moment ago waits again before it works.</summary>
-    private Dictionary<Knob, Point> places = [];
-    private void Settle()
-    {
-        UpdateLayout();
-        Dictionary<Knob, Point> now = [];
-        foreach (var k in Knobs(ground).Where(k => k.IsYes && k.IsVisible))
-        {
-            var p = now[k] = k.PointToScreen(new(0, 0));
-            if (places.TryGetValue(k, out var was) && (Math.Abs(was.X - p.X) > 1 || Math.Abs(was.Y - p.Y) > 1)) k.Hold();
-        }
-        places = now;
-    }
-    internal static IEnumerable<Knob> Knobs(DependencyObject o)
-    {
-        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(o); i++)
-        {
-            var c = System.Windows.Media.VisualTreeHelper.GetChild(o, i);
-            if (c is Knob k) yield return k; else foreach (var x in Knobs(c)) yield return x;
-        }
-    }
+    private readonly YesPlaces places = new();
     /// <summary>A screen reader says it, because nothing gets the keyboard by itself.</summary>
     private void Say(Card c)
     {
@@ -100,7 +81,7 @@ internal sealed class Pill : Floating
     /// <summary>The user wants to go on here with their keyboard. False when there is nothing to press.</summary>
     public bool TakeKeyboard()
     {
-        if (!IsVisible || Knobs(ground).FirstOrDefault(k => k.IsVisible) is not { } first) return false;
+        if (!IsVisible || YesPlaces.Knobs(ground).FirstOrDefault(k => k.IsVisible) is not { } first) return false;
         MayActivate(true);
         PInvoke.SetForegroundWindow(Handle);
         Activate();

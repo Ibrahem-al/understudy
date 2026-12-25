@@ -70,6 +70,16 @@ internal static class Site
                 + "<button onclick=\"document.title='asked';prompt('What is it called?','a name')\">Name it</button><iframe title=Other src=https://other.example/there width=400 height=120></iframe>"); return;
             case "/file.txt": r.ContentType = "text/plain"; r.Headers.ContentDisposition = "attachment; filename=notes.txt"; await r.WriteAsync("notes"); return;
             case "/paper.pdf": r.ContentType = "application/pdf"; await r.Body.WriteAsync(Paper("The paper says forty two")); return;
+            // It says itself how far it and the list in it are scrolled.
+            case "/long": await html("<title>Long page</title><p id=at role=status style='position:fixed;top:0;right:8px;margin:0;background:#fff'>page at 0, list at 0</p><h1>Long page</h1><div id=l style='height:180px;width:300px;overflow:auto;border:1px solid'>"
+                + string.Concat(Enumerable.Range(1, 100).Select(n => $"<div style=height:30px><button>Row {n}</button></div>")) + "</div>" + string.Concat(Enumerable.Range(1, 120).Select(n => $"<p style=height:30px>Entry {n}</p>"))
+                + "<p>The end of the page</p><script>const at=document.getElementById('at'),l=document.getElementById('l'),say=()=>{at.textContent=`page at ${Math.round(scrollY)}, list at ${Math.round(l.scrollTop)}`};addEventListener('scroll',say);l.addEventListener('scroll',say)</script>"); return;
+            // Forms with buttons that need a yes. The last field passes the keyboard on when it is full.
+            case "/cart": await html("<title>Cart</title><h1>Cart</h1><p id=said role=status>Nothing yet</p><form data-does=ordered><label>Coupon <input></label> <button>Place order</button></form><form data-does=deleted><label>Name again <input></label> <button>Delete project</button></form>"
+                + "<form data-does='signed in'><label>Username <input></label> <label>Password <input type=password></label> <button>Continue</button></form><form data-does=found><label>City <input id=city></label> <button id=find>Find</button></form>"
+                + "<div><label>Voucher <input id=loose></label> <button type=button id=buy>Buy now</button></div><p>" + string.Concat(Enumerable.Repeat("A long page is none where people sign in. ", 90)) + "</p>"
+                + "<script>let n=0;const $=i=>document.getElementById(i),say=s=>{$('said').textContent=`${++n}: ${s}`};for(const f of document.forms)f.addEventListener('submit',e=>{e.preventDefault();say(f.dataset.does+' '+f.elements[0].value)});"
+                + "$('city').addEventListener('input',e=>{if(e.target.value.length==4)$('find').focus()});$('loose').addEventListener('keydown',e=>{if(e.key=='Enter')say('bought')});$('buy').addEventListener('click',()=>say('bought'))</script>"); return;
             case "/endless": await html("<title>Endless</title><h1>Endless</h1><div id=l></div><script>let n=0;const l=document.getElementById('l'),more=()=>{for(let i=0;i<30&&n<150;i++)l.insertAdjacentHTML('beforeend',`<p style=height:40px>Entry ${++n}</p>`)};more();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-50)setTimeout(more,200)})</script>"); return;
             default: r.StatusCode = 404; await html("<title>Not found</title><h1>Not found</h1>"); return;
         }

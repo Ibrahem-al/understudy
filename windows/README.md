@@ -6,7 +6,7 @@ Press **Ctrl+Alt+Space**, type what you want, press Enter. It happens at once, i
 
 ## Set it up
 
-It needs Windows 11 on an Intel, AMD or ARM processor, about 4 GB of free space while it is built, and no administrator. In PowerShell, in the folder of this repo:
+It needs Windows 11 on an Intel, AMD or ARM processor, about 4 GB of free space while it is built, and no administrator. Take a normal PowerShell window, not one that runs as administrator: the setup stops in such a one, and agents that run as administrator can't talk to Understudy. In the folder of this repo:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File windows\setup.ps1 -Check     # what is missing; changes nothing
@@ -23,7 +23,7 @@ It doesn't start when you sign in to Windows, unless you switch that on in Setti
 
 ## What it does
 
-- **At once and without a model:** open a site or an app by its name, close this tab, pause and play, volume, mute, "stop", "later", "in the background".
+- **At once and without a model:** open a site or an app by its name, close this tab, pause and play, volume, mute, "later", "in the background". "Stop" ends everything that is going on, or only the task that you have chosen in the box.
 - **Your tasks** in Edge, Chrome or Firefox, whichever is your default browser, each in a window of its own, and in your apps. It reads them as a screen reader does, through UI Automation, and presses their buttons the same way, mostly without moving the cursor. Nothing is added to your browser.
 - **Out of sight:** web pages in a WebView2 of its own, never on your screen, signed in nowhere.
 - **Agents:** `understudy mcp` is the MCP server, and `understudy help` lists the same as commands. In a turn that you allowed, an agent can use an app on your screen.
@@ -48,13 +48,13 @@ And on Windows as such:
 - Programs that tell screen readers nothing, such as most games. It then has only pictures of the window and the cursor to go by, and is much worse at it.
 - Firefox doesn't say what a list on a page offers until something is chosen. Understudy chooses by name there and looks whether it worked.
 - Some apps only answer to a real click, not to what screen readers use. A press then does nothing, and the next look shows that. In front of you it can then click with the cursor instead.
-- Private windows are read when you ask for something in them, but no pictures of them are taken.
+- Private windows are left alone: they aren't read, and nothing is done in them. Only "close all tabs" closes them too.
 
 ## What keeps you safe, and what doesn't
 
 The rules are the ones in [docs/SAFETY.md](../docs/SAFETY.md), in [core](core) (`Rules.cs`, `Meant.cs`, `Words.cs`, `Session.cs`), and the Mac app's tests for them run here too. This part is special to Windows:
 
-**An answer counts only from your own hand.** Any program may send clicks and keys on Windows, so for every "Allow" and for Enter in the box two things have to be true: Windows says that this very message came from a device (`GetCurrentInputMessageSource`), and a hook has just seen that press without the mark of a program on it. The button also offers nothing to press to other programs, waits a moment before it works, and waits again when it has moved. What this can't tell apart from you: a driver, a device that pretends to be a keyboard, and somebody who uses this PC over a remote connection. What it wrongly keeps out: the on-screen keyboard, and keys or clicks remade by AutoHotkey, PowerToys and the like. Then answer with the real mouse or keyboard.
+**An answer counts only from your own hand.** Any program may send clicks and keys on Windows. So for every "Allow" and for Enter in the box, Windows has to say that this very message came from a device (`GetCurrentInputMessageSource`). For the mouse and the keyboard there is a second check: a hook must just have seen that press without the mark of a program on it. Fingers and pens don't come by that hook, and it needs a moment until it listens; then the first check is the only one. The button also offers nothing to press to other programs, waits a moment before it works, and waits again when it has moved or when its window has come to the front. What this can't tell apart from you: a driver, a device that pretends to be a keyboard, and somebody who uses this PC over a remote connection. What it wrongly keeps out: the on-screen keyboard, and keys or clicks remade by AutoHotkey, PowerToys and the like. Then answer with the real mouse or keyboard.
 
 **The connection for agents** is a named pipe that only your own user account can open, not over the network and not from a sandbox. Each side looks which program is at the other end. A program that already runs as you can still start `understudy.exe` itself, and Windows offers nothing against that. So nothing that comes in there can say yes, answer a question or change a setting.
 
@@ -68,17 +68,18 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 271 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 275 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
 | Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, follow links, files to save, questions of a page, private windows |
 | Hidden pages | the same site in WebView2: never on the screen, never in front |
 | "Allow" only from a hand | clicks, keys and messages that a program sends, and buttons pressed through UI Automation. All refused |
 | The box, the pill and the window | the real app: opened with its keys, a task typed and done in the browser, an agent's session. Pictures in light and dark |
-| `setup.ps1` | from a fresh copy in a folder with spaces, an apostrophe, brackets and other letters in its name; with Windows PowerShell 5.1 and with PowerShell 7, with and without .NET on the machine: check, install, connect made-up agents, update while an agent is connected, remove. Nothing is left |
+| `setup.ps1` | from a fresh copy in a folder with spaces, an apostrophe, brackets and other letters in its name; with Windows PowerShell 5.1 and with PowerShell 7, with and without .NET on the machine: check, install, connect made-up agents, update while an agent is connected, remove. Nothing is left, except the old command in the folder for temporary files as long as an agent that is open still uses it: the setup says so, and takes it away the next time |
 
 Not tried yet, so don't rely on it:
 
 - With the real Claude, a real key and real sites. The loop runs against a stand-in for the API.
+- In a window that runs as administrator while your other programs don't. The machines at GitHub know only one kind of rights.
 - By a person: a real press on "Allow" (a test can only show that others are refused), Narrator, touch and pen.
 - Several displays, displays with different scales, the see-through materials and round corners (Windows leaves both out on virtual machines).
 - With real settings of real agents, and with sound that is really playing.

@@ -65,12 +65,22 @@ public sealed class HiddenPage : ISurface, IPatient
     public static Task<CoreWebView2Environment> Engine()
     {
         if (engine is { IsFaulted: false, IsCanceled: false } e) return e;
+        if (Interlocked.Exchange(ref isTidy, 1) == 0) Tidy(Home.Path("web"));
         return engine = CoreWebView2Environment.CreateAsync(null, Home.Path("web"), new CoreWebView2EnvironmentOptions
         {
             // Windows tells the engine that nobody sees its window, and then pages would stand still.
             AdditionalBrowserArguments = "--disable-features=CalculateNativeWinOcclusion --mute-audio --autoplay-policy=user-gesture-required --disable-backgrounding-occluded-windows --disable-renderer-backgrounding",
             AreBrowserExtensionsEnabled = false,
         });
+    }
+    private static int isTidy;
+    private const string private_ = "page-";
+    /// <summary>Each page takes its profile with it. When the app ended in the middle, by a crash or without power, some are left, and they go now.</summary>
+    internal static void Tidy(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var d in Directory.GetDirectories(folder, private_ + "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true }))
+            try { Directory.Delete(d, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
     /// <summary>Whether the engine is on this PC. Every Windows 11 has it, unless somebody has taken it away.</summary>
     public static bool IsThere { get { try { return !string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()); } catch (WebView2RuntimeNotFoundException) { return false; } } }
@@ -103,7 +113,7 @@ public sealed class HiddenPage : ISurface, IPatient
         var e = await Engine();
         stop.ThrowIfCancellationRequested();
         var o = e.CreateCoreWebView2ControllerOptions();
-        (o.ProfileName, o.IsInPrivateModeEnabled) = ("page-" + Guid.NewGuid().ToString("N")[..12], true);
+        (o.ProfileName, o.IsInPrivateModeEnabled) = (private_ + Guid.NewGuid().ToString("N")[..12], true);
         controller = await e.CreateCoreWebView2ControllerAsync((nint)Win.N(home), o);
         stop.ThrowIfCancellationRequested();
         (controller.BoundsMode, controller.ShouldDetectMonitorScaleChanges, controller.RasterizationScale) = (CoreWebView2BoundsMode.UseRawPixels, false, 1);
@@ -428,7 +438,7 @@ public sealed class HiddenPage : ISurface, IPatient
         {
             judged = null;
             var isNo = a.Id == cancel || a.Kind == "key" && a.Text?.StartsWith("esc", StringComparison.OrdinalIgnoreCase) == true || d.Kind == "alert";
-            return isNo || a.Kind == "set" ? null : new Control("dialog", d.Text);
+            return isNo || a.Kind == "set" ? null : new Control(a.Kind == "type" ? "field" : "dialog", d.Text); // what is typed there is only written, also a new line
         }
         var (frame, b) = await Route(a);
         if (Parse(await Said($"window.__agent?JSON.stringify({{page:__agent.page,control:__agent.about({Json(b, null)})}}):null", frame)) is not { } r) return null;
@@ -436,7 +446,8 @@ public sealed class HiddenPage : ISurface, IPatient
         if (r["control"] is not JsonObject c) return null;
         string text(string k) => c[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
         bool flag(string k) => c[k] is JsonValue v && v.TryGetValue<bool>(out var y) && y;
-        return new Control(text("role"), text("name"), flag("secret"), flag("card"), flag("message"), c["submits"] is JsonValue s && s.TryGetValue<string>(out var t) ? t : null, text("around"), flag("dialog"), text("language")) { IsOld = flag("old") };
+        var main = c["submits"] is JsonValue s && s.TryGetValue<string>(out var t) ? t : (c["beside"] as JsonArray)?.Select(x => (string?)x ?? "").FirstOrDefault(x => Rules.Press(x, "button").Is == Is.Ask);
+        return new Control(text("role"), text("name"), flag("secret"), flag("card"), flag("message"), main, text("around"), flag("dialog"), text("language")) { IsOld = flag("old") };
     }
     public async Task<string> Row(Act a)
     {

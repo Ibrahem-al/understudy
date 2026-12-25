@@ -214,18 +214,33 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
     /// <summary>"Opening example.com". From a fixed list, with nothing in it that a page or a model wrote.</summary>
     private async Task Say(string what, string? at = null) { var place = at ?? await session.Place(); ear.Doing(place == "" ? what : $"{what} {place}"); }
     /// <summary>Whether the user's own words name this file, with its ending or without. A page could ask for another one.</summary>
-    internal static bool IsNamed(string file, string goal, string? home = null)
+    internal static bool IsNamed(string file, string goal, string? home = null, Func<string, string>? place = null)
     {
+        place ??= Place;
         static string slashes(string s) => s.Replace('/', '\\');
         goal = slashes(goal.Replace(Added, "\n"));
         file = slashes(file);
         home = slashes(home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).TrimEnd('\\');
         string name = file.Split('\\')[^1], brief = name.LastIndexOf('.') is > 0 and var dot ? name[..dot] : name;
         bool has(string s) => goal.Contains(s, StringComparison.OrdinalIgnoreCase);
-        if (has("\\" + name)) return has(file) || home != "" && file.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase) && has("~" + file[home.Length..]); // then it is that one
+        bool isIn(string folder, string called) => folder != "" && file.StartsWith(slashes(folder) + "\\", StringComparison.OrdinalIgnoreCase) && has("~" + called + file[folder.Length..]);
+        if (has("\\" + name)) return has(file) || isIn(home, "") || moved.Any(m => isIn(place(m), "\\" + m)); // then it is that one
         return new[] { name }.Concat(brief.Length > 2 ? [brief] : []).Any(n => Rx.Has(goal, @"(?<![\p{L}\p{N}])" + global::System.Text.RegularExpressions.Regex.Escape(n) + @"(?![\p{L}\p{N}])"));
     }
-    internal static string Whole(string file) => file.StartsWith("~\\") || file.StartsWith("~/") ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + file[1..].Replace('/', '\\') : file;
+    /// <summary>Folders that lie somewhere else for many people, such as in OneDrive, while everybody goes on calling them by their old names.</summary>
+    private static readonly string[] moved = ["Desktop", "Documents", "Pictures", "Music", "Videos"];
+    private static string Place(string folder) => Environment.GetFolderPath(folder.ToLowerInvariant() switch
+    {
+        "desktop" => Environment.SpecialFolder.DesktopDirectory, "documents" => Environment.SpecialFolder.MyDocuments, "pictures" => Environment.SpecialFolder.MyPictures, "music" => Environment.SpecialFolder.MyMusic, _ => Environment.SpecialFolder.MyVideos,
+    });
+    /// <summary>"~\Desktop\x.txt" with where that really is.</summary>
+    internal static string Whole(string file, Func<string, string>? place = null)
+    {
+        if (!file.StartsWith("~\\") && !file.StartsWith("~/")) return file;
+        var rest = file[1..].Replace('/', '\\');
+        var first = rest.Split('\\')[1];
+        return moved.Contains(first, StringComparer.OrdinalIgnoreCase) && rest.Length > first.Length + 1 && (place ?? Place)(first) is { Length: > 0 } at ? at + rest[(first.Length + 1)..] : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + rest;
+    }
     private static string For(List<Act> actions)
     {
         var kinds = actions.Select(a => a.Kind).ToHashSet();
@@ -338,7 +353,7 @@ public sealed class Agent(Claude claude, Session session, Model[]? models = null
         {
             case "open":
             {
-                List<string> files = [.. input.Texts("files").Select(Whole)];
+                List<string> files = [.. input.Texts("files").Select(f => Whole(f))];
                 if (files.FirstOrDefault(f => !IsNamed(f, goal)) is { } other) return no($"Not opened: the user hasn't named the file {other.Split('\\', '/')[^1]}, and only files they name can be opened.");
                 o.WantsToSee ??= front == null && shows && (input.Flag("see") == true || Words.WantsToSee(goal));
                 if (front != null && input.ContainsKey("tab")) await Say("reading", session.IsAppInFront ? "what is in front of you" : "the page in front of you"); else await Say("opening", Name(text("target")));

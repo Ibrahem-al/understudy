@@ -12,6 +12,8 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
 {
     protected Eyes Eyes => read;
     protected Pass Pass => pass;
+    /// <summary>It isn't needed any more, and neither are the two threads.</summary>
+    public void Close() { read.Close(); act.Close(); }
     protected abstract bool IsPage { get; }
     /// <summary>The window it is in, which has to be in front for the cursor and the keyboard.</summary>
     protected abstract HWND Window { get; }
@@ -90,25 +92,36 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
         return await Do(() => { E(n).SetFocus(); return true; });
     }
     public virtual Task<bool> Raise(Node window) => throw new Failure("there is only this window");
-    public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Do(() =>
+    public async Task<bool> Scroll(Node? n, bool isUp, bool toEnd)
     {
-        for (var e = n != null ? E(n) : Base; e != null; e = read.Parent(e))
+        try
         {
-            if (Has<IUIAutomationScrollPattern>(e, P.UIA_ScrollPatternId) is { } p && p.CurrentVerticallyScrollable)
+            // Looked up first, because it can mean to read the whole window.
+            var (first, end) = await Within(n == null);
+            var from = n != null ? E(n) : first;
+            // Nothing opens here that could keep it waiting, so when there is no answer nobody knows whether it has moved.
+            return await act.Do(() =>
             {
-                var was = p.CurrentVerticalScrollPercent;
-                if (toEnd) p.SetScrollPercent(-1, isUp ? 0 : 100); // -1: stays as it is
-                else p.Scroll(ScrollAmount.ScrollAmount_NoAmount, isUp ? ScrollAmount.ScrollAmount_LargeDecrement : ScrollAmount.ScrollAmount_LargeIncrement);
-                if (toEnd || Math.Abs(p.CurrentVerticalScrollPercent - was) > 0.0001 || !(isUp ? was <= 0 : was >= 99.99)) return true;
-            }
-            if (Eyes.Key(e) == End) break;
+                if (pass.Refusal is { } no) throw new Failure(no);
+                for (var e = from; e != null; e = read.Parent(e))
+                {
+                    if (Has<IUIAutomationScrollPattern>(e, P.UIA_ScrollPatternId) is { } p && p.CurrentVerticallyScrollable)
+                    {
+                        var was = p.CurrentVerticalScrollPercent;
+                        if (toEnd) p.SetScrollPercent(-1, isUp ? 0 : 100); // -1: stays as it is
+                        else p.Scroll(ScrollAmount.ScrollAmount_NoAmount, isUp ? ScrollAmount.ScrollAmount_LargeDecrement : ScrollAmount.ScrollAmount_LargeIncrement);
+                        if (toEnd || Math.Abs(p.CurrentVerticalScrollPercent - was) > 0.0001 || !(isUp ? was <= 0 : was >= 99.99)) return true;
+                    }
+                    if (Eyes.Key(e) == end) break;
+                }
+                return false;
+            }, 5);
         }
-        return false;
-    });
+        catch (Eyes.Gone) { return false; }
+    }
     public Task<bool> BringIntoView(Node n) => Do(() => { if (Has<IUIAutomationScrollItemPattern>(E(n), P.UIA_ScrollItemPatternId) is not { } p) return false; p.ScrollIntoView(); return true; });
-    /// <summary>Where to begin when nothing is named, and the outermost thing that belongs to it.</summary>
-    protected abstract IUIAutomationElement? Base { get; }
-    protected abstract string End { get; }
+    /// <summary>What can be scrolled when nothing is named, if that <paramref name="isAsked"/>, and the key of the outermost thing that belongs to it.</summary>
+    protected abstract Task<(IUIAutomationElement? First, string End)> Within(bool isAsked);
 
     // MARK: What one sees
 

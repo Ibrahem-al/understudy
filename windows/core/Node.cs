@@ -72,6 +72,8 @@ public sealed class Reading(bool isPage)
         Origin = all.FirstOrDefault() is { } f ? (f.Rect.X, f.Rect.Y) : default;
     }
     public IReadOnlyList<Node> Roots => roots;
+    /// <summary>Places in the text are told as they are in the picture of the window. A page in the user's browser has none.</summary>
+    private double Scale => isPage || roots.FirstOrDefault() is not { } f ? 1 : Picture.ScaleOf(f.Rect.Width, f.Rect.Height);
     public Node? Of(int id) => nodes.GetValueOrDefault(id);
     public Node? Same(Node n) => roots.SelectMany(r => r.All()).FirstOrDefault(x => x.Key == n.Key);
     /// <summary>What has the keyboard, as far as it was seen.</summary>
@@ -144,6 +146,7 @@ public sealed class Reading(bool isPage)
     {
         var v = new View();
         int count = 0;
+        var scale = Scale;
         // A window that holds too much is read the way they see it: without what is scrolled away, and what has the keyboard comes first.
         bool isBig = false, isCut = false;
         HashSet<Node> way = [];
@@ -192,7 +195,7 @@ public sealed class Reading(bool isPage)
                 if (n.IsOpen is { } open && kind is "row" or "button" or "menu button" && n.IsOpen == true) line += " (open)";
                 if (!n.IsEnabled) line += " (disabled)";
                 var r = Place(n.Rect);
-                if (!named && double.IsFinite(r.MidX) && Math.Abs(r.MidX) < 1e5 && Math.Abs(r.MidY) < 1e5) line += $" (no label, at {(int)r.MidX},{(int)r.MidY})";
+                if (!named && double.IsFinite(r.MidX) && Math.Abs(r.MidX) < 1e5 && Math.Abs(r.MidY) < 1e5) line += $" (no label, at {(int)(r.MidX * scale)},{(int)(r.MidY * scale)})";
                 v.Lines.Add(line + "]");
                 v.Items.Add(new(i, r, named));
                 foreach (var c in parts([.. inside], seen)) walk(c, depth + 1, seen);
@@ -287,7 +290,7 @@ public sealed class Reading(bool isPage)
         if (below > 0) v.Lines.Add("(more below: scroll down)");
         return v;
     }
-    private static string Describe(Node n, int i, string role, string label)
+    private string Describe(Node n, int i, string role, string label)
     {
         var o = $"[{i} {role}";
         if (label != "") o += $" \"{Ellipsis(label, 90)}\"";
@@ -302,7 +305,7 @@ public sealed class Reading(bool isPage)
         if (n.IsSelected && !(role == "radio" && n.IsOn != null)) o += role == "radio" ? " (on)" : " (selected)"; else if (role == "radio" && n.IsOn == null) o += " (off)";
         if (n.IsOpen == true) o += " (expanded)";
         if (!n.IsEnabled) o += " (disabled)";
-        if (label == "" && role is not ("field" or "select" or "checkbox" or "radio")) o += $" (no label, at {(int)n.Rect.MidX},{(int)n.Rect.MidY})";
+        if (label == "" && role is not ("field" or "select" or "checkbox" or "radio")) o += $" (no label, at {(int)(n.Rect.MidX - Origin.X)},{(int)(n.Rect.MidY - Origin.Y)})";
         return o + "]";
     }
     /// <summary>What we write around a control ourselves, which is nothing the page says.</summary>
@@ -374,7 +377,7 @@ public sealed class Reading(bool isPage)
         var dialog = DialogOf(n);
         var isField = role == "field" || n.IsPassword;
         var words = string.Join(' ', label, n.Id, n.Help);
-        var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && a.Kind == "key" && FormOf(n) is { } f && f.All().Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
+        var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && (a.Kind == "key" || a.Kind == "type" && Rules.IsLines(a.Text)) && FormOf(n) is { } f && f.All().Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
             isField || a.Kind is "type" or "key" ? Submits(n) : null, isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", dialog != null, LanguageOf(n));
         return c with { IsOld = marked == null || marked.Contains(n.Key) };
     }
@@ -396,15 +399,35 @@ public sealed class Reading(bool isPage)
             // Without a form it is the nearest box with a button in it.
             if (box == null) foreach (var p in n.Up().Take(8)) { if (p.Type == Node.Document || TextOf(p, 1600).Length > 1500) break; if (buttons(p).Any()) { box = p; break; } }
         }
-        else box = DialogOf(n) ?? (n.Type == Node.Window ? n : n.Up().LastOrDefault(p => p.Type == Node.Window));
+        else if (DialogOf(n) is { } dialog) box = dialog;
+        else return Beside(n);
         if (box == null) return null;
-        var isDialog = isPage || box.IsDialog;
         var all = buttons(box).Take(40).Select(b => (Name: Label(b), Verdict: Rules.Press(Label(b), "button", isPage ? "" : TextOf(box, 1500)))).ToList();
         if (all.Count == 0) return null;
-        // A whole window has buttons for everything, and Return in a text presses none of them.
-        if (!isDialog) return null;
         return all.FirstOrDefault(b => b.Verdict.Is == Is.Ask).Name ?? all.FirstOrDefault(b => b.Verdict.Is == Is.Unsure).Name ?? all[0].Name;
     }
+    /// <summary>What holds things of its own, so that a button in there has nothing to do with a field elsewhere in the window.</summary>
+    private static readonly HashSet<int> apart = [Node.TitleBar, Node.MenuBar, Node.Menu, Node.ToolBar, Node.StatusBar, Node.Tabs, Node.List, Node.Tree, Node.Grid, Node.Table, Node.ListItem, Node.DataItem, Node.TreeItem, Node.Header, Node.ComboBox, Node.Spinner, Node.ScrollBar];
+    private const string leads = @"search|find|filter|address|location|\bpath\b|\burl\b|go to|go\b.{0,12}\b(file|line|page|folder)|quick open|such|buscar|cherch|cerca|zoek|sök|søg|szukaj|filtr|adress|dirección|indirizzo|поиск|найти|検索|搜索|查找|검색|بحث|חיפוש";
+    /// <summary>A window that is no dialog can have a button for Return too, and Windows doesn't say which one that is. So when one of those beside a field needs a yes, it may be that one. Return in a search
+    /// or an address is for what belongs to that field, and in a text of several lines it is a new line.</summary>
+    private string? Beside(Node n)
+    {
+        if (Role(n) is not ("field" or "checkbox" or "radio" or "select" or "slider" or "stepper") || IsTall(n)) return null;
+        var isSearch = Rx.Has(string.Join(' ', Label(n), n.Id, n.Class), leads);
+        static IEnumerable<Node> buttons(Node p, Node? but) => p.Children.Where(c => c != but).SelectMany(c => c.Type is Node.Button or Node.SplitButton ? c.IsEnabled && !IsWindowButton(c) ? [c] : [] : apart.Contains(c.Type) ? [] : buttons(c, null));
+        var last = n;
+        foreach (var p in n.Up())
+        {
+            var some = buttons(p, last).Select(Label).Where(l => l != "").Take(60).ToList();
+            if (some.FirstOrDefault(l => Rules.Judge(new Act("click"), new Control("button", l), true, true).Is == Is.Ask) is { } main) return main;
+            if (isSearch && some.Count > 0 || apart.Contains(p.Type) || p.Type == Node.Window) return null;
+            last = p;
+        }
+        return null;
+    }
+    /// <summary>Whether it is for a text of several lines, as far as one can tell.</summary>
+    internal static bool IsTall(Node n) => n.Type == Node.Document || n.Rect.Height > 100 || n.Value?.AsSpan().TrimEnd("\r\n").IndexOfAny('\n', '\r') >= 0;
     private static bool IsWindowButton(Node n) => n.Parent?.Type == Node.TitleBar || n.Id is "Minimize" or "Maximize" or "Restore" or "Close" or "Minimize-Restore" or "Maximize-Restore";
     private string Around(Node n)
     {

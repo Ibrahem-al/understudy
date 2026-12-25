@@ -152,9 +152,10 @@ public sealed class Engine
         var later = Words.Later(text);
         return Desk.Add(later ?? text, "You", true, later: later != null).Id;
     }
-    /// <summary>What was typed in the box: a new task, something for one that is at work, or "open it".</summary>
+    /// <summary>What was typed in the box: a new task, something for one that is at work, "open it", or "stop", which nobody has to understand first.</summary>
     public void Entered(string text, int? task = null)
     {
+        if (Words.IsStop(text)) { if (task is { } t) Desk.Stop(t); else StopWork(); return; }
         if (task == null && Words.IsOpenIt(text) && Desk.Jobs.Where(j => j.ByUser && j.IsOver && j.State != JobState.Stopped).MaxBy(j => j.Ended ?? j.Created) is { } last && HasWaiting(last)) { Visit(last.Id); return; }
         if (task is not { } i || !Desk.Tell(i, text)) Typed(text);
     }
@@ -174,7 +175,7 @@ public sealed class Engine
     {
         if (Claude.Cleaned(pasted) is not { } key) { KeyProblem = "That doesn’t look like a key of Anthropic’s. It begins with sk-ant- and has no spaces in it."; return null; }
         bool? works = null;
-        try { works = await connect(key, Purse).IsAccepted(); } catch (Exception e) when (e is Failure or HttpRequestException or OperationCanceledException) { }
+        try { using var once = connect(key, Purse); works = await once.IsAccepted(); } catch (Exception e) when (e is Failure or HttpRequestException or OperationCanceledException) { }
         if (works == false) { KeyProblem = "Anthropic doesn’t accept this key. Copy it once more, or make a new one."; return null; }
         if (!save(key)) { KeyProblem = "Windows couldn’t save the key. Try it once more."; return null; }
         (claude, KeyWorks, KeyProblem) = (null, works, "");

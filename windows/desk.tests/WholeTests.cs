@@ -100,6 +100,16 @@ public class WholeTests : Real
         Door.Install();
         var (code, text) = await Run("ping");
         Expect(code != 0, text);
+        // The setup may go on when nothing runs, and not when something is there that doesn't answer.
+        Expect(await Run("idle") is (0, _));
+        using (var stop = new CancellationTokenSource())
+        {
+            Wire.Serve((_, _, _) => Task.FromResult(new System.Text.Json.Nodes.JsonObject()), stop.Token);
+            (code, text) = await Run("idle");
+            Expect(code == 2 && text.Contains("something else"), $"{code} {text}");
+            stop.Cancel();
+        }
+        await Task.Delay(300);
         (code, text) = await Run("help");
         Expect(code == 0 && text.Contains("queue \"WHAT\""), text);
         // It starts the app by itself when an agent needs it.

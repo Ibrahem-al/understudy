@@ -65,7 +65,6 @@ public sealed class Pass
     private readonly Lock gate = new();
     private State state = State.Over;
     private bool hasHands;
-    public bool Lasts { get { lock (gate) return state == State.On; } }
     public bool IsOver { get { lock (gate) return state == State.Over; } }
     public void Begin() { lock (gate) state = State.On; }
     public void End() { lock (gate) state = State.Over; }

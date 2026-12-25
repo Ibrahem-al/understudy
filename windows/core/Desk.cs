@@ -274,14 +274,6 @@ public sealed class Desk
     }
     /// <summary>Whether it lies on the user's list until they say go.</summary>
     public bool IsKept(int id) => paused.Contains(id) && line.Contains(id) && Job(id)?.Later == true;
-    /// <summary>"Do what's on my list": the first at once, and each of the others when everything before it is done.</summary>
-    public List<int> BeginKept()
-    {
-        var all = line.Where(IsKept).ToList();
-        foreach (var id in all.Skip(1)) { paused.Remove(id); Edit(id, j => j with { State = JobState.Waiting }); }
-        if (all.Count > 0) Now(all[0]);
-        return all;
-    }
 
     /// <summary>The page of a task of the user's own that is over was opened for them.</summary>
     public void WasOpened(int id) { Edit(id, j => j with { Opened = true }); Save(); Changed(); }

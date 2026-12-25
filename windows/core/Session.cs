@@ -188,9 +188,6 @@ public sealed partial class Session
     private void Forget(int n) { seen.Remove(n); accounts.Remove(n); untouched.Remove(n); entered.Remove(n); fresh.Remove(n); }
     public const string TookBack = "The user took the question back, because they have just said something new. Read that first. If the step is still needed then, ask again.";
 
-    private const string after = "after reading ";
-    /// <summary>The part of a question that says what was read before.</summary>
-    internal static string? Carried(string why) => Rx.Make(after + @"[\w. -]+$", false).Match(why) is { Success: true } m ? m.Value : null;
     /// <summary>Whether the user's own words already let this task in there, so that nobody asks them. Their mail and messages: when they have asked for those. Everything else in
     /// front of them, always. Out of sight, where they don't see where it goes: what they have named, or as long as no other page can have led there.</summary>
     public bool IsMeant(string site, string place)
@@ -210,7 +207,7 @@ public sealed partial class Session
         if (Front == null || from.Count == 0 || mayHear.Contains(site) || isSaid || Meant.Names(site, Wish, true)) return null;
         // Where their messages there have to be asked about too, that question is for both.
         var (was, before) = (why, asks());
-        why = (why == "" ? "" : why + " · ").Cut(240) + after + Both(from);
+        why = (why == "" ? "" : why + " · ").Cut(240) + "after reading " + Both(from);
         try
         {
             if (!HasNoAccounts(own) && await Permission(own, PlaceOf(to)) is { } no) return no;
@@ -283,8 +280,6 @@ public sealed partial class Session
     internal void Touch() => didTouch = true;
     /// <summary>What was done for this task before, oldest first. What was found then may be the user's own.</summary>
     public void GoesOn(IReadOnlyList<string> before) { isGoingOn |= before.Count > 0; Log.AddRange(before); }
-    /// <summary>Whether it is in a page of the user's browser now, and not in an app or nowhere.</summary>
-    internal bool IsOnAPage => windows.GetValueOrDefault(Current) is BrowserSurface;
     /// <summary>Whether something should be playing on this page and nothing is, anywhere on this PC. A game is played as well, so it takes a player in the page, or a wish that names a song, a video or the like.</summary>
     internal async Task<bool> IsSilent(string goal)
     {

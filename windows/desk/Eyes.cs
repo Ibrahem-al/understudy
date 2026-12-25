@@ -50,7 +50,9 @@ internal sealed class Eyes
         }
         (ui, all, alone, bare) = (u, request(TreeScope.TreeScope_Subtree, wanted), request(TreeScope.TreeScope_Element, wanted), request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, few));
     }
-    public void Close() => line.CompleteAdding();
+    private bool isClosed;
+    /// <summary>What is being done there is still finished, and then the thread ends.</summary>
+    public void Close() { isClosed = true; line.CompleteAdding(); }
 
     /// <summary>Does this on the thread for it. One that takes too long is left alone there, and the next gets a new thread.</summary>
     public async Task<T> Do<T>(Func<T> f, double limit = 15)
@@ -69,7 +71,7 @@ internal sealed class Eyes
         }
         catch (InvalidOperationException) { throw new Stopped(); }
         if (await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(limit))) == done.Task) return await done.Task;
-        if (line == mine) { mine.CompleteAdding(); Start(); }
+        if (line == mine && !isClosed) { mine.CompleteAdding(); Start(); }
         _ = done.Task.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         throw new Busy("the window isn’t answering right now");
     }

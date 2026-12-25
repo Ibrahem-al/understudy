@@ -153,8 +153,12 @@ public sealed class Browsers : IBrowser
             first = Math.Min(first, Awake.Now);
             // A browser that has just started can bring back the windows of last time as well, also with pages of the same site. It is in this one when it is where it was sent, or on its way there.
             var its = found.FirstOrDefault(x => Links.Parse(x.S.Address) == url);
+            // While it loads, its address bar says so already. The user can have opened a window of their own in this moment too.
+            if (its.F == null) its = found.FirstOrDefault(x => x.S.Bar is { } bar && Eyes.Text(bar, Id.UIA_ValueValuePropertyId).Trim() is { Length: > 0 } t && Links.Parse(t.Contains("://") ? t : "https://" + t) is { } u && Links.Host(u) == Links.Host(url));
             if (its.F == null && (ran || Awake.Now - first > 1.5)) its = found.FirstOrDefault(x => Links.Parse(x.S.Address) is { } u && Links.Host(u) == Links.Host(url));
-            if (its.F == null && Awake.Now - first > (found.Count == 1 ? 0.4 : 4)) its = found.FirstOrDefault(x => x.S.Tabs.Count == 1);
+            // Or it was led on to another site. An empty one is rather theirs.
+            if (its.F == null && Awake.Now - first > (found.Count == 1 ? 1.5 : 4)) its = found.FirstOrDefault(x => x.S.Tabs.Count == 1 && Links.Parse(x.S.Address) is { Scheme: "https" or "http" });
+            if (its.F == null && Awake.Now - first > 8) its = found.FirstOrDefault(x => x.S.Tabs.Count == 1);
             if (its.F == null) continue;
             if (isBehind && !front.IsNull && Win.IsThere(front))
             {
@@ -367,12 +371,11 @@ internal sealed class PageReach(Frame frame, TabId tab, Pass pass) : Reach(frame
     protected override bool IsPage => true;
     protected override HWND Window => frame.Window;
     protected override bool IsHere(HWND h) => Win.Root(h) == frame.Window;
-    private IUIAutomationElement? page;
     private string key = "";
-    protected override IUIAutomationElement? Base => page;
-    protected override string End => key;
+    /// <summary>Never past the page itself: around it is the browser.</summary>
+    protected override async Task<(IUIAutomationElement? First, string End)> Within(bool isAsked) => await Seen() is { Page: { } p } ? (p, key) : throw new Eyes.Gone("no page");
 
-    private async Task<Seen?> Seen() { var s = await frame.Look(); if (frame.Find(s, tab) is not { IsShown: true }) return null; (page, key) = (s.Page, s.PageKey); return s; }
+    private async Task<Seen?> Seen() { var s = await frame.Look(); if (frame.Find(s, tab) is not { IsShown: true }) return null; key = s.PageKey; return s; }
     public override Task<List<Node>> Look() => frame.Patiently(Once);
     private async Task<List<Node>> Once()
     {

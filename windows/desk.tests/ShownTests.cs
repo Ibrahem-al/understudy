@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -105,7 +106,7 @@ public class ShownTests : Real
     }
 
     /// <summary>What can be pressed in a window of ours.</summary>
-    private static Knob The(DependencyObject o, string name) => Pill.Knobs(o).First(k => AutomationProperties.GetName(k) == name);
+    private static Knob The(DependencyObject o, string name) => YesPlaces.Knobs(o).First(k => AutomationProperties.GetName(k) == name);
     private static async Task ClickOn(FrameworkElement e)
     {
         var p = e.PointToScreen(new(e.ActualWidth / 2, e.ActualHeight / 2));
@@ -158,6 +159,92 @@ public class ShownTests : Real
             Expect(p.Frame == f, $"{f} {p.Frame}");
         }
         finally { p.Hide(); p.Close(); Knob.Guard = null; }
+    });
+    /// <summary>A finger that a program makes up, as Windows lets it.</summary>
+    private static class Finger
+    {
+        [StructLayout(LayoutKind.Sequential)] private struct Contact
+        {
+            public int Type; public uint Id, Frame, Flags; public nint Device, Target; public int X, Y, HimetricX, HimetricY, RawX, RawY, RawHimetricX, RawHimetricY; public uint Time, History; public int Input; public uint Keys; public ulong Counter; public int Change, None;
+            public uint TouchFlags, Mask; public int Left, Top, Right, Bottom, RawLeft, RawTop, RawRight, RawBottom; public uint Orientation, Pressure;
+        }
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool InitializeTouchInjection(uint count, uint feedback);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool InjectTouchInput(uint count, [In] Contact[] all);
+        private static readonly Lazy<bool> isReady = new(() => InitializeTouchInjection(1, 3));
+        /// <summary>Null when it was sent, otherwise Windows's number for why not.</summary>
+        public static async Task<int?> Tap(FrameworkElement e)
+        {
+            if (!isReady.Value) return Marshal.GetLastWin32Error();
+            var p = e.PointToScreen(new(e.ActualWidth / 2, e.ActualHeight / 2));
+            var (x, y) = ((int)p.X, (int)p.Y);
+            foreach (var flags in new uint[] { 0x10006, 0x20006, 0x40000 }) // down, still there, up
+            {
+                if (!InjectTouchInput(1, [new() { Type = 2, Flags = flags, X = x, Y = y, Mask = 7, Left = x - 2, Top = y - 2, Right = x + 2, Bottom = y + 2, Orientation = 90, Pressure = 32000 }])) return Marshal.GetLastWin32Error();
+                await Task.Delay(60);
+            }
+            await Task.Delay(600);
+            return null;
+        }
+    }
+    /// <summary>A finger that a program makes up doesn't say yes either. It can say no, which shows that it gets there.</summary>
+    [Fact] public void NoMadeUpFingerCanSayYes() => Shown(async () =>
+    {
+        Dress(true);
+        using var guard = Knob.Guard = new Guard(SynchronizationContext.Current!);
+        guard.Listen(true);
+        List<Tag> pressed = [];
+        List<string> came = [];
+        var p = new Pill { Pressed = pressed.Add };
+        void note(string what) { PInvoke.GetCurrentInputMessageSource(out var s); came.Add($"{what}: {s.deviceType} {s.originId}"); }
+        p.PreviewTouchDown += (_, _) => note("touch");
+        p.PreviewStylusDown += (_, _) => note("stylus");
+        p.PreviewMouseLeftButtonDown += (_, _) => note("mouse");
+        try
+        {
+            p.Show([ask]);
+            await Task.Delay(1200);
+            var no = await Finger.Tap(The(p, "Allow"));
+            Shots.Note($"a made-up finger: {(no == null ? "sent" : $"not sent, {no}")}; {string.Join(", ", came)}; pressed {string.Join(' ', pressed)}");
+            Expect(pressed.Count == 0, "a made-up finger said yes");
+            if (no != null) return; // this Windows has none
+            await Finger.Tap(The(p, "Don’t allow"));
+            Shots.Note($"and on the other button: {string.Join(", ", came)}; pressed {string.Join(' ', pressed)}");
+            Expect(pressed is [{ Tap: Tap.No }], $"{string.Join(", ", came)} | {string.Join(' ', pressed)}");
+        }
+        finally { p.Hide(); p.Close(); Knob.Guard = null; }
+    });
+    /// <summary>Two questions, and the first one goes: the second moves up to where the first "Allow" was. It waits then, so the second click of two doesn't answer it. The same when the window comes to the front.</summary>
+    [Fact] public void TheWindowWaitsBeforeAYes() => Shown(async () =>
+    {
+        Dress(true);
+        IReadOnlyList<Card> asks = [ask, ask with { Text = "Delete the page “Old tents”?", Buttons = [new("Allow", new(Tap.Yes, 2), true), new("Don’t allow", new(Tap.No, 2))] }];
+        var w = new MainWindow { Make = _ => new("Things need you") { Asks = asks, Parts = [new("Now", [Pages.Line(new(1, "find a table for four", "paused", JobState.Paused, true))])] } };
+        var other = new Window { Title = "Other", Width = 300, Height = 200, Left = 20, Top = 500 };
+        List<Knob> all() => [.. YesPlaces.Knobs(w).Where(k => k.IsYes)];
+        async Task ready() => Expect(await Until(() => Task.FromResult(all().All(k => !k.IsWaiting)), 3), "they still wait");
+        try
+        {
+            w.Come();
+            Expect(all() is { Count: 3 } n && n.All(k => k.IsWaiting), $"{all().Count}");
+            await Win.ComeForward(Win.H(new WindowInteropHelper(w).Handle));
+            await ready();
+            // Something else changes, and nothing has moved.
+            w.Draw();
+            Expect(all().All(k => !k.IsWaiting));
+            var second = all()[1];
+            var was = all()[0].PointToScreen(new(0, 0));
+            asks = [asks[1]];
+            w.Draw();
+            Expect(all()[0] == second && Math.Abs(second.PointToScreen(new(0, 0)).Y - was.Y) < 2, $"{was} {second.PointToScreen(new(0, 0))}");
+            Expect(all() is { Count: 2 } left && left.All(k => k.IsWaiting), "one has moved and works at once");
+            await ready();
+            other.Show();
+            await Win.ComeForward(Win.H(new WindowInteropHelper(other).Handle));
+            Expect(await Until(() => Task.FromResult(!w.IsActive)));
+            await Win.ComeForward(Win.H(new WindowInteropHelper(w).Handle));
+            Expect(await Until(() => Task.FromResult(w.IsActive)) && all().All(k => k.IsWaiting), "it came to the front and works at once");
+        }
+        finally { other.Close(); w.Hide(); }
     });
     private static readonly List<TaskLine> lines = [new(1, "find a table for four on Friday evening", "reading a page", JobState.Working, true), new(2, "compare the three tents", "waiting for your answer", JobState.Asking, true), new(3, "export the race track as a file", "Claude, for Roblox Studio on your screen: next in line", JobState.Waiting, false, false, true, true), new(4, "write to the hiking club", "number 2 in line", JobState.Paused, true, true, false, true)];
     [Fact] public void TheBox() => Shown(async () =>

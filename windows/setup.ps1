@@ -178,7 +178,7 @@ function Install-Sdk {
     try { Invoke-WebRequest 'https://dot.net/v1/dotnet-install.ps1' -OutFile $script -UseBasicParsing } catch { Stop-Setup "the .NET SDK couldn't be downloaded: $($_.Exception.Message)" }
     $s = Get-AuthenticodeSignature -LiteralPath $script
     if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { Stop-Setup "what came from https://dot.net/v1/dotnet-install.ps1 isn't signed by Microsoft, so it wasn't run." }
-    Invoke-Step 'Downloading the .NET SDK from Microsoft' (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Channel', '10.0', '-InstallDir', $OwnSdk, '-NoPath')
+    Invoke-Step 'Downloading the .NET SDK from Microsoft' (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Channel', '10.0', '-Architecture', ((Get-Kind) -replace '^win-', ''), '-InstallDir', $OwnSdk, '-NoPath')
 }
 function Build-All {
     [void][IO.Directory]::CreateDirectory($Out)
@@ -192,7 +192,7 @@ function Build-All {
     foreach ($part in @{ What = 'the command'; Project = 'command\Understudy.Command.csproj'; To = 'command'; More = '-p:PublishSingleFile=true' }, @{ What = 'the app'; Project = 'app\Understudy.App.csproj'; To = 'app'; More = '-p:PublishReadyToRun=true' }) {
         # Its place is said from the project's folder on, because the SDK fails over a ' in the whole path.
         $to = Join-Path $Out $part.To
-        if (Test-There $to) { Remove-Item -LiteralPath $to -Recurse -Force }
+        if (-not (Remove-Folder $to)) { Stop-Setup "$to is in use. Close what uses it and run this again." }
         Invoke-Step "Building $($part.What) (the first time a few minutes)" $sdk.Path @('publish', (Join-Path $Here $part.Project), '-c', 'Release', '-r', (Get-Kind), '--self-contained', $part.More, '-p:DebugType=none', '-p:UseSharedCompilation=false', '-nodeReuse:false', '-nologo', '-v', 'minimal', "-p:PublishDir=../publish/$($part.To)/") $set
     }
 }
@@ -204,7 +204,8 @@ function Get-Running { @(Get-Process -Name UnderstudyApp -ErrorAction SilentlyCo
 function Stop-App([string]$otherwise) { # a task that is running isn't ended
     if (Test-Ours $Program) {
         & $Program idle
-        if ($LASTEXITCODE -ne 0) { Stop-Setup "Understudy is busy. $otherwise" }
+        if ($LASTEXITCODE -eq 1) { Stop-Setup "Understudy is busy. $otherwise" }
+        if ($LASTEXITCODE -ne 0) { Stop-Setup "Understudy runs, but it doesn't answer. Quit it at its sign beside the clock, or end UnderstudyApp in the Task Manager, and run this again." }
         [void](Test-Program quit)
     }
     foreach ($p in Get-Running) { Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue; [void]$p.WaitForExit(10000) }
@@ -228,14 +229,18 @@ function Remove-Folder([string]$folder) { # what has just ended can hold on to a
 function Move-Folder([string]$from, [string]$to) { # what looks for viruses holds new files for a moment
     for ($n = 0; ; $n++) { try { [IO.Directory]::Move($from, $to); return } catch { if ($n -ge 40) { throw }; Start-Sleep -Milliseconds 250 } }
 }
-function Remove-Old { Get-ChildItem -LiteralPath $Target -Filter 'understudy-*.old' -File -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Delete() } catch { } } }
+function Remove-Old { # what was moved away, once nobody uses it any more. Gives back what is still in use
+    foreach ($folder in $Target, [IO.Path]::GetTempPath()) {
+        Get-ChildItem -LiteralPath $folder -Filter 'understudy-*.old' -File -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Delete() } catch { }; if ([IO.File]::Exists($_.FullName)) { $_.FullName } }
+    }
+}
 
 function Install-All {
     if ((Test-There $Program) -and -not (Test-Ours $Program)) { Stop-Setup "$Program is something else, so nothing was put there." }
     Build-All
     Stop-App 'The new version is built. Run this again when its tasks are done.'
     [void][IO.Directory]::CreateDirectory($Target)
-    Remove-Old
+    [void]@(Remove-Old)
     $now = Join-Path $Target 'app'; $new = "$now.new"; $old = "$now.old"
     foreach ($f in $new, $old) { if (-not (Remove-Folder $f)) { Stop-Setup "$f is in use. Close what uses it and run this again." } }
     Copy-Item -LiteralPath (Join-Path $Out 'app') -Destination $new -Recurse
@@ -303,7 +308,7 @@ function Uninstall-All {
     }
     if ([IO.Directory]::Exists($Target)) {
         if (Test-There $Program) { Move-Away $Program }
-        Remove-Old
+        [void]@(Remove-Old)
         Remove-Things $Target @((Join-Path $Target 'app'), (Join-Path $Target 'app.new'), (Join-Path $Target 'app.old'), "$Program.new")
         Remove-IfEmpty $Target
         if ([IO.Directory]::Exists($Target)) { Write-Host "  not all of $Target`: $((Get-ChildItem -LiteralPath $Target -Force -Name | Select-Object -First 5) -join ' ')" }
@@ -318,6 +323,8 @@ function Uninstall-All {
     Remove-Things 'its log, its lock and the folder of its hidden pages' (@('log.txt', 'log.old.txt', 'lock', 'web') | ForEach-Object { Join-Path $Data $_ })
     Remove-IfEmpty $Data
     if ([IO.Directory]::Exists($Data)) { Write-Host "Still there: $Data ($((Get-ChildItem -LiteralPath $Data -Force -Name | Select-Object -First 5) -join ' '))" }
+    $used = @(Remove-Old)
+    if ($used) { Write-Host "An agent that is open still uses $($used -join ' and '). You can delete that once the agent is closed." }
     Write-Host "This folder is yours to delete: $Repo"
 }
 
@@ -339,6 +346,10 @@ if ((New-Object Security.Principal.WindowsPrincipal $me).IsInRole([Security.Prin
         $sid = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
         if ($sid -and $sid.Sid -and $sid.Sid -ne $me.User.Value) { Stop-Setup 'this window belongs to another user than the one who is signed in. Run this as yourself, not as an administrator.' }
     }
+    # 2: they were given to this window only, and the user's other programs don't have them. The app wouldn't answer it. 1: on this PC everything of this user has them.
+    $kind = 0
+    try { $kind = (Add-Type -PassThru -Namespace UnderstudySetup -Name Token -MemberDefinition '[DllImport("advapi32", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int what, out int value, int size, out int needed); public static int Kind(IntPtr token) { int value, needed; return GetTokenInformation(token, 18, out value, 4, out needed) ? value : 0; }')::Kind($me.Token) } catch { }
+    if ($kind -eq 2) { Stop-Setup "this window runs as administrator. Open a normal one, without 'Run as administrator', and run this there. Understudy needs no such rights: it is only installed for you." }
     if (-not $Check) { Write-Host "This window has administrator rights. Understudy doesn't need them: it is only installed for you." }
 }
 

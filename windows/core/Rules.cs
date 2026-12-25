@@ -229,7 +229,8 @@ public static partial class Rules
             default: return null;
         }
     }
-    internal static bool IsLines(string? s) => s?.AsSpan().IndexOfAny("\n\r\v\f\u0085\u2028\u2029") >= 0;
+    /// <summary>Whether there is a sign in it that some program takes for Return.</summary>
+    internal static bool IsLines(string? s) => s?.AsSpan().IndexOfAny("\n\r\v\f\u0003\u0085\u2028\u2029") >= 0;
 
     /// <summary>Whether a step enters something that a button can send afterwards. What only looks for something isn't that.</summary>
     public static bool Enters(Act a, Control? c)
@@ -484,20 +485,36 @@ public static partial class Rules
                 // In a dialog of Windows every letter can press a button.
                 if (c is { IsInDialog: true } && c.Role != "field" && t != "") typed = typed.Or(Verdict.Ask(Kind.Other));
             }
-            // A new line is Return, and that presses the button the dialog or window has for it. What a long text is set to is typed as well.
-            if (a.Kind is "type" or "set" && IsLines(a.Text) && c?.Secret != true && c?.Card != true)
+            // A new line is Return, which presses the button that has the keyboard, or the one that the dialog or window has for it. What a long text is set to is typed as well.
+            if (a.Kind == "type" && IsLines(a.Text) && c?.Secret != true && c?.Card != true) typed = typed.Or(c == null ? Verdict.Unsure(Kind.Send) : Rule(a with { Kind = "key", Text = "return" }, seen, app, theirs, place));
+            if (a.Kind == "set" && IsLines(a.Text) && c?.Secret != true && c?.Card != true)
                 // A letter with paragraphs is only text. In a chat its first line would be sent.
-                typed = typed.Or(c == null ? Verdict.Unsure(Kind.Send) : c.Message && (a.Kind == "type" || chats.Contains(place.ToLowerInvariant())) ? Verdict.Ask(Kind.Send) : c.Submits is { } s ? Press(s, "button", c.Around, c.Language) : Verdict.Fine);
+                typed = typed.Or(c == null ? Verdict.Unsure(Kind.Send) : c.Message && chats.Contains(place.ToLowerInvariant()) ? Verdict.Ask(Kind.Send) : c.Submits is { } s ? Press(s, "button", c.Around, c.Language) : Verdict.Fine);
             if (typed != Verdict.Fine) return typed;
+        }
+        // What is typed on a page comes as keys as well, and these do something there.
+        else if (a.Kind is "type" or "set" && a.Text is { Length: > 0 } s && c?.Secret != true && c?.Card != true)
+        {
+            var isText = c?.Role is "field" or "textbox" or "searchbox";
+            if (s.Contains('\t') && (a.Kind == "type" || isText)) return Verdict.Never("a tab moves on to the next field, so what follows would go there. Fill in one field after the other, with spaces instead of tabs");
+            if (a.Kind == "type")
+            {
+                Verdict pressed(string key) => Rule(a with { Kind = "key", Text = key }, seen, app, theirs, place);
+                var v = IsLines(s) ? pressed("return") : Verdict.Fine;
+                if (!isText && s.Contains(' ')) v = v.Or(pressed("space"));
+                // Outside of a text, a letter alone can be a shortcut of the page.
+                if (!isText && c?.Role is not ("select" or "combobox")) v = v.Or(Verdict.Unsure(Kind.Other));
+                if (v != Verdict.Fine) return v;
+            }
         }
         if (c == null) return Verdict.Fine;
         switch (a.Kind)
         {
             case "set" or "type":
-                if (c.Secret) return Verdict.Never("this field is for a password, and those are off limits: the user has to sign in themselves");
+                if (c.Secret) return Verdict.Never("this is for signing in with a password, and that is off limits: the user has to do it themselves");
                 if (c.Card) return Verdict.Never("this field is for card or bank details, and those are off limits");
                 if (a.Kind == "set" && c.Role is "checkbox" or "switch" && a.Kind == "set") return (a.Text ?? "").ToLowerInvariant() is "off" or "false" or "no" or "0" or "unchecked" ? Verdict.Fine : Press(c.Name, c.Role, c.Around, c.Language);
-                return a.Kind == "type" && IsLines(a.Text) && c.Message ? Verdict.Ask(Kind.Send) : Verdict.Fine; // Return sends in most chats
+                return Verdict.Fine;
             case "click" or "double_click": return c.Role == "dialog" ? Dialog(c.Name) : Press(c.Name, c.Role, c.Around, c.Language);
             case "key":
                 var k = Keys.Read(a.Text ?? "").Key;
@@ -530,6 +547,8 @@ public readonly record struct Keys(string Key, HashSet<string> Mods, bool IsKnow
     {
         // The characters themselves, and not their names.
         if (text != "" && text.All(char.IsWhiteSpace)) return new(Rules.IsLines(text) ? "return" : text.Contains('\t') ? "tab" : "space", [], true);
+        // Signs that nobody sees stand for keys on some keyboards, and not for those that their names say.
+        if (text.Any(char.IsControl)) return new(text, [], false);
         var t = text.ToLowerInvariant().Replace(" ", "");
         if (t.EndsWith("++")) t = t[..^1] + "plus"; // the plus key itself
         var parts = t.Split('+'); // "alt++p" is no shortcut

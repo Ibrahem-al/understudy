@@ -6,6 +6,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.Storage.Xps;
+using Windows.Win32.UI.HiDpi;
 
 namespace Understudy.Windows;
 
@@ -18,14 +19,32 @@ public sealed class Pictures : IDrawing
         if (Win.IsMinimised(h)) throw new Failure("the window is minimised, so there is no picture of it");
         if (!PInvoke.GetWindowRect(h, out var r) || r.right <= r.left || r.bottom <= r.top) throw new Failure("there is no picture of this window");
         int w = r.right - r.left, t = r.bottom - r.top;
-        var bits = Draw(w, t, dc => PInvoke.PrintWindow(h, dc, (PRINT_WINDOW_FLAGS)2)); // 2: also what the graphics card draws
-        var all = BitmapSource.Create(w, t, 96, 96, PixelFormats.Bgr32, null, bits, w * 4);
+        var k = Own(h, w, t);
+        int its = (int)Math.Round(w * k), high = (int)Math.Round(t * k);
+        BitmapSource all = BitmapSource.Create(its, high, 96, 96, PixelFormats.Bgr32, null, Draw(its, high, dc => PInvoke.PrintWindow(h, dc, (PRINT_WINDOW_FLAGS)2)), its * 4); // 2: also what the graphics card draws
+        if (k < 1) all = new TransformedBitmap(all, new ScaleTransform((double)w / its, (double)t / high));
+        (w, t) = (Math.Min(w, all.PixelWidth), Math.Min(t, all.PixelHeight));
         // Windows draws an edge around it that one doesn't see.
         var f = Win.Frame(h);
         var cut = new Int32Rect(Math.Clamp((int)f.X - r.left, 0, w - 1), Math.Clamp((int)f.Y - r.top, 0, t - 1), 0, 0);
         (cut.Width, cut.Height) = (Math.Clamp((int)f.Width, 1, w - cut.X), Math.Clamp((int)f.Height, 1, t - cut.Y));
         return new Picture(Png(new CroppedBitmap(all, cut)), cut.Width, cut.Height);
     });
+    /// <summary>How large a window draws itself, compared with how large it is seen. An app that knows nothing of displays where everything is larger draws itself small, and Windows makes that larger for the eye.</summary>
+    private static unsafe double Own(HWND h, int width, int height)
+    {
+        if (PInvoke.GetAwarenessFromDpiAwarenessContext(PInvoke.GetWindowDpiAwarenessContext(h)) is not (DPI_AWARENESS.DPI_AWARENESS_UNAWARE or DPI_AWARENESS.DPI_AWARENESS_SYSTEM_AWARE)) return 1;
+        var dc = PInvoke.GetWindowDC(h);
+        if (dc.IsNull) return 1;
+        try
+        {
+            BITMAP b;
+            if (PInvoke.GetObject(PInvoke.GetCurrentObject(dc, OBJ_TYPE.OBJ_BITMAP), sizeof(BITMAP), &b) == 0) return 1;
+            double x = (double)b.bmWidth / width, y = (double)b.bmHeight / height;
+            return x is > 0.2 and < 0.99 && Math.Abs(x - y) < 0.02 ? x : 1;
+        }
+        finally { _ = PInvoke.ReleaseDC(h, dc); }
+    }
     /// <summary>A part of the main display, with everything that lies there. Only the tests use it: the model sees windows, and never what else the user has on the screen.</summary>
     internal static BitmapSource Screen(Box b)
     {
@@ -57,8 +76,6 @@ public sealed class Pictures : IDrawing
     private static byte[] Encode(BitmapEncoder e, BitmapSource s) { e.Frames.Add(BitmapFrame.Create(s)); using var m = new MemoryStream(); e.Save(m); return m.ToArray(); }
     private static BitmapSource Read(byte[] b) { using var m = new MemoryStream(b); return BitmapDecoder.Create(m, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0]; }
 
-    /// <summary>What the model is sent isn't bigger than this. More costs more and shows no more.</summary>
-    private const double widest = 1280;
     private static byte[] Jpeg(int w, int h, double scale, Action<DrawingContext> draw)
     {
         var v = new DrawingVisual();
@@ -81,7 +98,7 @@ public sealed class Pictures : IDrawing
     public byte[]? Marked(Picture p, IReadOnlyList<Item> items) => OnADrawingThread(() =>
     {
         var s = Read(p.Bytes);
-        var scale = Math.Min(1, widest / p.Width);
+        var scale = p.Scale;
         return Jpeg(p.Width, p.Height, scale, c =>
         {
             c.DrawImage(s, new(0, 0, p.Width, p.Height));

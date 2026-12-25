@@ -312,8 +312,10 @@ public sealed class BrowserSurface : ISurface, IBefore
     {
         if (Asked is { } q && reading.Target(a) is { } n && Reading.DialogOf(n) == q)
         {
-            // One button alone only closes it. Of several the one that says no is as harmless.
-            if (reading.Role(n) != "button" || q.All().Count(x => x.Type == Node.Button) < 2 || Rx.Has(reading.Label(n), "^(cancel|no|stay|close|abbrechen|nein|bleiben|annuler|non|rester|cancelar|quedarse|annulla|annuleren|nee|avbryt|anuluj|отмена|取消|キャンセル|취소)$")) return null;
+            // One button alone only closes it. Of several the one that says no is as harmless. In its field Return is a yes.
+            var isYes = reading.Role(n) != "button" && (a.Kind == "key" && Keys.Read(a.Text ?? "").Key == "return" || a.Kind == "type" && Rules.IsLines(a.Text));
+            if (reading.Role(n) == "field" && a.Kind is "type" or "set" && !isYes) return new Control("field", reading.Label(n), secret: n.IsPassword, isInDialog: true);
+            if (reading.Role(n) != "button" && !isYes || q.All().Count(x => x.Type == Node.Button) < 2 || Rx.Has(reading.Label(n), "^(cancel|no|stay|close|abbrechen|nein|bleiben|annuler|non|rester|cancelar|quedarse|annulla|annuleren|nee|avbryt|anuluj|отмена|取消|キャンセル|취소)$")) return null;
             return new Control("dialog", Reading.TextOf(q, 1500), isInDialog: true);
         }
         return reading.About(a, "", marked);
@@ -425,13 +427,17 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (now > count) (count, still) = (now, Awake.Now);
             if (Awake.Now > limit) return "it loads more and more, so this is not the end. What has come so far can be searched with find; scroll to the end again to go on";
         }
-        return hasMoved || Root is not { } r || !Leaves(n, r).Any(x => x.Rect.Bottom > r.Rect.Bottom + 1) ? null : stuck;
+        return hasMoved || Root is not { } r || Part(n, r) is var (all, view) && !all.Any(x => x.Rect.Bottom > view.Bottom + 1) ? null : stuck;
     }
-    /// <summary>What lies in the part that is to be scrolled: in this one if it holds more than it shows, and otherwise on the page.</summary>
-    private static List<Node> Leaves(Node? n, Node page)
+    /// <summary>What lies in the part that is to be scrolled, and where that shows: in the nearest one around this that holds more than it shows, and otherwise on the page.</summary>
+    private static (List<Node> All, Box View) Part(Node? n, Node page)
     {
         static List<Node> of(Node x) => [.. x.All().Where(l => l.Children.Count == 0 && !l.Rect.IsEmpty)];
-        return n != null && of(n) is var own && own.Any(l => l.Rect.Bottom > n.Rect.Bottom + 1 || l.Rect.Y < n.Rect.Y - 1) ? own : of(page);
+        // A sign can reach a little out of its button.
+        const double little = 24;
+        for (var (p, k) = (n, 0); p != null && p.Key != page.Key && k < 12; (p, k) = (p.Parent, k + 1))
+            if (p.Rect.Height > 2 * little && of(p) is var own && own.Any(l => l.Rect.Bottom > p.Rect.Bottom + little || l.Rect.Y < p.Rect.Y - little)) return (own, p.Rect);
+        return (of(page), page.Rect);
     }
     /// <summary>Scrolls, and looks whether anything has moved. Not every browser does it when it is asked to, and Firefox can't be asked. All of them bring a thing into view, so then it is one that lies about a page further on.</summary>
     private async Task<bool> Move(Node? n, bool isUp, bool toEnd)
@@ -449,8 +455,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         if (await page.Scroll(n, isUp, toEnd) && await moved(0.4)) return true;
         if (Root is not { } r) return false;
         if (n != null) n = reading.Same(n);
-        var all = Leaves(n, r);
-        var view = n != null && !ReferenceEquals(n, r) && all.All(l => l.IsIn(n)) ? n.Rect : r.Rect;
+        var (all, view) = Part(n, r);
         var most = view.Height * 0.8;
         var to = isUp ? all.Where(l => l.Rect.Y < view.Y - 1).ToList() is var up && toEnd ? up.MinBy(l => l.Rect.Y) : up.Where(l => l.Rect.Y >= view.Y - most).MinBy(l => l.Rect.Y) ?? up.MaxBy(l => l.Rect.Y)
             : all.Where(l => l.Rect.Bottom > view.Bottom + 1).ToList() is var down && toEnd ? down.MaxBy(l => l.Rect.Bottom) : down.Where(l => l.Rect.Bottom <= view.Bottom + most).MaxBy(l => l.Rect.Bottom) ?? down.MinBy(l => l.Rect.Bottom);
@@ -509,6 +514,7 @@ public sealed class BrowserSurface : ISurface, IBefore
             // In many editors Enter alone sends what is written, and nobody was asked about that.
             foreach (var (l, part) in text.ReplaceLineEndings("\n").Split('\n').Index())
             {
+                if (l > 0 && await Astray(n, i) is { } gone) return gone;
                 if (l > 0) await page.Key("shift+return", 0.03);
                 if (part != "") await page.Type(part);
             }
@@ -536,8 +542,8 @@ public sealed class BrowserSurface : ISurface, IBefore
         if (n != null && (await page.Focused())?.Key != n.Key) await page.Focus(n);
         await Look();
         if (await Astray(n, a.Id, a.Kind == "key" ? text : null) is { } no) return no;
-        if (a.Kind == "key") await page.Key(text, Math.Clamp(a.Seconds ?? 0.03, 0.03, 10)); else await page.Type(text);
-        return null;
+        if (a.Kind == "key") { await page.Key(text, Math.Clamp(a.Seconds ?? 0.03, 0.03, 10)); return null; }
+        return await AppSurface.Lines(page, text);
     }
 
     /// <summary>Another page in the same tab. It has to be let in anew.</summary>

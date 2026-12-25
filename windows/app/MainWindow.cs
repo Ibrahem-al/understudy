@@ -27,6 +27,7 @@ internal sealed class MainWindow : Window
     private readonly ScrollViewer scroll;
     private readonly Dictionary<string, (string Face, PageRow View)> rows = [];
     private readonly Border strip;
+    private readonly YesPlaces places = new();
 
     public MainWindow()
     {
@@ -58,7 +59,9 @@ internal sealed class MainWindow : Window
         };
         // Closing it closes only the window. The app goes on in the tray.
         Closing += (_, e) => { if (!Dispatcher.HasShutdownStarted) { e.Cancel = true; Hide(); } };
-        IsVisibleChanged += (_, _) => { if (!IsVisible) { foreach (var r in rows.Values) r.View.Forget(); } };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) { places.Forget(); foreach (var r in rows.Values) r.View.Forget(); } };
+        // What was over it a moment ago may have got the first click of two.
+        Activated += (_, _) => { places.Forget(); places.Settle(body); };
     }
     public void Colour()
     {
@@ -83,6 +86,9 @@ internal sealed class MainWindow : Window
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+        // Windows doesn't always let it come to the front, but it is new to the eye all the same.
+        places.Forget();
+        places.Settle(body);
     }
     /// <summary>Something has changed.</summary>
     public void Draw(bool always = false)
@@ -96,6 +102,7 @@ internal sealed class MainWindow : Window
         AutomationProperties.SetHeadingLevel(((DockPanel)head).Children[^1], AutomationHeadingLevel.Level1);
         head.Margin = new(0, 0, 0, 14);
         body.Children.Add(head);
+        foreach (var gone in asked.Keys.Except(p.Asks).ToList()) asked.Remove(gone);
         foreach (var c in p.Asks) body.Children.Add(Question(c));
         HashSet<string> there = [];
         foreach (var part in p.Parts.Where(x => x.Rows.Count > 0))
@@ -114,13 +121,13 @@ internal sealed class MainWindow : Window
         }
         foreach (var id in rows.Keys.Except(there).ToList()) rows.Remove(id);
         if (p.None != "" && p.Asks.Count == 0 && p.Parts.All(x => x.Rows.Count == 0)) { var none = Look.Label(p.None, 15, color: Look.Grey, lines: 0); none.Margin = new(0, 6, 0, 0); body.Children.Add(none); }
+        places.Settle(body);
         if (at != "" && rows.TryGetValue(at, out var same)) Dispatcher.BeginInvoke(() => same.View.Take(name), System.Windows.Threading.DispatcherPriority.Input);
     }
     private readonly Dictionary<Card, FrameworkElement> asked = [];
     /// <summary>The same question as in the pill, for those who would rather answer in a window that has the keyboard.</summary>
     private FrameworkElement Question(Card c)
     {
-        foreach (var k in asked.Keys.Where(k => !k.Equals(c)).ToList()) asked.Remove(k);
         if (asked.TryGetValue(c, out var v)) return v;
         return asked[c] = new Border { Background = Look.Needs, CornerRadius = new(10), Margin = new(0, 0, 0, 10), HorizontalAlignment = HorizontalAlignment.Left, Child = CardView.Of(c, CardView.Most, t => Tapped(t)) };
     }
@@ -180,6 +187,9 @@ internal sealed class PageRow : Border
     private Knob Button(PageAct a, bool isBare = false) => new Knob(a.Title, isBare ? Kind.Bare : Kind.Soft, () => press(a, "")) { IsYes = a.IsYes, Gives = a.Gives }.Named(a.Title, title.Text);
     private void Buttons(Row r)
     {
+        // The list that is open belongs to a button that goes now.
+        shut();
+        shut = () => { };
         acts.Children.Clear();
         List<UIElement> all = [];
         if (r.Secret is { } s)
@@ -229,7 +239,7 @@ internal sealed class PageRow : Border
             all.Children.Add(b.Named(i == now ? $"{a.Title}, chosen" : a.Title));
         }
         list = new Popup { Placement = PlacementMode.Custom, CustomPopupPlacementCallback = (size, target, _) => [new(new(target.Width - size.Width + 12, target.Height + 4), PopupPrimaryAxis.Horizontal)], PlacementTarget = k, StaysOpen = false, AllowsTransparency = true, Child = new Border { Background = Look.Ground, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(9), Padding = new(5), Margin = new(0, 0, 12, 12), Child = all, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0.18 } } };
-        shut += () => list.IsOpen = false;
+        shut = () => list.IsOpen = false;
         list.Opened += (_, _) => (all.Children[Math.Max(now ?? 0, 0)] as Knob)?.Focus();
         list.Closed += (_, _) => { if (all.IsKeyboardFocusWithin || Keyboard.FocusedElement is null) k.Focus(); };
         all.PreviewKeyDown += (_, e) =>
@@ -245,7 +255,7 @@ internal sealed class PageRow : Border
     /// <summary>The keyboard was on a button of this name before.</summary>
     public void Take(string name)
     {
-        var all = Pill.Knobs(this).Where(k => k.IsVisible && k.IsEnabled).ToList();
+        var all = YesPlaces.Knobs(this).Where(k => k.IsVisible && k.IsEnabled).ToList();
         if (IsKeyboardFocusWithin && Keyboard.FocusedElement is PasswordBox) return;
         (all.FirstOrDefault(k => AutomationProperties.GetName(k) == name) ?? all.FirstOrDefault())?.Focus();
     }

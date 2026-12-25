@@ -200,6 +200,25 @@ public class RulesTests : Checks
         foreach (var s in new[] { "cloud.microsoft", "reddit.com", "google.com", "slack.com" }) { Expect(Rules.HoldsMessages(s), $"{s}"); }
         Expect(!Rules.HoldsMessages("github.com"));
     }
+    // And so can what is typed on a page.
+    [Fact] public void TypingOnPages()
+    {
+        static Verdict type(string t, Control? c, bool harmless = false) => Rules.Judge(A(D("do", "type", "text", t, "harmless", harmless)), c);
+        var coupon = C("field", name: "Coupon", submits: "Place order");
+        Expect(type("SAVE10", coupon) == Verdict.Fine && type("two words", coupon) == Verdict.Fine);
+        foreach (var end in new[] { "\n", "\r\n", "\r", "\n\n", "\u2028", "\v" }) Expect(type("SAVE10" + end, coupon) == Verdict.Ask(Kind.Pay), $"{(int)end[0]}");
+        Expect(type("atlas\n", C("field", name: "Name", submits: "Delete project")) == Verdict.Ask(Kind.Delete));
+        Expect(type("a train\n", C("field", name: "Search", submits: "Search")) == Verdict.Fine);
+        foreach (var t in new[] { "\n", " ", "x y" }) Expect(type(t, C("button", name: "Place order")) == Verdict.Ask(Kind.Pay), t);
+        foreach (var t in new[] { "x\t\n", "x\tsecret", "\t" }) Expect(type(t, coupon, true).Is == Is.Never && type(t, null).Is == Is.Never, t);
+        foreach (var role in new[] { "field", "textbox", "searchbox" }) Expect(Rules.Judge(new("set", "a\tb"), C(role, name: "Notes")).Is == Is.Never, role);
+        Expect(Rules.Judge(new("set", "a\nb"), C("field", name: "Notes", submits: "Place order")) == Verdict.Fine, "that is only a text");
+        // What can't be typed at all stays so, and says why.
+        Expect(type("x\t", C("field", secret: true)) is { Is: Is.Never } no && no.Why.Contains("password"));
+        // A letter for nothing in particular can be a shortcut there.
+        Expect(type("e", C("button", name: "Archive")).Is == Is.Unsure && type("#", C()).Is == Is.Unsure && type("Bl", C("select", name: "Colour")) == Verdict.Fine);
+        Expect(type("yes\n", C("dialog", name: "Delete 3 files?")) == Verdict.Ask(Kind.Delete));
+    }
     // What is typed in an app can also press things.
     [Fact] public void TypingInApps()
     {
@@ -210,16 +229,13 @@ public class RulesTests : Checks
         Expect(judge(D("do", "set", "text", "a\nb"), C("field", name: "Description", submits: "Create", around: "Publish to Roblox. Name"), "Roblox Studio") == Verdict.Ask(Kind.Release));
         foreach (var d in new[] { D("do", "key", "text", "space"), D("do", "type", "text", " ") }) { Expect(judge(d, C(submits: "OK")) == Verdict.Unsure(Kind.Other), "nobody knows what has the keyboard"); }
         Expect(judge(D("do", "type", "text", "two words"), C("field", name: "Name")) == Verdict.Fine);
+        // Return presses the button that has the keyboard, whatever the window has besides.
+        foreach (var submits in new[] { null, "OK", "Next" }) foreach (var d in new[] { D("do", "type", "text", "\n"), D("do", "key", "text", "return") }) Expect(judge(d, C("button", name: "Place order", submits: submits)) == Verdict.Ask(Kind.Pay), $"{submits}");
+        foreach (var sign in new[] { "\u0003", "\u0008", "\u007f", "\u001b" }) Expect(!Keys.Read(sign).IsKnown && judge(D("do", "key", "text", sign, "harmless", true), C("field", name: "Name")).Is == Is.Never, $"{(int)sign[0]}");
         // The stricter one of two counts, and what a long text is set to is typed as well.
         Expect(judge(D("do", "type", "text", "remove this now\n"), C(submits: "Delete")) == Verdict.Ask(Kind.Delete) && judge(D("do", "type", "text", "a b\n"), null) == Verdict.Unsure(Kind.Other));
         var chat = C("field", name: "Message", message: true);
         Expect(judge(D("do", "set", "text", "Hi Sam,\nsee you at 5"), chat, "Slack") == Verdict.Ask(Kind.Send) && judge(D("do", "set", "text", "Hi Sam,\nsee you at 5"), chat, "Letters") == Verdict.Fine && judge(D("do", "set", "text", "Hi Sam"), chat) == Verdict.Fine);
         Expect(judge(D("do", "set", "text", "one\ntwo"), C("field", name: "Text")) == Verdict.Fine);
     }
-    [Fact] public void AddressesWithNothingInThem()
-    {
-        foreach (var u in new[] { "?=", "?a=1&==", "#=", "?&", "?=5" }) { Expect(!SignedOut.CarriesACode(U("https://other.example/a.zip" + u)), $"{u}"); }
-        foreach (var u in new[] { "?code=5", "?a=1&&Access_Token=x", "#id_token=1", "?token" }) { Expect(SignedOut.CarriesACode(U("https://other.example/a.zip" + u)), $"{u}"); }
-    }
 }
-

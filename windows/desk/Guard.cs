@@ -24,8 +24,19 @@ public sealed class Guard : IDisposable
     private (int X, int Y)? at;
     /// <summary>A real press of a mouse button, anywhere, with its place.</summary>
     public event Action<int, int>? Clicked;
-    /// <summary>A test copy has nobody with a hand. It never has the user's key and list of tasks.</summary>
-    private static readonly bool isTest = Home.Test != null && Environment.GetEnvironmentVariable("UNDERSTUDY_TEST_HAND") == "1";
+    private static readonly bool isTest = IsTest(Home.Test, Environment.ProcessPath ?? "", Environment.GetEnvironmentVariable("UNDERSTUDY_TEST_HAND"), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    /// <summary>A test copy has nobody with a hand, so there <paramref name="wish"/> lets the clicks of a program count. Any program can set that, so it never does for the copy that is installed, and never where the
+    /// user's own tasks and settings are. <paramref name="local"/>: where Windows keeps both for them.</summary>
+    internal static bool IsTest(string? data, string program, string? wish, string local)
+    {
+        if (wish != "1" || data == null || program == "") return false;
+        // As it is written, and where links and short names really lead.
+        static string[] ways(params string[] parts) => Path.GetFullPath(Path.Combine(parts)) is var p ? [p, Programs.Real(p) ?? p] : [];
+        static bool isSame(string[] a, string[] b) => a.Intersect(b, StringComparer.OrdinalIgnoreCase).Any();
+        var installed = Path.Combine(local, "Programs", Home.Name);
+        return !new[] { "settings.json", "tasks.json" }.Any(f => isSame(ways(data, f), ways(local, Home.Name, f)))
+            && !isSame(ways(program), ways(installed, "app", "UnderstudyApp.exe")) && !ways(program).Any(p => p.StartsWith(Path.GetFullPath(installed) + "\\", StringComparison.OrdinalIgnoreCase));
+    }
 
     public Guard(SynchronizationContext home) => this.home = home;
     public bool IsListening { get { lock (gate) return ear != null; } }
@@ -43,6 +54,8 @@ public sealed class Guard : IDisposable
 
     private void Hear(Ear mine)
     {
+        // This makes the line for messages. Without one, the word to stop would be lost.
+        PInvoke.PeekMessage(out _, default, 0, 0, PEEK_MESSAGE_REMOVE_TYPE.PM_NOREMOVE);
         lock (gate) { if (mine.IsOver) return; mine.Thread = PInvoke.GetCurrentThreadId(); }
         HOOKPROC mouse = (code, w, l) =>
         {

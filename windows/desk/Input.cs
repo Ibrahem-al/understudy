@@ -104,6 +104,7 @@ internal static class Send
         if (Find(text, layout) is not { } k)
         {
             if (text.Trim() is not { Length: 1 } one) throw new Failure($"there is no key {Words.Quote(text.Cut(40))}");
+            check();
             Do(Letter(one[0], false), Letter(one[0], true));
             return;
         }
@@ -121,7 +122,8 @@ internal static class Send
     public static async Task Type(string text, Action<int> check)
     {
         var layout = Layout;
-        text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        // Other signs that can't be seen are commands in many fields, such as the one that pastes.
+        text = new([.. text.ReplaceLineEndings("\n").Where(c => !char.IsControl(c) || c is '\n' or '\t')]);
         for (var i = 0; i < text.Length;)
         {
             List<INPUT> some = [];
@@ -167,6 +169,8 @@ public sealed class Hands : IHands, IDisposable
 
     private void Hear(Ear mine)
     {
+        // This makes the line for messages. Without one, the word to stop would be lost.
+        PInvoke.PeekMessage(out _, default, 0, 0, PEEK_MESSAGE_REMOVE_TYPE.PM_NOREMOVE);
         lock (gate) { if (mine.IsOver) return; mine.Thread = PInvoke.GetCurrentThreadId(); }
         var hand = new Hand();
         (int X, int Y)? at = null;
