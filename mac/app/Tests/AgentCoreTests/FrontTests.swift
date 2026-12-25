@@ -778,7 +778,7 @@ import WebKit
             for _ in 0..<40 { if await isOn() { return true }; try await Task.sleep(for: .milliseconds(10)) }
             return false
         })
-        p.looksAgainAfter = 2
+        p.looksAgainAfter = 60 // far longer than the 40 looks take, also on a slow Mac
         do { _ = try await p.open(u("https://a.example/"), alone: true); Issue.record("it opened") } catch {}
         #expect(cards == 2, "\(cards) cards")
         // Switched on: it goes on by itself, also with Safari closed.
