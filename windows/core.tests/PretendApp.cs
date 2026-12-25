@@ -20,7 +20,6 @@ internal sealed class Thing(string key, int type, string name = "", params Thing
     public bool Claims { get; init; }
     /// <summary>Whether it gets the keyboard when it is asked to take it.</summary>
     public bool TakesFocus { get; init; } = type == Node.Edit;
-    public bool RefusesWrite { get; init; }
     public int OpenDelayMs { get; init; }
     public bool OptionsReady { get; set; } = true;
     public List<Thing> Inside { get; set; } = [.. inside];
@@ -126,7 +125,7 @@ internal sealed class PretendApp : IApp
     }
     private static async Task FillLater(Thing box) { await Task.Delay(box.OpenDelayMs); if (box.IsOpen == true) box.OptionsReady = true; }
     private async Task FillPopupLater(Thing owner, string key, List<Thing> items) { await Task.Delay(owner.OpenDelayMs); if (owner.IsOpen == true) { Shut(); Popup(key, items); } }
-    public Task<bool> Write(Node n, string text) { if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Write) || t.RefusesWrite) return Task.FromResult(false); t.Value = text; Calls.Add($"write {t.Key}"); return Task.FromResult(true); }
+    public Task<bool> Write(Node n, string text) { if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Write)) return Task.FromResult(false); t.Value = text; Calls.Add($"write {t.Key}"); return Task.FromResult(true); }
     public Task<bool> Focus(Node n) { if (n.Handle is not Thing { TakesFocus: true } t) return Task.FromResult(false); Keyboard = t.Key; return Task.FromResult(true); }
     public Task<bool> Raise(Node window) { Calls.Add($"raise {window.Name}"); return Task.FromResult(true); }
     public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Task.FromResult(true);

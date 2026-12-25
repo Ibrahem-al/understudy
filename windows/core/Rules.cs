@@ -273,7 +273,7 @@ public static partial class Rules
     internal static (string? Name, bool IsGuess) Beside(IReadOnlyList<string> names, string field, string around = "", string language = "")
     {
         if (Risky(names, around, language, app: false).Name is { } risky) return (risky, !Searches(field));
-        return Strictest(names, around, language) is ({ } s, _) && Press(s, "button", around, language) != Verdict.Fine ? (s, false) : default;
+        return Strictest(names, around, language) is ({ } s, var may) && Press(s, "button", around, language) != Verdict.Fine ? (s, may) : default;
     }
     /// <summary>What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.</summary>
     internal static Verdict Submits(Control c) => c.Submits is not { } s ? Verdict.Fine : Press(s, "button", c.Around, c.Language) is var v && c.IsGuess && v.Is == Is.Unsure ? Verdict.Ask(v.Kind) : v;
@@ -600,7 +600,7 @@ public static partial class Rules
                 // In an app Return presses the window's own button, whatever else has the keyboard.
                 var submits = app && k != "space" ? Submits(c) : Verdict.Fine;
                 if (IsButton(c.Role) || c.Role is "link" or "clickable" or "tab") return submits.Or(Press(c.Name, c.Role, c.Around, c.Language));
-                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return submits.Or(chosen);
+                if (c.Role == "option" && Press(c.Name, c.Role, c.Around, c.Language) is var chosen && chosen != Verdict.Fine) return (k != "space" ? Submits(c) : Verdict.Fine).Or(chosen);
                 if (k == "space") return c.Role is "checkbox" or "switch" or "radio" ? Press(c.Name, c.Role, c.Around, c.Language) : Verdict.Fine;
                 return c.Message ? submits.Or(Verdict.Ask(Kind.Send)) : Submits(c);
             default: return Verdict.Fine;

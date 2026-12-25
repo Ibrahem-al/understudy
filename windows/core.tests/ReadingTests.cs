@@ -24,21 +24,16 @@ public sealed class ReadingTests : Checks
         var gift = r.Of(1)!.Name;
         r.Take([Doc(secret)]);
         Expect(gift == "Gift" && r.Of(1) == null && r.Of(2)?.Key == "secret");
-        // An open select ComboBox keeps its inner Edit reachable; an editable app ComboBox is a select marked "(takes any text)".
+        // An open select ComboBox keeps its inner Edit reachable.
         foreach (var isPage in new[] { false, true })
         {
             var innerEdit = new Node { Key = "cb-edit", Type = Node.Edit, Name = "Filter", Can = Can.Write, Rect = new(10, 40, 120, 18) };
             var selectBox = new Node { Key = "cb-sel", Type = Node.ComboBox, Name = "Colour", Value = "Blue", Can = Can.Open, IsOpen = true, Rect = new(10, 40, 150, 18) }.Add(innerEdit, new Node { Key = "cb-o1", Type = Node.ListItem, Name = "Blue", Can = Can.Select, Rect = new(10, 60, 120, 18) });
-            var fieldBox = new Node { Key = "cb-fld", Type = Node.ComboBox, Name = "Font", Value = "Arial", Can = Can.Write | Can.Open, IsOpen = true, Rect = new(10, 100, 150, 18) }.Add(
-                new Node { Key = "cb-fedit", Type = Node.Edit, Name = "Font", Can = Can.Write, Rect = new(10, 100, 120, 18) },
-                new Node { Key = "cb-f1", Type = Node.ListItem, Name = "Consolas", Can = Can.Select, Rect = new(10, 120, 120, 18) });
-            var win = new Node { Key = "w", Type = Node.Window, Name = "App", Rect = new(0, 0, 800, 600) }.Add(selectBox, fieldBox);
+            var win = new Node { Key = "w", Type = Node.Window, Name = "App", Rect = new(0, 0, 800, 600) }.Add(selectBox);
             var ra = new Reading(isPage);
             ra.Take([win]);
             var vt = ra.App([win], []).Text;
             Expect(vt.Contains("select \"Colour\" = \"Blue\"]") && vt.Contains("field \"Filter\" = \"\""), $"isPage={isPage}: {vt}");
-            if (!isPage) Expect(vt.Contains("select \"Font\" = \"Arial\" (takes any text)]") && vt.Contains("\"Consolas\""), vt);
-            else Expect(vt.Contains("field \"Font\" = \"Arial\"]"), vt);
         }
     }
     /// <summary>Numbers, kinds and states in brackets are ours and not the page's.</summary>

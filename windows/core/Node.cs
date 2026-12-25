@@ -193,7 +193,6 @@ public sealed class Reading(bool isPage)
                 if (kind is "field" or "select") { line += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; if (kind == "field") inside = []; else inside = n.IsOpen == true ? n.Children : []; }
                 else if (kind is "slider" or "stepper") line += $" = {(string.IsNullOrEmpty(n.Value) ? "?" : n.Value)}";
                 else if (kind is not "row" and not "menu item") inside = HasControls(n) ? n.Children : [];
-                if (kind == "select" && n.Type == Node.ComboBox && IsWritten(n)) line += " (takes any text)";
                 if (n.IsPassword) line += " (password)";
                 if (n.IsSelected || kind == "radio" && n.IsOn == null && n.IsSelected) line += " (selected)";
                 if (n.IsOpen is { } open && kind is "row" or "button" or "menu button" && n.IsOpen == true) line += " (open)";

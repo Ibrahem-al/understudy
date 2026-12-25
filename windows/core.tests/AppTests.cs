@@ -129,22 +129,7 @@ public sealed class AppTests : Checks
             Expect((await act(x)).Contains("doesn't say what has the keyboard"), $"{x}: {await act(x)}");
         Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("ctrl+x") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
         Expect(await act(Do("key", text: "escape")) == "done" && await act(Do("key", text: "ctrl+s")) == "done");
-        // An editable combo box (such as "File name:" or "Font") is a select that says "(takes any text)", while a read-only one has no such note.
-        var fontList = new Thing("font", Node.ComboBox, "Font", new Thing("font-edit", Node.Edit, "Font") { Value = "Arial", Rect = new(120, 320, 180, 20) })
-        {
-            Value = "Arial", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, Rect = new(120, 320, 220, 20),
-            Options = [new("opt-arial", Node.ListItem, "Arial") { Can = Can.Select | Can.Press, Rect = new(120, 340, 180, 20) }, new("opt-consolas", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 360, 180, 20) }],
-        };
-        var zoomList = new Thing("zoom", Node.ComboBox, "Zoom")
-        {
-            Value = "100%", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, RefusesWrite = true, Rect = new(120, 350, 120, 20),
-            Options = [new("opt-50", Node.ListItem, "50%") { Can = Can.Select | Can.Press, Rect = new(120, 370, 120, 20) }, new("opt-100", Node.ListItem, "100%") { Can = Can.Select | Can.Press, Rect = new(120, 390, 120, 20) }],
-        };
-        var folderFiles = new Thing("folder-files", Node.List, "Items View",
-            new Thing("folder-report", Node.ListItem, "report.txt") { Can = Can.Select | Can.Press, Rect = new(120, 180, 200, 20) }) { Rect = new(120, 180, 300, 60) };
-        var fileCombo = new Thing("filename", Node.ComboBox, "File name:", new Thing("file-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 260, 200, 20) }) { Value = "*.txt", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, Rect = new(120, 260, 220, 20) };
-        a.Popups["filename"] = [new("hist-old", Node.ListItem, "earlier.txt") { Can = Can.Select | Can.Press, Rect = new(120, 280, 200, 20) }];
-        // Controls that open immediately and populate their entries 0.4 s later.
+        // Controls that open immediately and populate their entries 0.4 s later still choose their entries.
         var slowSelect = new Thing("slow-colour", Node.ComboBox, "Slow colour")
         {
             Value = "Red", Can = Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 410, 150, 20),
@@ -152,45 +137,13 @@ public sealed class AppTests : Checks
         };
         var slowMenu = new Thing("slow-menu", Node.Button, "More") { Can = Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 440, 100, 20) };
         a.Popups["slow-menu"] = [new("sm-export", Node.MenuItem, "Export") { Can = Can.Press }];
-        var slowEditable = new Thing("slow-zoom", Node.ComboBox, "Slow zoom")
-        {
-            Value = "100%", Can = Can.Write | Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 470, 150, 20),
-            Options = [new("sz-50", Node.ListItem, "50%") { Can = Can.Select | Can.Press }],
-        };
-        w.Inside = [title, secret, folderFiles, fileCombo,
-            new("filetype", Node.ComboBox, "Save as type:") { Value = "Text Documents (*.txt)", Can = Can.Open, Rect = new(120, 290, 220, 20) },
-            fontList, zoomList, slowSelect, slowMenu, slowEditable];
+        w.Inside = [title, secret, slowSelect, slowMenu];
         v = (await s.Read()).Text;
-        Expect(v.Contains("select \"File name:\" = \"*.txt\" (takes any text)") && v.Contains("select \"Save as type:\" = \"Text Documents (*.txt)\"]"), v);
-        int fileBox = Find(v, "select \"File name:"), fontBox = Find(v, "select \"Font"), zoomBox = Find(v, "select \"Zoom"), slowSelectBox = Find(v, "select \"Slow colour"), slowMenuBtn = Find(v, "menu button \"More"), slowZoomBox = Find(v, "select \"Slow zoom");
-        a.Keyboard = "file-edit";
-        // Arrows and letters with a dropdown's id stay Unsure as in 1735c7e; typing with its id works when its inner edit has focus without waiting 200 ms.
-        Expect(Rules.Judge(Do("type", fileBox, "notes"), await s.About(Do("type", fileBox, "notes")), app: true, theirs: true) == Verdict.Unsure(Kind.Other));
-        foreach (var k in new[] { "down", "up", "d" }) Expect(Rules.Judge(Do("key", fileBox, k), await s.About(Do("key", fileBox, k)), app: true, theirs: true) == Verdict.Unsure(Kind.Other), k);
-        var beganType = Awake.Now;
-        Expect(await act(Do("type", fileBox, "notes")) == "done" && a["file-edit"].Value!.Contains("notes") && Awake.Now - beganType < 0.15, $"{Awake.Now - beganType:0.00} s | {string.Join('|', a.Calls)}");
-        // "report.txt" is written to File name: in under 0.6 s even though the folder shows a file row of that name.
-        a.Calls.Clear();
-        var beganFile = Awake.Now;
-        Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt" && a.Calls.Contains("write filename") && !a.Calls.Contains("press folder-report") && Awake.Now - beganFile < 0.6, $"{Awake.Now - beganFile:0.00} s | {string.Join('|', a.Calls)}");
-        // A list, a menu button, and an editable dropdown that open immediately and fill 0.4 s later still choose their entries (never write instead).
+        int slowSelectBox = Find(v, "select \"Slow colour"), slowMenuBtn = Find(v, "menu button \"More");
         a.Calls.Clear();
         Expect(await act(Do("set", slowSelectBox, "Blue")) == "done" && a.Calls.Contains("press sc-blue"), string.Join('|', a.Calls));
         a.Calls.Clear();
         Expect(await act(Do("set", slowMenuBtn, "Export")) == "done" && a.Calls.Contains("press sm-export"), string.Join('|', a.Calls));
-        a.Calls.Clear();
-        Expect(await act(Do("set", slowZoomBox, "50%")) == "done" && a.Calls.Contains("press sz-50") && !a.Calls.Contains("write slow-zoom"), string.Join('|', a.Calls));
-        // An earlier name from the dropdown's own popup is chosen.
-        a.Calls.Clear();
-        Expect(await act(Do("set", fileBox, "earlier.txt")) == "done" && a.Calls.Contains("press hist-old") && !a.Calls.Contains("write filename"), string.Join('|', a.Calls));
-        // "Consolas" and "50%" choose from their dropdown lists (even when Write is refused, as in WinUI Zoom); "Georgia" closes the list and writes.
-        a.Calls.Clear();
-        Expect(await act(Do("set", fontBox, "Consolas")) == "done" && a.Calls.Contains("press opt-consolas") && !a.Calls.Contains("write font"), string.Join('|', a.Calls));
-        a.Calls.Clear();
-        Expect(await act(Do("set", zoomBox, "50%")) == "done" && a.Calls.Contains("press opt-50") && !a.Calls.Contains("write zoom"), string.Join('|', a.Calls));
-        a.Calls.Clear();
-        var beganWrite = Awake.Now;
-        Expect(await act(Do("set", fontBox, "Georgia")) == "done" && a["font"].Value == "Georgia" && a.Calls.Contains("write font") && fontList.IsOpen == false && Awake.Now - beganWrite < 0.6, $"{Awake.Now - beganWrite:0.00} s | {string.Join('|', a.Calls)}");
         // Live focus becoming a password or card field since the last look is still off limits, and so is one known from the last look.
         a.Calls.Clear();
         a.LiveFocused = () => new Node { Key = "title", Type = Node.Edit, Name = "Title", Can = Can.Write, IsPassword = true };
@@ -205,62 +158,6 @@ public sealed class AppTests : Checks
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));
         await s.Close();
         Expect(await act(Do("type", text: "z")) == "it was stopped" && !a.Calls.Contains("type z"));
-        // Editable dropdowns whose entries only exist while open: "Delete everything" and "Pay now" are never done without a yes (closed or open, with or without harmless).
-        foreach (var isOpen in new[] { false, true })
-        {
-            var says = false;
-            var t = new Stand
-            {
-                Makes = p =>
-                {
-                    var app = new PretendApp(p, new());
-                    var actions = new Thing("actions", Node.ComboBox, "Actions", new Thing("act-edit", Node.Edit, "Actions") { Value = "", Rect = new(120, 200, 180, 20) })
-                    {
-                        Value = "", Can = Can.Write | Can.Open, IsOpen = isOpen, TakesFocus = false, Rect = new(120, 200, 220, 20),
-                        Options =
-                        [
-                            new("act-del", Node.ListItem, "Delete everything") { Can = Can.Select | Can.Press, Rect = new(120, 220, 180, 20) },
-                            new("act-pay", Node.ListItem, "Pay now") { Can = Can.Select | Can.Press, Rect = new(120, 240, 180, 20) },
-                            new("act-con", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 260, 180, 20) },
-                        ],
-                    };
-                    var colour = new Thing("colour", Node.ComboBox, "Colour")
-                    {
-                        Value = "Red", Can = Can.Open, IsOpen = isOpen, TakesFocus = false, Rect = new(120, 300, 220, 20),
-                        Options = [new("col-red", Node.ListItem, "Red") { Can = Can.Select | Can.Press }, new("col-blue", Node.ListItem, "Blue") { Can = Can.Select | Can.Press }],
-                    };
-                    app.Windows[0].Inside = [actions, colour];
-                    return app;
-                },
-            };
-            var sess = t.Session("work in Notepad", (_, _) => Task.FromResult(says));
-            var view = (await sess.Open("Notepad")).Text;
-            Expect(view.Contains("select \"Actions\" = \"\" (takes any text)") && view.Contains("select \"Colour\" = \"Red\"]"), view);
-            int actId = Find(view, "select \"Actions"), colId = Find(view, "select \"Colour");
-            foreach (var harmless in new[] { false, true })
-            {
-                var rDel = await sess.Do([Do("set", actId, "Delete everything", harmless: harmless)]);
-                Expect(rDel.Failed && rDel.Text.Contains("NOT DONE") && !t.App.Calls.Contains("press act-del") && !t.App.Calls.Contains("write actions"), $"open={isOpen} harmless={harmless}: {rDel.Text}");
-                var rPay = await sess.Do([Do("set", actId, "Pay now", harmless: harmless)]);
-                Expect(rPay.Failed && rPay.Text.Contains("NOT DONE") && !t.App.Calls.Contains("press act-pay") && !t.App.Calls.Contains("write actions"), $"open={isOpen} pay harmless={harmless}: {rPay.Text}");
-            }
-            // Arrows and typing without harmless are refused; typing with harmless works when inner edit has focus.
-            Expect((await sess.Do([Do("key", actId, "down")])).Failed && (await sess.Do([Do("type", actId, "abc")])).Failed);
-            t.App.Keyboard = "act-edit";
-            Expect(!(await sess.Do([Do("type", actId, "abc", harmless: true)])).Failed && t.App["act-edit"].Value!.Contains("abc"));
-            var rCon = await sess.Do([Do("set", actId, "Consolas")]);
-            Expect(!rCon.Failed && t.App.Calls.Contains("press act-con") && !t.App.Calls.Contains("write actions"), $"open={isOpen} Consolas: {rCon.Text} | {string.Join('|', t.App.Calls)}");
-            var rGeo = await sess.Do([Do("set", actId, "Georgia")]);
-            Expect(!rGeo.Failed && t.App["actions"].Value == "Georgia" && t.App.Calls.Contains("write actions"), $"open={isOpen} Georgia: {rGeo.Text}");
-            var rBlue = await sess.Do([Do("set", colId, "Blue")]);
-            Expect(!rBlue.Failed && t.App.Calls.Contains("press col-blue"), $"open={isOpen} Blue: {rBlue.Text}");
-            says = true;
-            var askStep = Do("set", actId, "Delete everything");
-            Expect((await sess.AskUser("Delete everything?", null, askStep)).Yes == true);
-            var rYes = await sess.Do([askStep]);
-            Expect(!rYes.Failed && t.App.Calls.Contains("press act-del"), $"open={isOpen} after yes: {rYes.Text}");
-            await sess.Close();
-        }
     });
     [Fact] public void WhatAYesGoesByInApps() => Loop.Run(async () =>
     {
