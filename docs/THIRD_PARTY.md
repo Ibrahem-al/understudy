@@ -21,7 +21,7 @@ How PS4 was converted: `mac/voice/tools/convert-ps4.py`.
 
 | | What for | Licence | May it be passed on? |
 |---|---|---|---|
-| [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) 1.0.4443.33 by Microsoft | hidden web pages | BSD | yes, with the licence |
+| [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) 1.0.4443.33 by Microsoft | hidden web pages | BSD-3-Clause | yes, with the licence and its NOTICE.txt |
 | [PdfPig](https://github.com/UglyToad/PdfPig) 0.1.16 by UglyToad | reads PDFs from hidden pages | Apache-2.0 | yes, with the licence and notice |
 
 ## Only to build and test it

@@ -49,7 +49,7 @@ And on Windows as such:
 - Programs that tell screen readers nothing, such as most games. It then has only pictures of the window and the cursor to go by, and is much worse at it.
 - Firefox doesn't say what a list on a page offers. Claude then has to say that a wrong choice would be harmless; Understudy chooses by name and looks whether it worked.
 - Some apps only answer to a real click, not to what screen readers use. A press then does nothing, and the next look shows that. In front of you it can then click with the cursor instead.
-- Edge and Chrome don't say which button belongs to a field. So Return on a page asks when a button near the field needs a yes, and a click on the right button asks less. It can still miss a button far away from the field, or outside of a dialog a button that belongs to a form when the form has another button of its own. So have an eye on the screen when a task orders, posts or sends something.
+- Edge and Chrome don't say which button belongs to a field. So Return on a page is judged by the strictest button near the field—asking when one needs a yes, or when one like "Reply" or "Invite" can send what was entered—and a click on the right button asks less. It can still miss a button far away from the field, or outside of a dialog a button that belongs to a form when the form has another button of its own. So have an eye on the screen when a task orders, posts or sends something.
 - Tasks leave private windows alone: they aren't read, and nothing is done in them. What you say yourself about tabs counts for them too: "close this tab", "close the other tabs", "next tab", "close all tabs" and "close all tabs except …".
 
 ## What keeps you safe, and what doesn't
@@ -102,4 +102,4 @@ C# on .NET 10. `dotnet build windows` and `dotnet test windows` work everywhere,
 
 A copy that leaves the installed one alone: set `UNDERSTUDY_HOME` to an empty folder before you start it. It has its own settings, pipe and list, and no key.
 
-Packages: [CsWin32](https://github.com/microsoft/CsWin32) (MIT, only for building), [WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) (BSD) and [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0), and [xunit](https://xunit.net) (Apache-2.0) for the tests. See [docs/THIRD_PARTY.md](../docs/THIRD_PARTY.md).
+Packages: [CsWin32](https://github.com/microsoft/CsWin32) (MIT, only for building), [WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) (BSD-3-Clause) and [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0), and [xunit](https://xunit.net) (Apache-2.0) for the tests. See [docs/THIRD_PARTY.md](../docs/THIRD_PARTY.md).
