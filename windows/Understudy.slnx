@@ -1,4 +1,7 @@
 <Solution>
   <Project Path="core/Understudy.Core.csproj" />
   <Project Path="core.tests/Understudy.Core.Tests.csproj" />
+  <Project Path="desk/Understudy.Desk.csproj" />
+  <Project Path="look/look.csproj" />
+  <Project Path="practice/Practice.csproj" />
 </Solution>

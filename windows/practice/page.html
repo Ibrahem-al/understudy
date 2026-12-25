@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Practice page</title>
+<style>body{font:16px system-ui;margin:20px;max-width:700px} label{display:block;margin:8px 0} .far{height:1600px}</style>
+<h1>Practice page</h1>
+<p id="said" role="status">Nothing yet</p>
+<nav><a href="#second">Second part</a> <a href="page2.html">Another page</a> <a href="page2.html" target="_blank">Another page in a new tab</a> <a href="https://example.com/">Example</a></nav>
+<form id="form">
+  <label>Name <input id="name" autocomplete="off"></label>
+  <label>Password <input id="password" type="password" autocomplete="off"></label>
+  <label><input id="agree" type="checkbox"> Agree</label>
+  <label>Colour <select id="colour"><option>Red<option>Green<option>Blue</select></label>
+  <fieldset><legend>Size</legend><label><input type="radio" name="size" value="small"> Small</label><label><input type="radio" name="size" value="large"> Large</label></fieldset>
+  <label>Notes <textarea id="notes" rows="3"></textarea></label>
+  <button id="send">Send</button>
+  <button type="button" id="press">Press me</button>
+  <button type="button" disabled>Not now</button>
+  <button type="button" id="alert">Tell me</button>
+  <button type="button" id="confirm">Ask first</button>
+  <button type="button" id="more" aria-haspopup="menu" aria-expanded="false">More</button>
+</form>
+<ul id="menu" role="menu" hidden><li role="menuitem" tabindex="-1">Rename</li><li role="menuitem" tabindex="-1">Copy</li></ul>
+<div id="rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Letter" style="border:1px solid #888;min-height:40px"></div>
+<table><caption>Letters</caption><tr><th>Letter<th>Do</tr><tr><td>First letter<td><button class="remove">Remove</button></tr><tr><td>Second letter<td><button class="remove">Remove</button></tr></table>
+<iframe title="A frame" srcdoc="<!DOCTYPE html><html lang=en><p>Inside the frame</p><button onclick=&quot;this.textContent='Pressed in the frame'&quot;>Button in the frame</button>" width="400" height="90"></iframe>
+<div class="far"></div>
+<h2 id="second">Second part</h2>
+<p>The end of the page</p>
+<script>
+let n = 0
+const $ = i => document.getElementById(i), say = s => { $('said').textContent = `${++n}: ${s}` }
+$('form').addEventListener('submit', e => { e.preventDefault(); say('sent ' + $('name').value) })
+$('name').addEventListener('input', () => say('name is ' + $('name').value))
+$('agree').addEventListener('change', e => say('agree ' + e.target.checked))
+$('colour').addEventListener('change', e => say('colour ' + e.target.value))
+for (const r of document.getElementsByName('size')) r.addEventListener('change', () => say('size ' + r.value))
+$('press').addEventListener('click', e => say('pressed' + (e.isTrusted ? '' : ' by a script')))
+$('alert').addEventListener('click', () => { alert('This is only a word'); say('told') })
+$('confirm').addEventListener('click', () => say(confirm('Throw everything away?') ? 'thrown away' : 'kept'))
+$('more').addEventListener('click', () => { const m = $('menu'); m.hidden = !m.hidden; $('more').setAttribute('aria-expanded', String(!m.hidden)) })
+$('menu').addEventListener('click', e => { say(e.target.textContent.toLowerCase() + 'd'); $('menu').hidden = true })
+$('rich').addEventListener('input', () => say('letter is ' + $('rich').textContent))
+for (const b of document.querySelectorAll('.remove')) b.addEventListener('click', () => { const r = b.closest('tr'); say('removed ' + r.cells[0].textContent.toLowerCase()); r.remove() })
+if (location.search === '?confirm') setTimeout(() => $('confirm').click(), 500)
+</script>
+</html>

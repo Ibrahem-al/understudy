@@ -1,0 +1,102 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.Storage.Xps;
+
+namespace Understudy.Windows;
+
+/// <summary>Pictures of windows, also of one that lies behind another, and the numbers and frames that are drawn on them.</summary>
+public sealed class Pictures : IDrawing
+{
+    /// <summary>The window as it draws itself, whatever lies over it.</summary>
+    internal static Task<Picture> Window(HWND h) => Task.Run(() =>
+    {
+        if (Win.IsMinimised(h)) throw new Failure("the window is minimised, so there is no picture of it");
+        if (!PInvoke.GetWindowRect(h, out var r) || r.right <= r.left || r.bottom <= r.top) throw new Failure("there is no picture of this window");
+        int w = r.right - r.left, t = r.bottom - r.top;
+        var bits = Draw(w, t, dc => PInvoke.PrintWindow(h, dc, (PRINT_WINDOW_FLAGS)2)); // 2: also what the graphics card draws
+        var all = BitmapSource.Create(w, t, 96, 96, PixelFormats.Bgr32, null, bits, w * 4);
+        // Windows draws an edge around it that one doesn't see.
+        var f = Win.Frame(h);
+        var cut = new Int32Rect(Math.Clamp((int)f.X - r.left, 0, w - 1), Math.Clamp((int)f.Y - r.top, 0, t - 1), 0, 0);
+        (cut.Width, cut.Height) = (Math.Clamp((int)f.Width, 1, w - cut.X), Math.Clamp((int)f.Height, 1, t - cut.Y));
+        return new Picture(Png(new CroppedBitmap(all, cut)), cut.Width, cut.Height);
+    });
+    private static unsafe byte[] Draw(int w, int h, Func<HDC, BOOL> draw)
+    {
+        var screen = PInvoke.GetDC(default);
+        var dc = PInvoke.CreateCompatibleDC(screen);
+        var map = PInvoke.CreateCompatibleBitmap(screen, w, h);
+        var was = PInvoke.SelectObject(dc, map);
+        try
+        {
+            if (!draw(dc)) throw new Failure("Windows gives no picture of this window");
+            PInvoke.SelectObject(dc, was);
+            var i = new BITMAPINFO { bmiHeader = new() { biSize = (uint)sizeof(BITMAPINFOHEADER), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 } };
+            var bits = new byte[w * h * 4];
+            fixed (byte* b = bits) if (PInvoke.GetDIBits(dc, map, 0, (uint)h, b, &i, DIB_USAGE.DIB_RGB_COLORS) == 0) throw new Failure("Windows gives no picture of this window");
+            return bits;
+        }
+        finally { PInvoke.DeleteObject(map); PInvoke.DeleteDC(dc); _ = PInvoke.ReleaseDC(default, screen); }
+    }
+    internal static byte[] Png(BitmapSource s) => Encode(new PngBitmapEncoder(), s);
+    private static byte[] Encode(BitmapEncoder e, BitmapSource s) { e.Frames.Add(BitmapFrame.Create(s)); using var m = new MemoryStream(); e.Save(m); return m.ToArray(); }
+    private static BitmapSource Read(byte[] b) { using var m = new MemoryStream(b); return BitmapDecoder.Create(m, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0]; }
+
+    /// <summary>What the model is sent isn't bigger than this. More costs more and shows no more.</summary>
+    private const double widest = 1280;
+    private static byte[] Jpeg(int w, int h, double scale, Action<DrawingContext> draw)
+    {
+        var v = new DrawingVisual();
+        using (var c = v.RenderOpen()) { c.PushTransform(new ScaleTransform(scale, scale)); draw(c); c.Pop(); }
+        var t = new RenderTargetBitmap(Math.Max(1, (int)(w * scale)), Math.Max(1, (int)(h * scale)), 96, 96, PixelFormats.Pbgra32);
+        t.Render(v);
+        return Encode(new JpegBitmapEncoder { QualityLevel = 80 }, t);
+    }
+    /// <summary>WPF draws only on a thread of the kind that windows have.</summary>
+    private static T? OnADrawingThread<T>(Func<T> f) where T : class
+    {
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) return f();
+        T? r = null;
+        var t = new Thread(() => { try { r = f(); } catch (Exception e) { Later.Trouble(e); } }) { IsBackground = true, Name = "draws" };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        return r;
+    }
+    public byte[]? Marked(Picture p, IReadOnlyList<Item> items) => OnADrawingThread(() =>
+    {
+        var s = Read(p.Bytes);
+        var scale = Math.Min(1, widest / p.Width);
+        return Jpeg(p.Width, p.Height, scale, c =>
+        {
+            c.DrawImage(s, new(0, 0, p.Width, p.Height));
+            var edge = new Pen(new SolidColorBrush(Color.FromArgb(0xD0, 0xD0, 0x30, 0x30)), 1.5 / scale);
+            var back = new SolidColorBrush(Color.FromArgb(0xE0, 0xD0, 0x30, 0x30));
+            foreach (var i in items)
+            {
+                var r = new Rect(i.Rect.X, i.Rect.Y, Math.Max(0, i.Rect.Width), Math.Max(0, i.Rect.Height));
+                c.DrawRectangle(null, edge, r);
+                var text = new FormattedText(i.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new("Segoe UI"), 11 / scale, Brushes.White, 1);
+                c.DrawRectangle(back, null, new(r.X, r.Y, text.Width + 4 / scale, text.Height));
+                c.DrawText(text, new(r.X + 2 / scale, r.Y));
+            }
+        });
+    });
+    public byte[]? About(Box r, Picture p) => OnADrawingThread(() =>
+    {
+        var s = Read(p.Bytes);
+        double w = Math.Min(p.Width, Math.Max(r.Width + 240, 640)), h = Math.Min(p.Height, Math.Max(r.Height + 160, 320)), x = Math.Clamp(r.MidX - w / 2, 0, p.Width - w), y = Math.Clamp(r.MidY - h / 2, 0, p.Height - h);
+        return Jpeg((int)w, (int)h, Math.Min(1, 900 / w), c =>
+        {
+            c.PushTransform(new TranslateTransform(-x, -y));
+            c.DrawImage(s, new(0, 0, p.Width, p.Height));
+            c.DrawRoundedRectangle(null, new(new SolidColorBrush(Color.FromRgb(0xE0, 0x40, 0x30)), 3), new(r.X - 4, r.Y - 4, r.Width + 8, r.Height + 8), 5, 5);
+            c.Pop();
+        });
+    });
+}

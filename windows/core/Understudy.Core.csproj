@@ -6,5 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Understudy.Core.Tests" />
+    <InternalsVisibleTo Include="Understudy.Desk" />
+    <InternalsVisibleTo Include="Understudy.Desk.Tests" />
+    <InternalsVisibleTo Include="look" />
   </ItemGroup>
 </Project>

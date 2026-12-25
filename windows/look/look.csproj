@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- For whoever works on this: prints what Windows says about a window, as Understudy gets to see it. Not installed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <AssemblyName>look</AssemblyName>
+    <RootNamespace>Understudy.Windows</RootNamespace>
+    <ApplicationManifest>../app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../desk/Understudy.Desk.csproj" />
+  </ItemGroup>
+</Project>

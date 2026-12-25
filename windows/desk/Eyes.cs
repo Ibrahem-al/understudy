@@ -1,0 +1,154 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Accessibility;
+using Id = Windows.Win32.UI.Accessibility.UIA_PROPERTY_ID;
+
+namespace Understudy.Windows;
+
+/// <summary>Reads windows the way a screen reader does, with UI Automation. On a thread of its own, because a program that hangs answers late or never, and nothing else may wait for it.</summary>
+internal sealed class Eyes
+{
+    /// <summary>For windows in general. An app or a page that a task works in has some of its own.</summary>
+    public static Eyes Shared { get; } = new("everything");
+    private readonly string name;
+    private BlockingCollection<Action> line = null!;
+    private IUIAutomation ui = null!;
+    private IUIAutomationCacheRequest all = null!, alone = null!, bare = null!;
+
+    public Eyes(string name) { this.name = name; Start(); }
+    private void Start()
+    {
+        var mine = line = [];
+        var t = new Thread(() =>
+        {
+            var u = (IUIAutomation)new CUIAutomation8();
+            if (u is IUIAutomation2 two) { two.ConnectionTimeout = 2000; two.TransactionTimeout = 8000; }
+            IUIAutomationCacheRequest request(TreeScope scope, IEnumerable<Id> ids)
+            {
+                var r = u.CreateCacheRequest();
+                foreach (var i in ids) r.AddProperty(i);
+                r.TreeScope = scope;
+                r.TreeFilter = u.ControlViewCondition;
+                return r;
+            }
+            (ui, all, alone, bare) = (u, request(TreeScope.TreeScope_Subtree, wanted), request(TreeScope.TreeScope_Element, wanted), request(TreeScope.TreeScope_Element | TreeScope.TreeScope_Children, few));
+            foreach (var a in mine.GetConsumingEnumerable()) a();
+        }) { IsBackground = true, Name = "eyes: " + name };
+        t.SetApartmentState(ApartmentState.MTA);
+        t.Start();
+    }
+    public void Close() => line.CompleteAdding();
+
+    /// <summary>Does this on the thread for it. One that takes too long is left alone there, and the next gets a new thread.</summary>
+    public async Task<T> Do<T>(Func<T> f, double limit = 15)
+    {
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mine = line;
+        try
+        {
+            mine.Add(() =>
+            {
+                try { done.TrySetResult(f()); }
+                catch (COMException e) { done.TrySetException(Plain(e)); }
+                catch (Exception e) when (e is InvalidCastException or ArgumentException or NotImplementedException or UnauthorizedAccessException or TimeoutException or NotSupportedException or NullReferenceException) { done.TrySetException(new Gone(e.GetType().Name)); }
+                catch (Exception e) { done.TrySetException(e); }
+            });
+        }
+        catch (InvalidOperationException) { throw new Stopped(); }
+        if (await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(limit))) == done.Task) return await done.Task;
+        if (line == mine) { mine.CompleteAdding(); Start(); }
+        _ = done.Task.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        throw new Busy("the window isn’t answering right now");
+    }
+    public Task Do(Action f) => Do(() => { f(); return true; });
+    private static Exception Plain(COMException e) => (uint)e.HResult switch
+    {
+        0x80040200 => new Failure("it is disabled"), // UIA_E_ELEMENTNOTENABLED
+        0x80040201 or 0x80010108 or 0x800706BA or 0x80010105 or 0x800706BE => new Gone("it has gone"), // the element, or the program that had it
+        0x80131505 or 0x80040202 => new Busy("the window isn’t answering right now"),
+        0x80070005 => new Failure("Windows doesn’t let us do that in this window"),
+        _ => new Gone($"0x{e.HResult:X8}"),
+    };
+    /// <summary>What was meant isn't there any more, or can't do that.</summary>
+    internal sealed class Gone(string what) : Exception(what);
+
+    // MARK: What it asks for
+
+    private static readonly Id[] few = [Id.UIA_ControlTypePropertyId, Id.UIA_NamePropertyId, Id.UIA_ClassNamePropertyId, Id.UIA_AutomationIdPropertyId, Id.UIA_RuntimeIdPropertyId, Id.UIA_BoundingRectanglePropertyId, Id.UIA_IsOffscreenPropertyId, Id.UIA_NativeWindowHandlePropertyId, Id.UIA_SelectionItemIsSelectedPropertyId, Id.UIA_ValueValuePropertyId, Id.UIA_IsValuePatternAvailablePropertyId];
+    private static readonly Id[] wanted =
+    [
+        .. few, Id.UIA_HelpTextPropertyId, Id.UIA_IsEnabledPropertyId, Id.UIA_HasKeyboardFocusPropertyId, Id.UIA_IsPasswordPropertyId, Id.UIA_IsDialogPropertyId, Id.UIA_AriaRolePropertyId, Id.UIA_CulturePropertyId, Id.UIA_ValueIsReadOnlyPropertyId,
+        Id.UIA_ToggleToggleStatePropertyId, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId, Id.UIA_IsInvokePatternAvailablePropertyId, Id.UIA_IsTogglePatternAvailablePropertyId, Id.UIA_IsSelectionItemPatternAvailablePropertyId,
+        Id.UIA_IsExpandCollapsePatternAvailablePropertyId, Id.UIA_IsScrollPatternAvailablePropertyId, Id.UIA_IsTextPatternAvailablePropertyId, Id.UIA_IsLegacyIAccessiblePatternAvailablePropertyId, Id.UIA_LegacyIAccessibleDefaultActionPropertyId,
+        Id.UIA_LegacyIAccessibleValuePropertyId, Id.UIA_WindowIsModalPropertyId, Id.UIA_IsWindowPatternAvailablePropertyId,
+    ];
+    internal static bool Flag(IUIAutomationElement e, Id p) { try { return e.GetCachedPropertyValue(p) is true; } catch (COMException) { return false; } }
+    internal static string Text(IUIAutomationElement e, Id p) { try { return e.GetCachedPropertyValue(p) as string ?? ""; } catch (COMException) { return ""; } }
+    internal static int Number(IUIAutomationElement e, Id p) { try { return e.GetCachedPropertyValue(p) is int i ? i : 0; } catch (COMException) { return 0; } }
+    internal static string Key(IUIAutomationElement e) { try { return e.GetCachedPropertyValue(Id.UIA_RuntimeIdPropertyId) is int[] a ? string.Join('.', a) : ""; } catch (COMException) { return ""; } }
+    internal static Box Rect(IUIAutomationElement e) { try { return e.GetCachedPropertyValue(Id.UIA_BoundingRectanglePropertyId) is double[] { Length: 4 } r && !double.IsInfinity(r[0]) ? new(r[0], r[1], Math.Max(0, r[2]), Math.Max(0, r[3])) : default; } catch (COMException) { return default; } }
+    /// <summary>What lies directly in it. Only for something that came with its children.</summary>
+    internal static IEnumerable<IUIAutomationElement> Inside(IUIAutomationElement e)
+    {
+        IUIAutomationElementArray? c;
+        try { c = e.GetCachedChildren(); } catch (COMException) { yield break; }
+        if (c == null) yield break;
+        for (int i = 0, n = c.Length; i < n; i++) yield return c.GetElement(i);
+    }
+
+    /// <summary>A few facts about a window and what lies directly in it.</summary>
+    internal IUIAutomationElement Few(HWND h) => ui.ElementFromHandleBuildCache(h, bare) ?? throw new Gone("no window");
+    internal IUIAutomationElement Few(IUIAutomationElement e) => e.BuildUpdatedCache(bare) ?? throw new Gone("no element");
+    /// <summary>It with everything in it, read at one moment.</summary>
+    internal IUIAutomationElement Whole(HWND h) => ui.ElementFromHandleBuildCache(h, all) ?? throw new Gone("no window");
+    internal IUIAutomationElement Whole(IUIAutomationElement e) => e.BuildUpdatedCache(all) ?? throw new Gone("no element");
+    internal IUIAutomationElement? Focused() { try { return ui.GetFocusedElementBuildCache(alone); } catch (COMException) { return null; } }
+    internal IUIAutomationElement? At(int x, int y) { try { return ui.ElementFromPointBuildCache(new System.Drawing.Point(x, y), alone); } catch (COMException) { return null; } }
+    internal IUIAutomationElement? Parent(IUIAutomationElement e) { try { return ui.ControlViewWalker.GetParentElementBuildCache(e, alone); } catch (COMException) { return null; } }
+
+    private const int most = 30_000;
+    /// <summary>As the rest of the program knows it, with everything that came along.</summary>
+    internal static Node Node(IUIAutomationElement e, bool isPage, bool isDialog = false) { var left = most; return Node(e, isPage, isDialog, 0, ref left); }
+    private static Node Node(IUIAutomationElement e, bool isPage, bool isDialog, int depth, ref int left)
+    {
+        left--;
+        var type = Number(e, Id.UIA_ControlTypePropertyId);
+        bool hasValue = Flag(e, Id.UIA_IsValuePatternAvailablePropertyId), isReadOnly = Flag(e, Id.UIA_ValueIsReadOnlyPropertyId), isPassword = Flag(e, Id.UIA_IsPasswordPropertyId), hasToggle = Flag(e, Id.UIA_IsTogglePatternAvailablePropertyId),
+            hasLegacy = Flag(e, Id.UIA_IsLegacyIAccessiblePatternAvailablePropertyId), canOpen = Flag(e, Id.UIA_IsExpandCollapsePatternAvailablePropertyId), hasSelection = Flag(e, Id.UIA_IsSelectionItemPatternAvailablePropertyId);
+        // A text field of a password says nothing of what is in it, and it isn't asked.
+        var value = isPassword ? "" : hasValue ? Text(e, Id.UIA_ValueValuePropertyId) : null;
+        var legacy = hasLegacy ? Text(e, Id.UIA_LegacyIAccessibleDefaultActionPropertyId) : "";
+        var name = Text(e, Id.UIA_NamePropertyId);
+        string? url = null;
+        if (type == Understudy.Node.Link)
+        {
+            url = value is { Length: > 0 } ? value : hasLegacy ? Text(e, Id.UIA_LegacyIAccessibleValuePropertyId) : null;
+            if (url == null || !url.Contains(':')) url = null;
+            value = null;
+        }
+        // A page says where it is this way.
+        else if (type == Understudy.Node.Document && isPage && string.IsNullOrEmpty(value) && hasLegacy) value = Text(e, Id.UIA_LegacyIAccessibleValuePropertyId);
+        var can = Can.None;
+        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
+        if (hasToggle) can |= Can.Toggle;
+        if (hasSelection) can |= Can.Select;
+        var state = canOpen ? Number(e, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId) : 3;
+        if (canOpen && state != 3) can |= Can.Open;
+        if ((hasValue && !isReadOnly || isPassword) && type is Understudy.Node.Edit or Understudy.Node.Document or Understudy.Node.ComboBox or Understudy.Node.Spinner or Understudy.Node.Custom or Understudy.Node.Group or Understudy.Node.Text && !(type == Understudy.Node.Document && isPage && depth == 0)) can |= Can.Write;
+        if (Flag(e, Id.UIA_IsScrollPatternAvailablePropertyId)) can |= Can.Scroll;
+        var toggle = hasToggle ? Number(e, Id.UIA_ToggleToggleStatePropertyId) : -1;
+        var n = new Node
+        {
+            Key = Key(e), Type = type, Aria = Text(e, Id.UIA_AriaRolePropertyId).ToLowerInvariant(), Name = name, Help = Text(e, Id.UIA_HelpTextPropertyId), Value = value, Id = Text(e, Id.UIA_AutomationIdPropertyId), Class = Text(e, Id.UIA_ClassNamePropertyId), Url = url,
+            Language = Language(Number(e, Id.UIA_CulturePropertyId)), Rect = Rect(e), IsEnabled = Flag(e, Id.UIA_IsEnabledPropertyId), HasKeyboard = Flag(e, Id.UIA_HasKeyboardFocusPropertyId), IsSelected = hasSelection && Flag(e, Id.UIA_SelectionItemIsSelectedPropertyId),
+            IsPassword = isPassword, IsReadOnly = isReadOnly, IsOn = toggle switch { 1 => true, 0 or 2 => false, _ => null }, IsOpen = state switch { 0 => false, 1 or 2 => true, _ => null }, Can = can, Handle = e,
+            IsDialog = isDialog || Flag(e, Id.UIA_IsDialogPropertyId) || type == Understudy.Node.Window && depth > 0 && (Flag(e, Id.UIA_WindowIsModalPropertyId) || Text(e, Id.UIA_ClassNamePropertyId) == "#32770"),
+        };
+        if (depth < 120) foreach (var c in Inside(e)) { if (left <= 0) break; n.Add(Node(c, isPage, false, depth + 1, ref left)); }
+        return n;
+    }
+    private static readonly ConcurrentDictionary<int, string> languages = [];
+    private static string Language(int id) => id is 0 or 0x1000 ? "" : languages.GetOrAdd(id, i => { try { return CultureInfo.GetCultureInfo(i).TwoLetterISOLanguageName; } catch (CultureNotFoundException) { return ""; } });
+}
