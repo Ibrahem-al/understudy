@@ -131,4 +131,22 @@ public sealed class ReadingTests : Checks
         page = Doc(new Node { Key = "box", Type = Node.Group, Rect = new(0, 0, 1000, 800) }.Add([.. Enumerable.Range(1, 60).Select(i => at($"entry {i}", 30 * i))]));
         Expect(BrowserSurface.Part(null, page) is { All.Count: 60 } whole && whole.View == page.Rect);
     }
+    /// <summary>A form whose submit button stands outside of it (such as a button with form="f" in a dialog's footer) still counts for Return.</summary>
+    [Fact] public void AButtonOutsideItsFormStillCounts()
+    {
+        static Node edit(string name) => new() { Key = $"k{++count}", Type = Node.Edit, Name = name, Can = Can.Write, Rect = new(10, y += 22, 120, 18) };
+        static Node btn(string name) => new() { Key = $"k{++count}", Type = Node.Button, Name = name, Can = Can.Press, Rect = new(10, y += 22, 120, 18) };
+        foreach (var (aria, inside) in new (string, string[])[] { ("form", []), ("form", ["Cancel"]), ("form", ["Help", "Cancel"]), ("form", ["Clear"]), ("search", []) })
+            foreach (var inDialog in new[] { true, false })
+            {
+                var field = edit("Title");
+                var form = Part(aria, [field, .. inside.Select(btn)]);
+                var footer = Part("generic", btn("Publish"));
+                var page = inDialog ? Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(form, footer)) : Doc(form, footer);
+                var (r, _) = Read(page);
+                var c = r.About(new("key", "return", r.IdOf(field)), "", null);
+                Expect(c?.Submits == "Publish" && Rules.Judge(new("key", "return", 1), c) == Verdict.Ask(Kind.Send), $"{aria} ({inside.Length}, {inDialog}): {c}");
+                Expect(Rules.Judge(new("type", "hi\n", 1, true), c) == Verdict.Ask(Kind.Send), $"{aria} type ({inDialog}): {c}");
+            }
+    }
 }

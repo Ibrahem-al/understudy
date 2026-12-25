@@ -114,6 +114,7 @@ public sealed partial class Session
                         var y = yes;
                         var isCovered = covered != null;
                         Use(a);
+                        if (enters != null) entered[n] = enters;
                         // Judged anew when it is its turn, because the app may show something else by then.
                         try { wrong = await w.Do(a with { Guarded = isCovered }); }
                         catch (NeedsHands) when (!isReal) { (isReal, yes) = (true, y); continue; }
@@ -171,7 +172,7 @@ public sealed partial class Session
     /// <summary>Why an action must not be done now, or null.</summary>
     private async Task<string?> Refusal(Act a, int n, ISurface w)
     {
-        (covered, fillsIn, isOther, isSending, writes) = (null, false, false, false, null);
+        (covered, fillsIn, isOther, isSending, enters, writes) = (null, false, false, false, null, null);
         if (!steps.Contains(a.Kind)) return null;
         var c = await w.About(a);
         if (w.IsApp && c == null && a.Id is { } i) return $"[{i}] is no longer in the window";
@@ -183,8 +184,8 @@ public sealed partial class Session
         var verdict = Rules.Judge(a, c, w.IsApp, w.IsTheirApp, place);
         var on = w.IsTheirApp ? await w.Under(a) : null;
         if (on is { } o) verdict = verdict.Or(o.IsDrop ? Rules.Drop(o.Text) : Rules.Start(o.Text));
-        if (verdict is { Is: Is.Unsure, Kind: Kind.Send } && entered.GetValueOrDefault(n) == place) verdict = Verdict.Ask(Kind.Send);
-        if (Rules.Enters(a, c)) { entered[n] = place; if (c?.Message != false) writes = place; }
+        if (verdict is { Is: Is.Unsure, Kind: Kind.Send } && (entered.GetValueOrDefault(n) == place || Rules.Enters(a, c))) verdict = Verdict.Ask(Kind.Send);
+        if (Rules.Enters(a, c)) { enters = place; if (c?.Message != false) writes = place; }
         var loads = await w.Loads();
         if (yes is { } y0 && y0.Window == n && y0.Place == place) fillsIn = a.Kind is "set" or "type" && y0.IsFollowUp(a, c);
         async Task<bool> allowed(Kind k)

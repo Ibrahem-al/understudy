@@ -415,7 +415,16 @@ public sealed class Reading(bool isPage)
         List<string> buttons(Node p) => [.. some(p.All()).Take(40)];
         if (isPage)
         {
-            if (FormOf(n) is { } form) return Rules.Strictest(buttons(form), around, language);
+            if (FormOf(n) is { } form)
+            {
+                var own = Rules.Strictest(buttons(form), around, language);
+                if (own.Name != null && Rules.Press(own.Name, "button", around, language).Is == Is.Ask) return own;
+                // A button for this form may stand outside of it, such as in a dialog's footer (<button form="f">).
+                var outside = Near(n).Where(x => !x.IsIn(form) && (!Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40)).SelectMany(x => some([x]));
+                if (DialogOf(n) is { } d && d != form) outside = outside.Concat(some(d.All().Where(x => !x.IsIn(form))).Take(40));
+                if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !Rules.Searches(Label(n)));
+                return own;
+            }
             // Without one it can be any button near it. Return in a search is for the search, so there it is only the nearest box with a button in it, and what stands on the same line.
             var near = Near(n).Where(x => !Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40).SelectMany(x => some([x]));
             foreach (var p in n.Up().Take(8)) { if (p.Type == Node.Document || TextOf(p, 1600).Length > 1500) break; if (buttons(p) is { Count: > 0 } box) { near = box.Concat(near); break; } }

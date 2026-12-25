@@ -132,7 +132,7 @@ public sealed partial class Session
     private bool isSending;
     /// <summary>The same for a message, or where it can't be told what the field is for, once it really was entered. <c>writes</c>: where the step at hand does that.</summary>
     private readonly Dictionary<int, string> wrote = [];
-    private string? writes;
+    private string? enters, writes;
     /// <summary>What was read that is the user's alone (<c>Read</c>). From then on another site that they haven't named is told nothing without their yes, because an address, or what is
     /// typed there, can carry it away. <c>MayHear</c>: those they have agreed to, for this task alone. <c>Seen</c>: every site and app that was read, of whatever kind.
     /// It belongs to the task: when that is moved out of sight, or goes on after it was cut off, the model is told what was done before, and so this goes with it.</summary>

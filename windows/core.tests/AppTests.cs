@@ -123,6 +123,11 @@ public sealed class AppTests : Checks
         Expect((await act(Do("key", row, "delete"))).Contains("isn't selected"));
         a.Keyboard = null;
         Expect((await act(Do("type", row, "y"))).Contains("doesn't say what has the keyboard") && !a.Calls.Any(c => c.Contains("hi") || c == "type y" || c.Contains("return")), string.Join('|', a.Calls));
+        // Without knowing what has the keyboard, Return and typing are refused even when called harmless.
+        foreach (var x in new[] { Do("key", text: "return", harmless: true), Do("key", text: "ctrl+return", harmless: true), Do("key", text: "space", harmless: true), Do("type", text: "hi\n", harmless: true), Do("type", text: "hi", harmless: true) })
+            Expect((await act(x)).Contains("doesn't say what has the keyboard"), $"{x}: {await act(x)}");
+        Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
+        Expect(await act(Do("key", text: "escape")) == "done" && await act(Do("key", text: "ctrl+s")) == "done");
         // A password that they have copied goes nowhere.
         (a.Keyboard, a.HasCopiedSecret) = ("title", true);
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));

@@ -114,6 +114,7 @@ public class HiddenTests : Real
             }
             await never("type", "SAVE10\n", "Coupon", "field", "Place order");
             await never("type", "atlas\n", "Name again", "field", "Delete project");
+            await never("type", "news\n", "Headline", "field", "Publish");
             await never("type", "\n", "Place order", "button", "Place order");
             await never("type", " ", "Place order", "button", "Place order");
             await never("type", "x\t\n", "Coupon", "field", "a tab");

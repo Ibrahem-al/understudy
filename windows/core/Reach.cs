@@ -311,7 +311,12 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     {
         var f = await app.Focused();
         for (var k = 0; k < 10 && e != null && f?.Key != e.Key; k++) { await Task.Delay(20); f = await app.Focused(); }
-        if (f == null) return e == null ? null : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and type without an id";
+        if (f == null)
+        {
+            if (e == null && key != null && (Keys.OnlyMoves(key) || Keys.Read(key) is var k1 && k1.Mods.Contains("ctrl") && k1.Key is not ("return" or "delete" or "v"))) return null;
+            return e == null ? "NOT DONE: the app doesn't say what has the keyboard, so nothing was pressed. Click the field or the button first, or use its id"
+                : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and use its id";
+        }
         var known = reading.Same(f) ?? f;
         if ((f.IsPassword || reading.Role(f) == "field" && Rules.IsCard(string.Join(' ', f.Name, f.Id, f.Help))) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
         if (e == null || f.Key == e.Key) return null;

@@ -41,6 +41,12 @@ public sealed class ApprovalTests : Checks
         await s.AskUser("Send the reply?", 7);
         Expect(!(await s.Do(Click(7))).Failed);
         Expect(!(await s.Do(Click(7, true))).Failed, "it is sent, and a new form can open");
+        // Typing with a new line in one step enters text and submits in the same step.
+        var form = new Fake(new Dictionary<int, Control> { [1] = C("field", "Comment", submits: "Submit"), [2] = C("field", "Search", submits: "Submit") });
+        var first = With(form);
+        var typed = await first.Do([new("type", "hello\n", 1, harmless: true)]);
+        Expect(typed.Failed && typed.Text.Contains("NOT DONE") && typed.Text.Contains("the user has to agree first") && form.Pressed.Count == 0, typed.Text);
+        Expect(!(await first.Do([new("type", "otters\n", 2, harmless: true)])).Failed, "a search enters nothing to send");
     });
     [Fact] public void AYesCoversOnlyWhatWasAsked() => Loop.Run(async () =>
     {
