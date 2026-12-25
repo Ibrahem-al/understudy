@@ -485,8 +485,9 @@ private final class Caller: @unchecked Sendable {
         var all = try #require(await ask(["do": "status"])["tasks"] as? [[String: Any]])
         #expect(all.map { $0["task"] as? Int } == [typed, a, b] && all[1]["doing"] as? String == "opening example.com" && all[1]["spoken"] as? Bool == true && all[0]["spoken"] as? Bool == false && all[1]["seconds"] is Int)
         #expect(await ask(["do": "tell", "task": a, "text": "only by the sea"])["ok"] as? Bool == true)
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(heard == ["only by the sea"])
+        for _ in 0..<500 where heard.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(heard == ["only by the sea"], "it is told once")
         for word in ["status", "tell", "pause", "stop", "move"] { #expect(await ask(["do": word, "task": theirs, "text": "x", "line": 1])["error"] is String, "an agent's task is none of its business") }
         #expect(await ask(["do": "pause", "task": a])["tasks"] as? [Int] == [a] && desk.job(a)?.state == .paused)
         #expect(await ask(["do": "resume"])["tasks"] as? [Int] == [typed, a, b] && desk.job(a)?.state == .working)

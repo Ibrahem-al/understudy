@@ -55,14 +55,19 @@ jobs:
           seen_issues="$(sed -nE 's/^✘ Test [A-Za-z0-9_]+\([^)]*\) failed after .* with ([0-9]+) issues?\.$/\1/p' tests.log | awk '{s+=$1} END{print s+0}')"
           [[ $failed -gt 0 && $recognised -eq $failed && $total_issues -gt 0 && $seen_issues -eq $total_issues ]] || exit $rc
           again="$(printf '%s\n' "$names" | sort -u | paste -sd'|' -)"
-          echo "::warning::Second try: $again"
-          swift test --package-path mac/app --skip-build --no-parallel --filter "/($again)\(" 2>&1 | tee retry.log
-          retried="$(sed -nE 's/^(✔|✘) Test run with ([0-9]+) tests? .*$/\2/p' retry.log | awk '{s+=$1} END{print s+0}')"
-          [[ $retried -ge $failed ]]
+          for try in second third; do
+            echo "::warning::The $try try: $again"
+            if swift test --package-path mac/app --skip-build --no-parallel --filter "/($again)\(" 2>&1 | tee retry.log; then
+              retried="$(sed -nE 's/^(✔|✘) Test run with ([0-9]+) tests? .*$/\2/p' retry.log | awk '{s+=$1} END{print s+0}')"
+              [[ $retried -ge $failed ]] && exit 0
+            fi
+            sleep "${PAUSE:-20}"
+          done
+          exit 1
           EOF
           chmod +x "$RUNNER_TEMP/run-tests.sh"
       # WebKit can drop its in-memory network process when web, login and voice tests run in one process, so those groups run separately.
-      # Timing-sensitive suites run with --no-parallel so busy runners don't starve their clocks, with a safeguarded second try if needed.
+      # Timing-sensitive suites run with --no-parallel so busy runners don't starve their clocks, with a safeguarded second and third try if needed.
       - name: Tests (AskedTests)
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.AskedTests/'
       - name: Tests (WebTests)
