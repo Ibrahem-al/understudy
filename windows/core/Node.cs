@@ -1,0 +1,440 @@
+namespace Understudy;
+
+/// <summary>What a control lets others do without the cursor.</summary>
+[Flags] public enum Can { None = 0, Press = 1, Toggle = 2, Select = 4, Open = 8, Write = 16, Scroll = 32, Default = 64 }
+
+/// <summary>One thing in a window, as Windows describes it to screen readers. Read all at once, so it says how it was at that moment.</summary>
+public sealed class Node
+{
+    /// <summary>The same for the same thing, as long as it is there.</summary>
+    public string Key { get; init; } = "";
+    /// <summary>Windows's own number for its kind.</summary>
+    public int Type { get; init; }
+    /// <summary>On a page: the role that the page gives it.</summary>
+    public string Aria { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Help { get; init; } = "";
+    public string? Value { get; init; }
+    /// <summary>The program's or the page's own name for it.</summary>
+    public string Id { get; init; } = "";
+    public string Class { get; init; } = "";
+    /// <summary>Where a link leads.</summary>
+    public string? Url { get; init; }
+    public string Language { get; init; } = "";
+    /// <summary>On the screen, in its pixels.</summary>
+    public Box Rect { get; init; }
+    public bool IsEnabled { get; init; } = true;
+    public bool HasKeyboard { get; init; }
+    public bool IsSelected { get; init; }
+    public bool IsPassword { get; init; }
+    public bool IsReadOnly { get; init; }
+    public bool IsDialog { get; init; }
+    public bool? IsOn { get; init; }
+    public bool? IsOpen { get; init; }
+    public Can Can { get; init; }
+    public Node? Parent { get; private set; }
+    public List<Node> Children { get; } = [];
+    /// <summary>The real thing, for the part that works with Windows.</summary>
+    public object? Handle { get; init; }
+
+    public Node Add(params ReadOnlySpan<Node> some) { foreach (var n in some) { n.Parent = this; Children.Add(n); } return this; }
+    public IEnumerable<Node> Up() { for (var p = Parent; p != null; p = p.Parent) yield return p; }
+    /// <summary>This and everything in it, in the order of the page.</summary>
+    public IEnumerable<Node> All()
+    {
+        var left = new Stack<Node>([this]);
+        while (left.TryPop(out var n)) { yield return n; for (var i = n.Children.Count - 1; i >= 0; i--) left.Push(n.Children[i]); }
+    }
+    public bool IsIn(Node other) { for (var p = this; p != null; p = p.Parent) if (p.Key == other.Key) return true; return false; }
+
+    // Windows's numbers.
+    public const int Button = 50000, Calendar = 50001, CheckBox = 50002, ComboBox = 50003, Edit = 50004, Link = 50005, Image = 50006, ListItem = 50007, List = 50008, Menu = 50009, MenuBar = 50010, MenuItem = 50011, Progress = 50012, Radio = 50013, ScrollBar = 50014,
+        Slider = 50015, Spinner = 50016, StatusBar = 50017, Tabs = 50018, Tab = 50019, Text = 50020, ToolBar = 50021, ToolTip = 50022, Tree = 50023, TreeItem = 50024, Custom = 50025, Group = 50026, Thumb = 50027, Grid = 50028, DataItem = 50029, Document = 50030,
+        SplitButton = 50031, Window = 50032, Pane = 50033, Header = 50034, HeaderItem = 50035, Table = 50036, TitleBar = 50037, Separator = 50038;
+}
+
+/// <summary>Turns what is in a window into the text the model reads, with a number for each control. A control keeps its number for as long as it is there.</summary>
+public sealed class Reading(bool isPage)
+{
+    private readonly Dictionary<string, int> ids = [];
+    private readonly Dictionary<int, Node> nodes = [];
+    private List<Node> roots = [];
+    /// <summary>Where places are counted from: the corner of the page, or of the window in front.</summary>
+    public (double X, double Y) Origin { get; private set; }
+
+    public int IdOf(Node n) { if (!ids.TryGetValue(n.Key, out var i)) ids[n.Key] = i = ids.Count + 1; nodes[i] = n; return i; }
+    /// <summary>What is there now. Numbers of what has gone find nothing any more.</summary>
+    public void Take(List<Node> all)
+    {
+        roots = all;
+        nodes.Clear();
+        foreach (var n in all.SelectMany(r => r.All())) if (ids.TryGetValue(n.Key, out var i)) nodes[i] = n;
+        Origin = all.FirstOrDefault() is { } f ? (f.Rect.X, f.Rect.Y) : default;
+    }
+    public IReadOnlyList<Node> Roots => roots;
+    public Node? Of(int id) => nodes.GetValueOrDefault(id);
+    public Node? Same(Node n) => roots.SelectMany(r => r.All()).FirstOrDefault(x => x.Key == n.Key);
+    /// <summary>What has the keyboard, as far as it was seen.</summary>
+    public Node? Focused => roots.SelectMany(r => r.All()).LastOrDefault(n => n.HasKeyboard);
+
+    // MARK: Kinds
+
+    /// <summary>What it is, in a word the model and the rules know, or null for what only holds other things or shows a text.</summary>
+    public string? Role(Node n) => isPage ? OnPage(n) : InApp(n);
+    private static bool IsPressed(Node n) => (n.Can & (Can.Press | Can.Toggle)) != 0;
+    private static bool IsWritten(Node n) => n.Can.HasFlag(Can.Write) && !n.IsReadOnly || n.IsPassword;
+    private static string? InApp(Node n) => n.Type switch
+    {
+        Node.Button when !IsPressed(n) && n.Can.HasFlag(Can.Open) => "menu button",
+        Node.Button or Node.SplitButton => "button", Node.CheckBox => "checkbox", Node.Radio => "radio", Node.ComboBox => "select", Node.Edit => "field", Node.Slider => "slider", Node.Link => "link", Node.MenuItem => "menu item",
+        Node.Spinner => "stepper", Node.Tab => "tab", Node.ListItem or Node.DataItem or Node.TreeItem => "row", Node.Window => "window",
+        Node.Document => IsWritten(n) ? "field" : null,
+        Node.HeaderItem when IsPressed(n) => "button",
+        Node.Pane or Node.Group or Node.Custom or Node.Text or Node.Image when IsWritten(n) => "field",
+        Node.Pane or Node.Group or Node.Custom or Node.Text or Node.Image when n.Can.HasFlag(Can.Toggle) => "checkbox",
+        Node.Pane or Node.Group or Node.Custom or Node.Text or Node.Image when n.Can.HasFlag(Can.Press) => "button",
+        _ => null,
+    };
+    private static readonly HashSet<string> cells = Words.Set("cell gridcell columnheader rowheader"), blocks = Words.Set("heading paragraph article listitem list row table grid dialog alertdialog region main navigation banner contentinfo complementary form search blockquote figure separator option treeitem");
+    private static bool IsCell(Node n) => cells.Contains(n.Aria);
+    private static string? OnPage(Node n) => n.Type switch
+    {
+        Node.Link => "link",
+        Node.Button when n.Aria == "switch" => "switch",
+        Node.Button when !IsPressed(n) && n.Can.HasFlag(Can.Open) || n.Aria is "combobox" && n.Type == Node.Button => "button",
+        Node.Button or Node.SplitButton => "button", Node.CheckBox => n.Aria == "switch" ? "switch" : "checkbox", Node.Radio => "radio", Node.ComboBox => IsWritten(n) ? "field" : "select", Node.Edit => n.IsReadOnly && !n.IsPassword ? null : "field",
+        Node.Slider or Node.Spinner => "slider", Node.MenuItem => "menuitem", Node.Tab => "tab", Node.TreeItem => "treeitem",
+        Node.ListItem when n.Can.HasFlag(Can.Select) || n.Aria == "option" => "option",
+        Node.Document => null,
+        _ when IsWritten(n) && !IsCell(n) => "field",
+        _ when n.Aria == "row" && n.Can.HasFlag(Can.Press) => "row",
+        _ when n.Can.HasFlag(Can.Toggle) => "checkbox",
+        _ when n.Can.HasFlag(Can.Press) => "clickable",
+        _ => null,
+    };
+    private bool HasControls(Node n) => n.Children.Any(c => Role(c) is not null and not "window" || HasControls(c));
+
+    /// <summary>How much of a text is shown.</summary>
+    public const int Shown = 3000;
+    private static string Long(string s) => s.Length > Shown ? $"{s.Cut(Shown)}… (cut here: the first {Shown} of {s.Length} characters)" : s;
+    private static string Clean(string? s) => s == null ? "" : Rx.Replace(s, @"\s+", " ", false).Trim();
+    private static string Ellipsis(string s, int most) => s.Length > most ? s.Cut(most) + "…" : s;
+    private static string FirstOf(params string?[] all) => all.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
+
+    /// <summary>What stands on it, or in it.</summary>
+    public string Label(Node n) => Clean(FirstOf(n.Name, n.Type is Node.Edit or Node.Document or Node.ComboBox || IsWritten(n) ? "" : string.Join(' ', Texts(n)), n.Help));
+    private static IEnumerable<string> Texts(Node n, int depth = 0)
+    {
+        if (depth > 0 && n.IsPassword) return [];
+        var own = depth == 0 && n.Children.Count > 0 && n.Name == "" ? "" : FirstOf(n.Type is Node.Edit or Node.Document or Node.ComboBox ? n.Value : null, n.Name);
+        // The title of a dialog and what it asks are two things, and both count.
+        if (n.IsDialog || n.Type == Node.Window || n.Aria is "dialog" or "alertdialog") return new[] { n.Name }.Where(t => t != "").Concat(depth < 8 ? n.Children.SelectMany(c => Texts(c, depth + 1)) : []).Distinct();
+        // A thing is named after what is in it, so that is only said once.
+        return own != "" && (n.Children.Count == 0 || n.Type is not (Node.Group or Node.Pane or Node.Custom or Node.List or Node.Table or Node.Grid or Node.Document or Node.ListItem or Node.DataItem or Node.TreeItem)) ? [own]
+            : depth < 8 ? (own != "" && !n.Children.Any(c => Texts(c, depth + 1).Any()) ? [own] : n.Children.SelectMany(c => Texts(c, depth + 1))) : [];
+    }
+
+    // MARK: An app
+
+    private static readonly HashSet<int> skipped = [Node.ScrollBar, Node.Thumb, Node.TitleBar, Node.Separator, Node.ToolTip];
+    /// <summary>All of the windows, the one in front first. <paramref name="others"/> are only named.</summary>
+    public View App(IReadOnlyList<Node> windows, IReadOnlyList<Node> others)
+    {
+        var v = new View();
+        var count = 0;
+        void walk(Node n, int depth)
+        {
+            if (++count >= 700 || depth >= 40 || skipped.Contains(n.Type)) return;
+            var pad = new string(' ', Math.Min(depth / 2, 6));
+            if (depth > 0 && (n.IsDialog || n.Type == Node.Window)) v.Lines.Add(pad + "-- dialog on top --");
+            if (n.Type != Node.Window && Role(n) is { } kind)
+            {
+                var i = IdOf(n);
+                var label = Label(n);
+                IEnumerable<Node> inside = n.Children;
+                bool named = label != "", hasControls = kind == "row" && HasControls(n);
+                var line = $"{pad}[{i} {kind}";
+                if (kind == "row") { var t = string.Join(" | ", Texts(n).Select(Clean).Where(s => s != "").Distinct()); if (t == "") t = label; line += $" \"{t.Cut(200)}\""; named = t != ""; inside = hasControls ? n.Children.SelectMany(Controls) : []; }
+                else if (named) line += $" \"{label.Cut(90)}\"";
+                if (n.IsOn is { } on && kind != "row") line += on ? " (on)" : " (off)"; else if (kind is "checkbox") line += " (off)";
+                if (kind is "field" or "select") { line += $" = \"{(n.IsPassword ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; if (kind == "field") inside = []; else inside = n.IsOpen == true ? n.Children : []; }
+                else if (kind is "slider" or "stepper") line += $" = {(string.IsNullOrEmpty(n.Value) ? "?" : n.Value)}";
+                else if (kind is not "row" and not "menu item") inside = HasControls(n) ? n.Children : [];
+                if (n.IsPassword) line += " (password)";
+                if (n.IsSelected || kind == "radio" && n.IsOn == null && n.IsSelected) line += " (selected)";
+                if (n.IsOpen is { } open && kind is "row" or "button" or "menu button" && n.IsOpen == true) line += " (open)";
+                if (!n.IsEnabled) line += " (disabled)";
+                var r = Place(n.Rect);
+                if (!named && double.IsFinite(r.MidX) && Math.Abs(r.MidX) < 1e5 && Math.Abs(r.MidY) < 1e5) line += $" (no label, at {(int)r.MidX},{(int)r.MidY})";
+                v.Lines.Add(line + "]");
+                v.Items.Add(new(i, r, named));
+                foreach (var c in inside) walk(c, depth + 1);
+                return;
+            }
+            if (n.Type is Node.Text or Node.HeaderItem or Node.StatusBar && Clean(FirstOf(n.Name, n.Value)) is { Length: > 0 } text) { if (n.Type != Node.StatusBar || n.Children.Count == 0) v.Lines.Add(pad + Long(text)); }
+            else if (n.Type == Node.Image && Clean(n.Name) is { Length: > 0 } picture) v.Lines.Add($"{pad}(picture: {picture.Cut(90)})");
+            else if (n.Type == Node.Progress) v.Lines.Add($"{pad}(progress: {FirstOf(n.Value, n.Name)})");
+            else if (n.Type is Node.Document or Node.Edit && n.Children.Count == 0 && !string.IsNullOrEmpty(n.Value)) v.Lines.Add(pad + Long(n.Value));
+            foreach (var c in n.Children) walk(c, depth + 1);
+        }
+        foreach (var w in windows) { v.Lines.Add(w.Type == Node.Menu ? "-- menu on top --" : w.IsDialog ? $"-- dialog on top -- Window \"{Clean(w.Name)}\"" : $"Window \"{Clean(w.Name)}\""); walk(w, 0); }
+        if (windows.Count == 0) v.Lines.Add("(no open window)");
+        if (count >= 700) v.Lines.Add("(there is more in this window than fits here)");
+        if (others.Count > 0) { v.Lines.Add("Its other windows, by name only. Click one to bring it to the front:"); foreach (var o in others.Take(20)) v.Lines.Add($"[{IdOf(o)} window \"{Clean(o.Name).Cut(120)}\"]"); }
+        return v;
+    }
+    private IEnumerable<Node> Controls(Node n) => Role(n) != null ? [n] : n.Children.SelectMany(Controls);
+    private Box Place(Box r) => r with { X = r.X - Origin.X, Y = r.Y - Origin.Y };
+
+    // MARK: A page
+
+    /// <summary>What a page shows, in lines as one sees them. <paramref name="all"/>: also what one has to scroll to.</summary>
+    public View Page(Node page, Box window, bool all = false)
+    {
+        var v = new View();
+        var line = new System.Text.StringBuilder();
+        Box? last = null;
+        int above = 0, below = 0, rows = 0;
+        var margin = window.Height * 0.6;
+        void flush()
+        {
+            var t = Rx.Replace(Clean(line.ToString()), @"^\| ?|\|$", "", false).Trim();
+            if (t != "") v.Lines.Add(all ? t : Ellipsis(t, 1200));
+            line.Clear();
+            last = null;
+        }
+        void put(string s, Box r)
+        {
+            // What stands beside each other is one line, and what stands below it is the next.
+            if (rows == 0 && last is { } l && !(Math.Min(l.Bottom, r.Bottom) - Math.Max(l.Y, r.Y) > 0.5 * Math.Min(l.Height, r.Height) && (r.X >= l.X - 2 || l.Height > r.Height * 1.5))) flush();
+            line.Append(' ').Append(s);
+            last = r;
+        }
+        void walk(Node n, int depth)
+        {
+            if (depth > 200 || n.Type is Node.ScrollBar or Node.Thumb) return;
+            var r = n.Rect;
+            if (!all && r.Height > 0 && depth > 0)
+            {
+                if (r.Bottom < window.Y - margin) { above++; return; }
+                if (r.Y > window.Bottom + margin) { below++; return; }
+            }
+            bool isRow = n.Aria == "row", isBlock = !IsCell(n) && rows == 0 && (blocks.Contains(n.Aria) || n.Type is Node.ListItem or Node.List or Node.Table or Node.Grid or Node.TreeItem or Node.Document || n.IsDialog);
+            if (isBlock) flush();
+            if (n.IsDialog && depth > 0) { v.Lines.Add("-- dialog on top --"); }
+            if (IsCell(n)) line.Append(" | ");
+            if (n.Aria == "heading") line.Append("# ");
+            if (isRow) rows++;
+            if (Role(n) is { } role)
+            {
+                var inner = role != "field" && role != "select" && HasControls(n);
+                var label = inner || role == "row" ? "" : Label(n);
+                var i = IdOf(n);
+                v.Items.Add(new(i, Place(r), label != "" || inner || role == "row"));
+                if (inner || role == "row") { put($"[{i} {role}]", r with { Height = Math.Min(r.Height, 20) }); foreach (var c in n.Children) walk(c, depth + 1); }
+                else put(Describe(n, i, role, label), r);
+            }
+            else if (n.Type == Node.Text && n.Children.Count == 0 || n.Type is Node.Edit && n.IsReadOnly) { if (Clean(FirstOf(n.Name, n.Value)) is { Length: > 0 } t) put(t, r); }
+            else if (n.Type == Node.Image && n.Children.Count == 0) { if (Clean(n.Name) is { Length: > 0 } t) put($"(picture: {t.Cut(90)})", r); }
+            else if (n.Type == Node.Progress) { if (Clean(FirstOf(n.Value, n.Name)) is { Length: > 0 } t) put(t, r); }
+            else if (n.Children.Count == 0) { if (n.Type is Node.Text or Node.HeaderItem or Node.DataItem && Clean(FirstOf(n.Name, n.Value)) is { Length: > 0 } t) put(t, r); }
+            else foreach (var c in n.Children) walk(c, depth + 1);
+            if (isRow) { rows--; if (rows == 0) flush(); }
+            if (isBlock) flush();
+        }
+        walk(page, 0);
+        flush();
+        if (above > 0) v.Lines.Insert(0, "(more above: scroll up)");
+        if (!all && v.Lines.Count > 400) { v.Lines.RemoveRange(400, v.Lines.Count - 400); below++; }
+        if (below > 0) v.Lines.Add("(more below: scroll down)");
+        return v;
+    }
+    private static string Describe(Node n, int i, string role, string label)
+    {
+        var o = $"[{i} {role}";
+        if (label != "") o += $" \"{Ellipsis(label, 90)}\"";
+        if (role == "field") o += $" = \"{(n.IsPassword ? n.Value is { Length: > 0 } ? "•••" : "" : Ellipsis(Clean(n.Value), 300))}\"" + (n.IsPassword ? " (password)" : "");
+        if (role == "select")
+        {
+            var options = n.All().Where(x => x.Type == Node.ListItem).Select(x => Clean(x.Name)).ToList();
+            o += $" = \"{Clean(n.Value)}\"" + (options.Count > 0 ? $" options: {Ellipsis(string.Join(", ", options), 700)}" : "");
+        }
+        if (role == "slider" && !string.IsNullOrEmpty(n.Value)) o += $" = {n.Value}";
+        if (n.IsOn is { } on) o += on ? " (on)" : " (off)"; else if (role is "checkbox" or "switch") o += " (off)";
+        if (n.IsSelected) o += role == "radio" ? " (on)" : " (selected)"; else if (role == "radio" && n.IsOn == null) o += " (off)";
+        if (n.IsOpen == true) o += " (expanded)";
+        if (!n.IsEnabled) o += " (disabled)";
+        if (label == "" && role is not ("field" or "select" or "checkbox" or "radio")) o += $" (no label, at {(int)n.Rect.MidX},{(int)n.Rect.MidY})";
+        return o + "]";
+    }
+    /// <summary>What we write around a control ourselves, which is nothing the page says.</summary>
+    private const string ours = """\[\d+ (?:button|link|tab|menuitem|checkbox|radio|switch|option|slider|treeitem|field|select|clickable|row)(?=[ \]])|" options: |(?: \((?:on|off|disabled|password|selected|expanded|no label, at -?\d+,-?\d+)\))+\]""";
+    /// <summary>Every line with this text, also out of view, with its neighbours while there are few.</summary>
+    public (int Count, List<string> Lines) Find(Node page, Box window, string text)
+    {
+        var q = Clean(text).ToLowerInvariant();
+        if (q == "") return (0, []);
+        var all = Page(page, window, true).Lines;
+        List<int> hits = [];
+        var count = 0;
+        for (var i = 0; i < all.Count; i++) { var n = Rx.Replace(all[i], ours, " ", false).ToLowerInvariant().Split(q).Length - 1; if (n > 0) { hits.Add(i); count += n; } }
+        var near = hits.Count <= 12 ? 1 : 0;
+        List<string> found = [];
+        var last = -1;
+        foreach (var h in hits.Take(60))
+            for (var i = Math.Max(last + 1, h - near); i <= Math.Min(all.Count - 1, h + near); i++)
+            {
+                if (last >= 0 && i > last + 1 && near > 0) found.Add("…");
+                var l = all[i];
+                var k = Math.Max(0, l.ToLowerInvariant().IndexOf(q, StringComparison.Ordinal) - 200);
+                found.Add(l.Length <= 500 ? l : (k > 0 ? "…" : "") + l.Substring(k, Math.Min(500, l.Length - k)) + (k + 500 < l.Length ? "…" : ""));
+                last = i;
+            }
+        if (hits.Count > 60) found.Add($"({hits.Count - 60} more lines with it)");
+        return (count, found);
+    }
+
+    // MARK: What a step is about
+
+    /// <summary>The thing at a place, counted from the corner: of several the innermost, and of those the one on top.</summary>
+    public Node? At(double x, double y)
+    {
+        double px = x + Origin.X, py = y + Origin.Y;
+        // What lies on top comes later. A list or a menu can reach out of what it belongs to.
+        for (var i = roots.Count - 1; i >= 0; i--)
+        {
+            if (!roots[i].Rect.Has(px, py)) continue;
+            Node? best = null;
+            foreach (var n in roots[i].All()) if (n.Rect.Has(px, py) && !skipped.Contains(n.Type) && (best == null || n.IsIn(best) || n.Rect.Width * n.Rect.Height <= best.Rect.Width * best.Rect.Height)) best = n;
+            for (var (p, k) = (best, 0); p != null && k < 6; p = p.Parent, k++) if (Role(p) is { } r) return r is "window" or "row" ? best : p;
+            return best;
+        }
+        return null;
+    }
+    public Node? Target(Act a) => a.Id is { } i ? Of(i) : a.X is { } x && a.Y is { } y ? At(x, y) : a.Kind is "type" or "key" ? Focused : null;
+
+    /// <summary>The dialog something is in, or null.</summary>
+    public static Node? DialogOf(Node n) => n.IsDialog ? n : n.Up().FirstOrDefault(p => p.IsDialog || p.Aria is "dialog" or "alertdialog");
+    /// <summary>All of its text, up to a length.</summary>
+    public static string TextOf(Node n, int most) { var b = new System.Text.StringBuilder(); foreach (var t in Texts(n)) { if (b.Length > most) break; b.Append(t).Append(' '); } return Clean(b.ToString()).Cut(most); }
+
+    /// <summary>What the rules need to know about it.</summary>
+    /// <param name="marked">What was on show when the window was last marked, or null.</param>
+    public Control? About(Act a, string app, HashSet<string>? marked)
+    {
+        var n = Target(a);
+        if (n == null)
+        {
+            // Return may press a window's button even when nothing in it says that it has the keyboard.
+            if (isPage || a.Kind is not ("type" or "key") || a.Id != null || roots.FirstOrDefault() is not { } w || Submits(w) is not { } main) return null;
+            return new Control(submits: main, around: TextOf(w, 1500));
+        }
+        // The text on a button says less than the button.
+        if (a.Kind.Contains("click")) for (var (p, k) = (n, 0); p != null && k < 6; p = p.Parent, k++) if (Role(p) is { } r && r != "window") { if (r != "row" || p == n) n = p; break; }
+        var role = Role(n) ?? "";
+        var label = Label(n);
+        var dialog = DialogOf(n);
+        var isField = role == "field" || n.IsPassword;
+        var words = string.Join(' ', label, n.Id, n.Help);
+        var c = new Control(role, (label != "" ? label : Symbol(n)).Cut(200), n.IsPassword || isPage && a.Kind == "key" && FormOf(n) is { } f && f.All().Any(x => x.IsPassword), isField && IsCard(words), isField && (isPage ? IsLong(n) && IsMessage(words) : Rules.IsMessage(label, app)),
+            isField || a.Kind is "type" or "key" ? Submits(n) : null, isPage ? Around(n) : dialog != null ? TextOf(dialog, 1500) : "", dialog != null, LanguageOf(n));
+        return c with { IsOld = marked == null || marked.Contains(n.Key) };
+    }
+    private static string LanguageOf(Node n) => new[] { n }.Concat(n.Up()).Select(p => p.Language).FirstOrDefault(l => l != "") ?? "";
+    /// <summary>A button with only a picture on it often says in its own name what it does.</summary>
+    private static string Symbol(Node n) => Rx.Make("(trash|delete|remove|send|share)").Match(n.Id + " " + n.Class) is { Success: true } m ? m.Value : "";
+    private static bool IsLong(Node n) => n.Aria is "textbox" or "" && (n.Type != Node.Edit || n.Rect.Height > 34 || (n.Value ?? "").Contains('\n')) || n.Type is Node.Document or Node.Group;
+    private static bool IsCard(string s) => Rx.Has(s, @"card.?(number|no\b)|\bcvv|\bcvc|\bcc-(number|csc|exp)|security.?code|\biban\b|routing.?number|account.?number|kartennummer|prüfziffer|num[eé]ro de carte|cryptogramme|n[uú]mero de (la )?tarjeta|n[uú]mero do cart|numero (della )?carta|kaartnummer|kortnummer|kontonummer|numer karty|číslo karty|kart numaras|номер карт|رقم البطاقة|מספר כרטיס|カード番号|卡号|卡號|카드 ?번호");
+    private static bool IsMessage(string s) => Rx.Has(s, "message|comment|reply|post|chat|write|tweet|happening|e?mail|nachricht|kommentar|antwort|mensaje|comentario|respuesta|mensagem|comentário|messaggio|commento|risposta|bericht|reactie|besked|svar|meddelande|melding|viesti|komment|wiadomo|zpráv|správ|mesaj|yorum|üzenet|μήνυμα|σχόλι|сообщени|комментар|повідомлен|коментар|ответ|pesan|komentar|tin nhắn|bình luận|رسالة|تعليق|הודעה|תגובה|संदेश|टिप्पणी|ข้อความ|メッセージ|コメント|返信|消息|评论|評論|留言|訊息|메시지|댓글");
+    private static Node? FormOf(Node n) => n.Up().FirstOrDefault(p => p.Aria is "form" or "search" || p.Aria is "dialog" or "alertdialog");
+    /// <summary>The button that Return would press here. Windows doesn't say which one that is, so of those that belong to it the one that does the most.</summary>
+    private string? Submits(Node n)
+    {
+        IEnumerable<Node> buttons(Node p) => p.All().Where(x => x.Type is Node.Button or Node.SplitButton && x.IsEnabled && !IsWindowButton(x) && Label(x) != "");
+        Node? box = null;
+        if (isPage)
+        {
+            box = FormOf(n);
+            // Without a form it is the nearest box with a button in it.
+            if (box == null) foreach (var p in n.Up().Take(8)) { if (p.Type == Node.Document || TextOf(p, 1600).Length > 1500) break; if (buttons(p).Any()) { box = p; break; } }
+        }
+        else box = DialogOf(n) ?? (n.Type == Node.Window ? n : n.Up().LastOrDefault(p => p.Type == Node.Window));
+        if (box == null) return null;
+        var isDialog = isPage || box.IsDialog;
+        var all = buttons(box).Take(40).Select(b => (Name: Label(b), Verdict: Rules.Press(Label(b), "button", isPage ? "" : TextOf(box, 1500)))).ToList();
+        if (all.Count == 0) return null;
+        // A whole window has buttons for everything, and Return in a text presses none of them.
+        if (!isDialog) return null;
+        return all.FirstOrDefault(b => b.Verdict.Is == Is.Ask).Name ?? all.FirstOrDefault(b => b.Verdict.Is == Is.Unsure).Name ?? all[0].Name;
+    }
+    private static bool IsWindowButton(Node n) => n.Parent?.Type == Node.TitleBar || n.Id is "Minimize" or "Maximize" or "Restore" or "Close" or "Minimize-Restore" or "Maximize-Restore";
+    private string Around(Node n)
+    {
+        var t = "";
+        foreach (var p in new[] { n }.Concat(n.Up()).Take(14))
+        {
+            var s = TextOf(p, 3001);
+            if (s.Length > 3000) break;
+            if (s != "") t = s;
+            if (p.IsDialog || p.Aria is "dialog" or "alertdialog" || Rx.Has(s, "cookie|already exists|overwrit")) break;
+        }
+        return t;
+    }
+
+    /// <summary>The row or box a control belongs to: the smallest one that says more than its buttons do, and then as much as belongs to this control alone. A list that is drawn anew can use the
+    /// same button for another row, and then only this tells.</summary>
+    public string Row(Act a)
+    {
+        var me = Target(a) ?? (a.Kind == "menu" ? Focused : null) ?? (a.Id == null && a.Kind is "type" or "key" or "menu" ? roots.FirstOrDefault() : null);
+        if (me == null) return "";
+        if (a.Kind.Contains("click")) for (var (p, k) = (me, 0); p != null && k < 6; p = p.Parent, k++) if (Role(p) is { } r && r is not ("window" or "row")) { me = p; break; }
+        (string Text, string More, bool IsBare, bool HasTwin, bool IsWhole) told(Node p)
+        {
+            var text = new System.Text.StringBuilder();
+            var more = new System.Text.StringBuilder();
+            bool isBare = false, hasTwin = false;
+            var count = 0;
+            void go(Node n, bool isInside)
+            {
+                if (++count > 4000 || text.Length > 6000) return;
+                var role = Role(n);
+                var isControl = isInside || role is not null and not ("row" or "field" or "clickable" or "window");
+                if (n.Key != me.Key && n.Type == me.Type && n.Name == me.Name && n.Help == me.Help && n.Value == me.Value) hasTwin = true;
+                var own = n.IsPassword ? "" : n.Children.Count == 0 || role is "field" or "select" ? FirstOf(role is "field" or "select" ? n.Value : null, n.Name) : "";
+                if (own != "") { text.Append(own).Append(' '); if (!isControl && Rx.Is(own, @"[\p{L}\p{N}]")) isBare = true; }
+                if (n.Url is { } u) more.Append(' ').Append(u.Cut(300));
+                if (n.IsOn is { } on) more.Append(on ? " on" : " off");
+                foreach (var c in n.Children) go(c, isControl);
+            }
+            go(p, false);
+            // Time goes by while the user reads the question.
+            return (Words.Timeless(Clean(text.ToString())), Clean(more.ToString()), isBare, hasTwin, count <= 4000 && text.Length <= 6000);
+        }
+        static string all((string Text, string More, bool, bool, bool) s) => s.Text.Cut(5000) + (s.More != "" ? " | " + s.More : "");
+        if (DialogOf(me) is { } d && told(d) is { IsWhole: true } box && box.Text.Length <= 1500) return all(box);
+        // With a list in front of the keys it is about what is selected there.
+        if (me.Type is Node.List or Node.Tree or Node.Grid or Node.Table) return string.Join(" | ", me.All().Where(n => n.IsSelected).Take(20).Select(n => all(told(n))));
+        var own = told(me);
+        if (Role(me) is "row" or "option" or "treeitem" || me.Type == Node.Window) return all(own);
+        var best = "";
+        var isKnown = false;
+        foreach (var p in me.Up().Take(14))
+        {
+            // A whole window or page says too much: anything in it can change.
+            if (p.Type is Node.Window or Node.Document || p.Parent == null) { if (best == "" && told(p) is { IsWhole: true } w) best = all(w); break; }
+            var t = told(p);
+            if (best != "" && !t.IsWhole) break;
+            if (t.HasTwin) { if (best == "") best = all(t); if (best != "") break; continue; }
+            if (t.Text.Length <= own.Text.Length + 1 && t.More.Length <= own.More.Length + 1) continue;
+            var isRow = p.Type is Node.ListItem or Node.DataItem or Node.TreeItem || p.Aria is "row" or "listitem" or "article" or "option" or "treeitem";
+            if (best != "" && t.Text.Length > (isRow || !isKnown ? 3000 : 400)) break;
+            (best, isKnown) = (all(t), isKnown || t.IsBare);
+            if (isRow) break;
+        }
+        return best;
+    }
+
+    /// <summary>What a drag ends on.</summary>
+    public string Drop(double x, double y) => At(x, y) is not { } n ? "" : string.Join(' ', new[] { n.Name, n.Help }.Concat(n.Type is Node.List or Node.Tree or Node.Grid or Node.Table or Node.Window or Node.Pane or Node.Document ? [] : Texts(n)).Where(s => s != "").Distinct()).Cut(300);
+    public HashSet<string> Marked() => [.. roots.SelectMany(r => r.All()).Take(20_000).Select(n => n.Key)];
+}

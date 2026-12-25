@@ -14,6 +14,8 @@ public static class Links
         try { h = u.IdnHost; } catch (Exception e) when (e is UriFormatException or ArgumentException or InvalidOperationException) { h = u.Host; }
         return Uri.UnescapeDataString(h).ToLowerInvariant().Trim('.');
     }
+    /// <summary>With the host as the network writes it.</summary>
+    public static Uri Plain(Uri u) => u.IsAbsoluteUri && u.HostNameType == UriHostNameType.Dns && u.IdnHost is { Length: > 0 } h && h != u.Host ? new UriBuilder(u) { Host = h }.Uri : u;
     /// <summary>As it is sent.</summary>
     public static string Path(Uri u) => u.AbsolutePath;
     /// <summary>With its letters as letters.</summary>
