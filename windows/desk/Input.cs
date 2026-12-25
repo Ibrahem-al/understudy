@@ -126,11 +126,17 @@ internal static class Send
         var layout = Layout;
         // Other signs that can't be seen are commands in many fields, such as the one that pastes.
         text = new([.. text.ReplaceLineEndings("\n").Where(c => !char.IsControl(c) || c is '\n' or '\t')]);
-        if (!late.IsNull) { await OneByOne(text, check, late, layout); return; }
+        var window = !late.IsNull && Win.Top(late) is { IsNull: false } top ? top : Win.Front;
+        void same(int typed)
+        {
+            check(typed);
+            if (!window.IsNull && Win.Front != window) throw new Failure(typed == 0 ? "another window came to the front just now, so nothing was pressed" : $"another window came to the front, so typing stopped after {typed} characters");
+        }
+        if (!late.IsNull) { await OneByOne(text, same, late, layout); return; }
         for (var i = 0; i < text.Length;)
         {
             List<INPUT> some = [];
-            check(i);
+            same(i);
             for (var n = 0; n < 12 && i < text.Length; n++, i++)
                 if (text[i] is '\n' or '\t') { var k = text[i] == '\n' ? Vk.VK_RETURN : Vk.VK_TAB; some.AddRange([Key(k, false, layout), Key(k, true, layout)]); }
                 else if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length) { some.AddRange([Letter(text[i], false), Letter(text[i + 1], false), Letter(text[i], true), Letter(text[i + 1], true)]); i++; }
@@ -149,9 +155,13 @@ internal static class Send
         async Task arrived(int typed)
         {
             // A long text doesn't say where one is in it.
-            if (first < 0) { await Task.Delay(100); return; }
+            if (first < 0) { for (var end = Awake.Now + 0.1; Awake.Now < end; await Task.Delay(4)) check(typed); return; }
             int at = Cursor(field), wanted = first + typed - began;
-            for (var (end, moved) = (Awake.Now + 5, Awake.Now); at != wanted && Awake.Now < end && Awake.Now - moved < 0.6; await Task.Delay(4)) if (Cursor(field) is var now && now != at) (at, moved) = (now, Awake.Now);
+            for (var (end, moved) = (Awake.Now + 5, Awake.Now); at != wanted && Awake.Now < end && Awake.Now - moved < 0.6; await Task.Delay(4))
+            {
+                check(typed);
+                if (Cursor(field) is var now && now != at) (at, moved) = (now, Awake.Now);
+            }
             // It makes something else of what is typed, so it is counted from here.
             if (at != wanted) (began, first) = (typed, at);
         }

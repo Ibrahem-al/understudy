@@ -222,22 +222,24 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
         CheckPlace(x, y);
         Send.Wheel(x, y, isUp);
     }
-    private void CheckFront(int typed = 0)
+    private void CheckFront(int typed = 0, HWND expected = default)
     {
         Check();
-        if (!IsFront) throw new Failure(typed == 0 ? "another window came to the front just now, so nothing was pressed" : $"another window came to the front, so typing stopped after {typed} characters");
+        if (!IsFront || !expected.IsNull && Win.Front != expected) throw new Failure(typed == 0 ? "another window came to the front just now, so nothing was pressed" : $"another window came to the front, so typing stopped after {typed} characters");
     }
     public async Task Key(string key, double hold)
     {
         await ToFront();
         if (Keys.IsForThePc(key) is { } no) throw new Failure(no);
-        await Send.Press(key, hold, () => CheckFront());
+        var window = Win.Front;
+        await Send.Press(key, hold, () => CheckFront(0, window));
     }
     public async Task Type(string text)
     {
         await ToFront();
+        var window = Win.Front;
         var late = await Eyes.Do(() => Eyes.Focused() is { } e && Send.IsLate(Eyes.Text(e, UIA_PROPERTY_ID.UIA_ClassNamePropertyId)) ? Win.H(Eyes.Number(e, UIA_PROPERTY_ID.UIA_NativeWindowHandlePropertyId)) : default);
-        await Send.Type(text, CheckFront, late);
+        await Send.Type(text, i => CheckFront(i, window), late);
     }
 }
 

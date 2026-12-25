@@ -333,7 +333,8 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     {
         var text = a.Text!;
         // Not when it has the keyboard already, because that would drop what is selected in it.
-        if (n != null && (await app.Focused())?.Key != n.Key) await app.Focus(n);
+        var at = n != null ? await app.Focused() : null;
+        if (n != null && at?.Key != n.Key && !(at != null && reading.Role(n) == "field" && reading.Same(at)?.IsIn(n) == true)) await app.Focus(n);
         if ((await Astray(n, a.Id, a.Kind == "key" ? text : null) ?? Refusal) is { } no) return no;
         if (n == null && judged?.Keyboard is { } j && await app.Focused() is { } has && has.Key != j) return Elsewhere;
         var k = Keys.Read(text);

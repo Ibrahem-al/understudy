@@ -37,11 +37,30 @@ public class TheirAppsTests : Real
             r = await s.Do([new("key", "ctrl+s")]);
             Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("File name"), 15), $"{r.Text}\n{(await app.Read()).Text}");
             await Keep(app, "notepad-saves");
+            var dialogText = (await app.Read()).Text;
+            var fileMatch = Rx.Make(@"\[(\d+) field ""File name:""").Match(dialogText);
+            Expect(fileMatch.Success, dialogText);
+            if (fileMatch.Success)
+            {
+                var fileId = int.Parse(fileMatch.Groups[1].Value);
+                r = await s.Do([new("type", "notes", fileId)]);
+                Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("notes")), $"{r.Text}\n{(await app.Read()).Text}");
+                r = await s.Do([new("set", "draft.txt", fileId)]);
+                Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("field \"File name:\" = \"draft.txt\"")), $"{r.Text}\n{(await app.Read()).Text}");
+            }
             var save = await app.About(new("key", "return"));
             // None of the buttons in there needs a yes, and those of its scroll bars aren't among them.
             Expect(save is { IsInDialog: true, Name: "File name:", Submits: { } button } && Rules.Press(button, "button") == Verdict.Fine && !button.Contains("Page") && !button.Contains("amount"), $"{save}");
             r = await s.Do([new("key", "escape")]);
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("File name")), $"{r.Text}\n{(await app.Read()).Text}");
+            // Pausing while OneByOne waits for characters stops promptly.
+            var slow = real.Type(new string('A', 200));
+            Expect(await Until(async () => (await Keyboard(real))?.Value?.Contains("AA") == true), $"{(await Keyboard(real))?.Value}");
+            var pausedAt = Awake.Now;
+            pass.Pause();
+            Expect(await Throws<Failure>(() => slow));
+            Expect(Awake.Now - pausedAt < 0.4, $"{Awake.Now - pausedAt:0.00} s");
+            pass.Resume();
             // Nothing of it stays, also not for the next start.
             r = await s.Do([new("key", "ctrl+a"), new("key", "backspace")]);
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("hello")), $"{r.Text}\n{(await app.Read()).Text}");

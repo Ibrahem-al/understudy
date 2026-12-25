@@ -128,6 +128,17 @@ public sealed class AppTests : Checks
             Expect((await act(x)).Contains("doesn't say what has the keyboard"), $"{x}: {await act(x)}");
         Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
         Expect(await act(Do("key", text: "escape")) == "done" && await act(Do("key", text: "ctrl+s")) == "done");
+        // A writable combo box (such as "File name:" in a Save dialog) is a field, while a read-only one stays a select.
+        w.Inside = [title,
+            new("filename", Node.ComboBox, "File name:", new Thing("file-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 260, 200, 20) }) { Value = "*.txt", Can = Can.Write | Can.Open, TakesFocus = false, Rect = new(120, 260, 220, 20) },
+            new("filetype", Node.ComboBox, "Save as type:") { Value = "Text Documents (*.txt)", Can = Can.Open, Rect = new(120, 290, 220, 20) }];
+        v = (await s.Read()).Text;
+        Expect(v.Contains("field \"File name:\" = \"*.txt\"") && v.Contains("select \"Save as type:\" = \"Text Documents (*.txt)\""), v);
+        int fileBox = Find(v, "field \"File name:");
+        a.Keyboard = "file-edit";
+        Expect(Rules.Judge(Do("type", fileBox, "notes"), await s.About(Do("type", fileBox, "notes")), app: true, theirs: true) == Verdict.Fine);
+        Expect(await act(Do("type", fileBox, "notes")) == "done" && a["file-edit"].Value!.Contains("notes"), string.Join('|', a.Calls));
+        Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt", string.Join('|', a.Calls));
         // A password that they have copied goes nowhere.
         (a.Keyboard, a.HasCopiedSecret) = ("title", true);
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));

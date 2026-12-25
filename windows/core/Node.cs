@@ -91,7 +91,7 @@ public sealed class Reading(bool isPage)
     private static string? InApp(Node n) => n.Type switch
     {
         Node.Button when !IsPressed(n) && n.Can.HasFlag(Can.Open) => "menu button",
-        Node.Button or Node.SplitButton => "button", Node.CheckBox => "checkbox", Node.Radio => "radio", Node.ComboBox => "select", Node.Edit => "field", Node.Slider => "slider", Node.Link => "link", Node.MenuItem => "menu item",
+        Node.Button or Node.SplitButton => "button", Node.CheckBox => "checkbox", Node.Radio => "radio", Node.ComboBox => IsWritten(n) ? "field" : "select", Node.Edit => "field", Node.Slider => "slider", Node.Link => "link", Node.MenuItem => "menu item",
         Node.Spinner => "stepper", Node.Tab => "tab", Node.ListItem or Node.DataItem or Node.TreeItem => "row", Node.Window => "window",
         Node.Document => IsWritten(n) ? "field" : null,
         Node.HeaderItem when IsPressed(n) => "button",

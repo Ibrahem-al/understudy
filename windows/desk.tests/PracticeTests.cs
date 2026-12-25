@@ -106,9 +106,26 @@ public class PracticeTests : Real
         var id = await p.Id("Press me");
         Expect(await p.Do("do", "click", "id", id) is { } no && no.Contains("using the PC themselves"));
         p.Pass.Resume();
+        // Another window of the same app comes forward while typing.
+        var main = Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle);
+        Expect(await p.Do("do", "key", "text", "ctrl+shift+n") is null);
+        global::Windows.Win32.Foundation.HWND second = default;
+        Expect(await Until(() => Task.FromResult(!(second = Win.All().FirstOrDefault(h => Win.Pid(h) == p.Real.Pid && Win.Title(h) == "Second")).IsNull)), "no second window");
+        try
+        {
+            Expect(await Win.ComeForward(main));
+            Expect(await p.Do("do", "click", "id", name) is null);
+            var intoFirst = p.Real.Type(new string('b', 4000));
+            Expect(await Until(async () => (await p.Said()).Contains("name is b")), p.Why());
+            Expect(await Win.ComeForward(second));
+            try { await intoFirst; Fail("typing did not stop when another window of the same app came forward"); }
+            catch (Failure e) { Expect(e.Message.Contains("another window came to the front"), e.Message); }
+        }
+        finally { if (!second.IsNull) Win.AskToClose(second); await Win.ComeForward(main); }
         // Stopped in the middle of a word.
+        Expect(await p.Do("do", "click", "id", name) is null);
         var typing = p.Real.Type(new string('a', 4000));
-        await Task.Delay(400);
+        Expect(await Until(async () => (await p.Said()).Contains("a")), p.Why());
         p.Pass.End();
         Expect(await Throws<Failure>(() => typing));
         var said = await p.Said();
