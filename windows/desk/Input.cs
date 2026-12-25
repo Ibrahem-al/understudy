@@ -173,15 +173,15 @@ internal static class Send
         // And so would the next key.
         await arrived(text.Length);
     }
-    /// <summary>The key for a character, or null when it isn't sure that it writes just that.</summary>
+    /// <summary>The key for a character, or null when it isn't sure that it writes just that. Not with Shift: such a field also asks late whether that is held, and then a capital letter becomes a small one.</summary>
     private static INPUT[]? Keyed(char c, bool hasKeys, HKL layout)
     {
         if (c is '\n' or '\t') { var k = c == '\n' ? Vk.VK_RETURN : Vk.VK_TAB; return [Key(k, false, layout), Key(k, true, layout)]; }
         if (!hasKeys || !(char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or ',')) return null;
         var on = PInvoke.VkKeyScanEx(c, layout);
-        if (on == -1 || on >> 8 is not (0 or 1)) return null;
+        if (on == -1 || on >> 8 != 0) return null;
         var key = (Vk)(on & 0xFF);
-        return on >> 8 == 0 ? [Key(key, false, layout), Key(key, true, layout)] : [Key(Vk.VK_SHIFT, false, layout), Key(key, false, layout), Key(key, true, layout), Key(Vk.VK_SHIFT, true, layout)];
+        return [Key(key, false, layout), Key(key, true, layout)];
     }
     private static unsafe bool IsLatin(HKL layout)
     {
