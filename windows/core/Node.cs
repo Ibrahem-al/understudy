@@ -137,14 +137,41 @@ public sealed class Reading(bool isPage)
     // MARK: An app
 
     private static readonly HashSet<int> skipped = [Node.ScrollBar, Node.Thumb, Node.TitleBar, Node.Separator, Node.ToolTip];
+    /// <summary>So many parts of a window are read.</summary>
+    private const int most = 700;
     /// <summary>All of the windows, the one in front first. <paramref name="others"/> are only named.</summary>
     public View App(IReadOnlyList<Node> windows, IReadOnlyList<Node> others)
     {
         var v = new View();
-        var count = 0;
-        void walk(Node n, int depth)
+        int count = 0;
+        // A window that holds too much is read the way they see it: without what is scrolled away, and what has the keyboard comes first.
+        bool isBig = false, isCut = false;
+        HashSet<Node> way = [];
+        // The part of a long row of things that lies where the window is.
+        List<Node> near(List<Node> all, Box seen)
         {
-            if (++count >= 700 || depth >= 40 || skipped.Contains(n.Type)) return;
+            int first = all.FindIndex(n => n.Rect.Meets(seen)), last = all.FindLastIndex(n => n.Rect.Meets(seen));
+            // What only holds other things may have no size of its own.
+            if (all.Count <= 40) return [.. all.Where(n => n.Rect.IsEmpty || n.Rect.Meets(seen))];
+            // Some between them have none, such as the day between two messages, or a row that isn't loaded.
+            if (first >= 0) return all[first..(last + 1)];
+            if (all.Exists(n => !n.Rect.IsEmpty)) return [];
+            // Their places don't tell. Then both ends, because a chat begins at one of them, and no more than there is room for: the newest must not be what is cut off.
+            isCut = true;
+            var room = most - count - 10;
+            if (room <= 0) return [];
+            static int size(Node n) => 1 + n.Children.Sum(size);
+            static List<Node> some(IEnumerable<Node> rows, int room) { var n = 0; return [.. rows.TakeWhile(r => (n += size(r)) <= room)]; }
+            var end = some(Enumerable.Reverse(all), room * 3 / 4);
+            end.Reverse();
+            return [.. some(all.Take(all.Count - end.Count), room / 4), .. end];
+        }
+        IEnumerable<Node> parts(IReadOnlyList<Node> all, Box seen) => isBig ? all.Where(way.Contains).Concat(near([.. all], seen).Where(n => !way.Contains(n))) : all;
+        void walk(Node n, int depth, Box seen)
+        {
+            if (++count >= most) { isCut = true; return; }
+            if (depth >= 40 || skipped.Contains(n.Type)) return;
+            if (n.Can.HasFlag(Can.Scroll) && !n.Rect.IsEmpty) seen = seen.And(n.Rect);
             var pad = new string(' ', Math.Min(depth / 2, 6));
             if (depth > 0 && (n.IsDialog || n.Type == Node.Window)) v.Lines.Add(pad + "-- dialog on top --");
             if (n.Type != Node.Window && Role(n) is { } kind)
@@ -168,18 +195,28 @@ public sealed class Reading(bool isPage)
                 if (!named && double.IsFinite(r.MidX) && Math.Abs(r.MidX) < 1e5 && Math.Abs(r.MidY) < 1e5) line += $" (no label, at {(int)r.MidX},{(int)r.MidY})";
                 v.Lines.Add(line + "]");
                 v.Items.Add(new(i, r, named));
-                foreach (var c in inside) walk(c, depth + 1);
+                foreach (var c in parts([.. inside], seen)) walk(c, depth + 1, seen);
                 return;
             }
             if (n.Type is Node.Text or Node.HeaderItem or Node.StatusBar && Clean(FirstOf(n.Name, n.Value)) is { Length: > 0 } text) { if (n.Type != Node.StatusBar || n.Children.Count == 0) v.Lines.Add(pad + Long(text)); }
             else if (n.Type == Node.Image && Clean(n.Name) is { Length: > 0 } picture) v.Lines.Add($"{pad}(picture: {picture.Cut(90)})");
             else if (n.Type == Node.Progress) v.Lines.Add($"{pad}(progress: {FirstOf(n.Value, n.Name)})");
             else if (n.Type is Node.Document or Node.Edit && n.Children.Count == 0 && !string.IsNullOrEmpty(n.Value)) v.Lines.Add(pad + Long(n.Value));
-            foreach (var c in n.Children) walk(c, depth + 1);
+            foreach (var c in parts(n.Children, seen)) walk(c, depth + 1, seen);
         }
-        foreach (var w in windows) { v.Lines.Add(w.Type == Node.Menu ? "-- menu on top --" : w.IsDialog ? $"-- dialog on top -- Window \"{Clean(w.Name)}\"" : $"Window \"{Clean(w.Name)}\""); walk(w, 0); }
+        void read()
+        {
+            foreach (var w in windows) { v.Lines.Add(w.Type == Node.Menu ? "-- menu on top --" : w.IsDialog ? $"-- dialog on top -- Window \"{Clean(w.Name)}\"" : $"Window \"{Clean(w.Name)}\""); walk(w, 0, w.Rect.IsEmpty ? new(-1e6, -1e6, 2e6, 2e6) : w.Rect); }
+        }
+        read();
+        if (isCut)
+        {
+            (isBig, isCut, count, v) = (true, false, 0, new());
+            for (var n = Focused; n != null && way.Count < 40; n = n.Parent) way.Add(n);
+            read();
+            v.Lines.Add($"(This window holds more than can be read at once. {(isCut ? "Only a part of what is on show is listed here" : "Only what is on show is listed here")}, so something can be there that this list doesn't have. Scroll, or use the app's own search, to get to the rest.)");
+        }
         if (windows.Count == 0) v.Lines.Add("(no open window)");
-        if (count >= 700) v.Lines.Add("(there is more in this window than fits here)");
         if (others.Count > 0) { v.Lines.Add("Its other windows, by name only. Click one to bring it to the front:"); foreach (var o in others.Take(20)) v.Lines.Add($"[{IdOf(o)} window \"{Clean(o.Name).Cut(120)}\"]"); }
         return v;
     }

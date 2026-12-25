@@ -42,7 +42,7 @@ public class NamedTests : Checks
         // The rules are asked each time.
         Expect(Find("open my bank", Job(1, "open my bank", page: "https://www.chase.com/", log: "show \"https://www.chase.com\"")) == null);
         // The app of that name isn't the site.
-        Expect(Find("open the mail app", mail) == null);
+        Expect(Find("open the mail app", mail) == App("mail") && Find("open mail") == null);
     }
     [Fact] public void EverySiteInTheListMayBeOpened() { foreach (var (n, a) in OnlyNamed.sites) Expect(Links.Shown("https://" + a) != null && Find($"open the {n} website") == Page(a), n); }
 }

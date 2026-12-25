@@ -12,8 +12,12 @@ public static class Meant
     /// <summary>"Don't forget to look in my mail" is no "no".</summary>
     private static string Plain(string line) => Rx.Replace(Rx.Replace(Words.Clean(line).Replace('’', '\''), @"\bnever-?mind\b", "never mind"), @"(n't|\b(dont|do not|not|never)) forget (to |about )?", " ");
     private const string no = @"(?:n't|\b(?:dont|do not|not|never|without|except|besides|ignore|skip|forget|leave out|stay out|keep out|stay away|keep away|nvm+(?= [\p{L}\p{N}])))\b";
-    /// <summary>How far a "no" goes: to the end of the sentence, or to ", just …".</summary>
-    private const string rest = @"(?:(?!, ?(?:just|only|but|instead)\b)[^.;!?])*";
+    /// <summary>How far a "no" goes: to the end of the sentence, or to ", just …". It also ends after one whole wish, where the next and last one begins: "don't check Gmail, check Outlook".
+    /// "Don't read my mail, open my messages or look at my photos" is all one "no", and so is "do not, under any circumstances, open my mail".</summary>
+    private const string verb = "(?:check|open|use|look|read|try|search|go|touch|answer|reply|send|write|see|show)",
+        next = "(?=, ?(?:please )?" + verb + @"\b(?![^.;!?]*(?:[,&/]|\b(?:or|and|nor|either|without|unless|until|before|under|ever|at all|any|anymore|whatsoever|no matter|plus)\b)))",
+        one = @"(?<!\bnever) (?:(?:please|even|ever|really|just|go|go and) )?(?:" + verb + @") (?:(?:at|in|into|on|through|to) )?(?!(?:or|and|nor)\b)[^.,;!?]{2,40}" + next,
+        rest = "(?:" + one + @"|(?:(?!, ?(?:just|only|but|instead)\b)[^.;!?])*)";
     private const string against = @"(?:\bleave (?:my|the|his|her|their) [^.;!?,]{1,40} alone\b|\bleave [^.;!?,]{1,40} out\b|\b(?:instead of|rather than)\b[^.,;!?]*|" + no + rest + ")";
     /// <summary>Whether their words still ask for something after everything they have said. Each line is said later than the one before it, and what is said last wins:
     /// "never mind Gmail, just the weather" takes back the Gmail of the first line. <paramref name="isNo"/>: whether a part with a "no" in it takes it back.</summary>
@@ -51,7 +55,7 @@ public static class Meant
         var at = site.ToLowerInvariant();
         if (Has(w.Replace(" dot ", "."), @"(?<![\w-])" + Regex.Escape(at) + @"(?![\w-]|\.\w)")) return true;
         if (calls.TryGetValue(at, out var other) && other.Any(c => Named.Has(w, c))) return true;
-        if (Named.Own.TryGetValue(at, out var own) && own.Any(c => Named.Has(w, c))) return true;
+        if (own.Sites.TryGetValue(at, out var theirs) && theirs.Any(c => Named.Has(w, c))) return true;
         if (Logins.Shared(at) != null) return false;
         var p = at.Split('.');
         if (p.Length <= 1 || p[0].Length <= 2) return false;
@@ -71,6 +75,30 @@ public static class Meant
         ["washingtonpost.com"] = ["washington post"], ["spotify.com"] = ["spotify"], ["soundcloud.com"] = ["soundcloud"], ["primevideo.com"] = ["prime video"], ["disneyplus.com"] = ["disney plus", "disney"], ["max.com"] = ["hbo max"], ["target.com"] = ["target"], ["docs.google.com/forms"] = ["google form"],
         ["sites.google.com"] = ["google site"], ["script.google.com"] = ["apps script"], ["forms.office.com"] = ["microsoft form", "office form"], ["forms.cloud.microsoft"] = ["microsoft form", "office form"], ["forms.microsoft.com"] = ["microsoft form", "office form"], ["customervoice.microsoft.com"] = ["microsoft form", "customer voice"],
     };
+    /// <summary>The user's own names for sites, from "names" in settings.json: what their school or company calls its page. Set once, when the app starts.
+    /// A name only counts for the site it stands beside. One that is said about all kinds of things, or that a well-known site has, doesn't count.</summary>
+    public static void Add(IReadOnlyDictionary<string, string[]> names)
+    {
+        var taken = calls.Values.SelectMany(c => c).ToHashSet();
+        Own all = new([], []);
+        foreach (var (place, some) in names)
+        {
+            if (!Uri.TryCreate(place.Contains("://") ? place : "https://" + place, UriKind.Absolute, out var u) || Links.Host(u) is not { Length: > 0 } host) continue;
+            foreach (var n in some.Select(s => s.ToLowerInvariant().Trim()))
+            {
+                var words = Words.Parts(n);
+                var key = OnlyNamed.Plain(n);
+                if (n.Length <= 2 || taken.Contains(n) || OnlyNamed.sites.ContainsKey(key) || words.Count == 0 || words.All(w => everyday.Contains(w) || usual.Contains(w))) continue;
+                (all.Sites.TryGetValue(Logins.Site(host), out var s) ? s : all.Sites[Logins.Site(host)] = []).Add(n);
+                (all.Places.TryGetValue(key, out var p) ? p : all.Places[key] = []).Add(host);
+            }
+        }
+        own = all;
+    }
+    /// <summary>Where "open schoolweb" goes. Null when two sites go by that name.</summary>
+    internal static string? Place(string key) => own.Places.TryGetValue(key, out var p) && p.Count == 1 ? p.First() : null;
+    private sealed record Own(Dictionary<string, List<string>> Sites, Dictionary<string, HashSet<string>> Places);
+    private static volatile Own own = new([], []);
     /// <summary>Where anybody can put a page of their own under Google's or Microsoft's name, and gets what is entered there. So it isn't the site that has the user's mail. Null elsewhere.</summary>
     public static string? Published(Uri u) => Links.Host(u) switch
     {
@@ -81,21 +109,36 @@ public static class Meant
 
     /// <summary>Words for mail, and words for messages of any kind.</summary>
     private const string mail = @"\b(e-?mail(s|ed|ing|box)?|mails?|mailbox(es)?|inbox(es)?|gmail|outlook|hotmail)\b";
-    private const string chat = @"\b(messag(e|es|ed|ing)|dm'?(s|ed|d)?|chats?|conversations?|inbox(es)?|texted|texting|text messages?|texts|repl(y|ies) to|text (him|her|them|back|my))\b";
+    private const string chat = @"\b(messag(e|es|ed|ing)|dm'?(s|ed|d)?|chats?|conversations?|inbox(es)?|texted|texting|text messages?|texts|repl(y|ies) to|text (him|her|them|back|my)|(send|write|shoot) (?!(?:an?|the)\b)([\p{L}'’-]+ ){1,3}an? (quick |short )?text(?! (file|document|field|box))|(send|write|shoot) an? (quick |short )?text to|(send|shoot) an? (quick |short )?text(?! (file|document|field|box|editor)))\b";
+    /// <summary>"Did he write back", "what Sam wrote me": mail or messages, whichever it is. What somebody has written or said without a word that it was to them may just as well be in the news.</summary>
+    private static bool Tells(string w)
+    {
+        const string end = @"(?=\s*(?:[.,;:!?]|$|(?:and|about|please|yet|already|today|yesterday|earlier|on|this morning|last night|tonight)\b))", me = "(?: to)? (?:me|us)(?: back)?";
+        const string done = "(?:wrote|written|write|answered|answer|repl(?:y|ied)|responded|respond|texted|text|messaged|message|e?mailed|e?mail)";
+        return Has(w, @"\b(?:wrote|written|writes?|writing|answered|repl(?:y|ied)|responded|respond) back(?: to)? (?:me|us)\b|\b(?:wrote|written|writes?|write) back" + end + @"|\b(?:wrote|written|said|answered|replied)" + me + @"\b|\b(?:what|whatever|anything|something|everything) [^.,;:!?]{1,30} sent" + me + @"\b")
+            // "The link Sam sent me", and not "Amazon sent me the wrong size".
+            || Has(w, @"\b(?:links?|files?|attachments?|photos?|pictures?|pics?|images?|documents?|docs?|pdfs?|invoices?|videos?|articles?|address|forms?|contracts?|lists?|things?|stuff|notes?|invites?|invitations?|resumes?|slides?|spreadsheets?|recipes?|songs?|code) (?:that |which )?[^.,;:!?]{1,25} sent" + me + @"\b")
+            // Only messages are texted.
+            || Has(w, @"\b(?:did|has|have) (?!(?:the|a|an|this|that|these|those|your|our|its)\b)[\p{L}'’-]+(?: [\p{L}'’-]+)? (?:just |ever |already )?text(?:ed)?" + end)
+            // "Did he reply about the lease" is about a message. "Did they write about the war" is in the news as well.
+            || Has(w, @"\b(?:did|has|have) (?:he|she|they|my [\p{L}'’-]+) (?:just |ever |already )?(?!writ(?:e|ten) about\b)" + done + "(?:" + me + ")?" + end)
+            // Somebody by name, and then it takes the "me".
+            || Has(w, @"\b(?:did|has|have) [\p{L}'’-]+(?: [\p{L}'’-]+)? (?:just |ever |already )?" + done + me + end);
+    }
     /// <summary>With the same words in them, and about something else.</summary>
-    private const string otherwise = @"\b(e-?mail address(es)?|(error|warning|status|log|commit|success|failure|system|secret|hidden|welcome|pop-?up) messages?|chat ?gpt|chat ?bots?|(weather|market|economic|job|earnings) outlook|outlook (for|on|is)|street view)\b";
+    private const string otherwise = @"\b(e-?mail address(es)?|(error|warning|status|log|commit|success|failure|system|secret|hidden|welcome|pop-?up) messages?|chat ?gpt|chat ?bots?|(weather|market|economic|job|earnings) outlook|(?<!\b(check|open|use|read|search|try|to|in|on|my|with|from|via|through) )outlook (for|on|is)|street view)\b";
     /// <summary>Whether they ask for something, by what they have said last: "don't look in my mail" takes back what they said before. What they leave out of it, such as the
     /// mails from somebody, takes nothing back, and neither does what isn't to be done with them, such as sending one.</summary>
     private static bool Asks(string wish, Func<string, bool> says)
     {
-        bool isNo(string t) => says(t) && Has(t, @"\b(look|read|open|use|check|touch|search|see|access|peek|scan|browse|mind|forget|go (in|into|to|through|near)|alone)\b|\bout$|^(n't|dont|do not|not|never|stay out|keep out|stay away|keep away|skip|ignore|nvm+) (even )?(in|into|of|from|my|the|any|that|those|with)\b")
+        bool isNo(string t) => says(t) && Has(t, @"\b(look|read|open|use|check|touch|search|see|access|peek|scan|browse|mind|forget|go (in|into|to|through|near)|alone)\b|\bout$|^(n't|dont|do not|not|never|stay out|keep out|stay away|keep away|skip|ignore|nvm+) (even )?(in|into|of|from|my|the|any|that|those|with)\b|^((n't|dont|do not|not|never) (bother|worry|deal|mess) ((with|about) )?|not |skip |ignore |nvm+ )(my |the )?[^\s,]+ *$")
             && !Has(t, @"\b(mails?|e-?mails?|messages?|chats?|ones?) (from|about|with|of|that|by|to)\b");
         return Stands(wish, isNo, w => says(Rx.Replace(w, otherwise, " ")));
     }
     /// <summary>These hold nothing but messages, so their name says it all. Elsewhere, such as on Instagram, it takes a word for the messages themselves.</summary>
     private static readonly (string Host, string[] Names)[] onlyMessages =
     [
-        ("mail.google.com", ["gmail", "google mail"]), ("outlook.live.com", ["outlook"]), ("outlook.office.com", ["outlook"]), ("outlook.office365.com", ["outlook"]), ("outlook.cloud.microsoft", ["outlook"]), ("mail.yahoo.com", ["yahoo mail"]), ("mail.proton.me", ["proton", "protonmail"]), ("icloud.com", ["icloud"]),
+        ("mail.google.com", ["gmail", "google mail"]), ("outlook.live.com", ["outlook", "hotmail"]), ("outlook.office.com", ["outlook"]), ("outlook.office365.com", ["outlook"]), ("outlook.cloud.microsoft", ["outlook"]), ("mail.yahoo.com", ["yahoo mail"]), ("mail.proton.me", ["proton", "protonmail"]), ("icloud.com", ["icloud"]),
         ("web.whatsapp.com", ["whatsapp"]), ("messages.google.com", ["google messages"]), ("chat.google.com", ["google chat"]), ("voice.google.com", ["google voice"]), ("messenger.com", ["messenger"]), ("web.telegram.org", ["telegram"]), ("web.snapchat.com", ["snapchat"]), ("slack.com", ["slack"]),
         ("discord.com", ["discord"]), ("teams.microsoft.com", ["teams"]), ("teams.live.com", ["teams"]), ("teams.cloud.microsoft", ["teams"]),
     ];
@@ -108,12 +151,14 @@ public static class Meant
         {
             // The very address.
             if (host != "" && w.ToLowerInvariant().Contains(host + (path == "" ? "" : "/" + path))) return true;
-            return names.Any(n => Named.Has(w, n)) || Has(w, IsMail(host + "/" + path) ? mail : chat);
+            // "Outlook" is a word for mail, but not for the mail that is at Google.
+            if (names.Count > 0) foreach (var o in new[] { "gmail", "outlook", "hotmail" }.Except(names)) w = Rx.Replace(w, $@"\b{o}\b", " ");
+            return names.Any(n => Named.Has(w, n)) || Has(w, IsMail(host + "/" + path) ? mail : chat) || Tells(w);
         });
     }
     private static bool IsMail(string place) => Has(place, @"(mail|outlook|inbox|owa|exchange|zimbra|roundcube|mailbox|postfach|app\.hey\.com|icloud)") && !Has(place, "messag|chat|direct");
     public static bool Messages(string app, string wish) =>
-        Asks(wish, w => Named.App(app, w) || Has(w, Has(app, @"^(mail|.*outlook.*|spark|mailbird|em client|postbox|superhuman|thunderbird)$") ? mail : chat) || Has(app, "^messages$") && Rx.Is(w, @"\b[Tt]ext \p{Lu}"));
+        Asks(wish, w => Named.App(app, w) || Has(w, Has(app, @"^(mail|.*outlook.*|spark|mailbird|em client|postbox|superhuman|thunderbird)$") ? mail : chat) || Tells(w) || Has(app, "^messages$") && Rx.Is(w, @"\b[Tt]ext \p{Lu}"));
 
     /// <summary>Whether they have asked for this app, by its name or by what it is there for.</summary>
     public static bool App(string title, string wish) => IsNamed(wish, w =>

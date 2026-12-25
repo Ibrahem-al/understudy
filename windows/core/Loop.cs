@@ -78,6 +78,10 @@ public sealed class Pass
     /// <summary>When the user themselves last pressed something, anywhere.</summary>
     public double Pressed { get { lock (gate) return pressed; } }
     public void Press() { lock (gate) pressed = Awake.Now; }
+    private double brought = double.NegativeInfinity;
+    /// <summary>When a step of ours has last brought an app to the front that wasn't there. That isn't the user who comes back to it.</summary>
+    public double BroughtAt { get { lock (gate) return brought; } }
+    public void Brings() { lock (gate) brought = Awake.Now; }
     /// <summary>Why nothing may be pressed now, or null.</summary>
     public string? Refusal
     {

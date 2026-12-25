@@ -224,7 +224,7 @@ public sealed class AppTests : Checks
     [Fact] public void LooksAgainAfterTheUsersHand() => Loop.Run(async () =>
     {
         var t = new Stand { Makes = p => new PretendApp(p, new()).WithMenus() };
-        var s = t.Session("copy the text in Notepad", (_, _) => { t.Front.Pressed(); return Task.FromResult(true); });
+        var s = t.Session("copy the text in Notepad", (_, _) => Task.FromResult(true));
         Task<Result> menu(string way) => s.Do([Do("menu", text: way)]);
         var title = Find((await s.Open("Notepad")).Text, "field \"Title");
         Expect(!(await menu("File > New")).Failed && t.App.Calls[^1] == "press new");
@@ -264,7 +264,7 @@ public sealed class AppTests : Checks
     {
         var t = new Stand { Makes = p => { var a = new PretendApp(p, new()); a["ok"].Name = "Delete"; return a; } };
         Action meanwhile = () => { };
-        var s = t.Session("delete the old note in Notepad", (_, _) => { meanwhile(); t.Front.Pressed(); return Task.FromResult(true); });
+        var s = t.Session("delete the old note in Notepad", (_, _) => { meanwhile(); return Task.FromResult(true); });
         void note(string x) => t.App["title"].Value = x;
         void at(bool isHere) => t.Elsewhere = isHere ? null : 1;
         // They press something in the app that was in front until then, and another one comes to the front by it.
@@ -312,14 +312,16 @@ public sealed class AppTests : Checks
         // Between other buttons, so that the text beside it doesn't tell.
         var t = new Stand { Makes = p => { var a = new PretendApp(p, new()); a.Windows[0].Inside = [a["title"], a["bold"], new("bar", Node.ToolBar, "", new Thing("new", Node.Button, "New"), new("delete", Node.Button, "Delete"), new("share", Node.Button, "Share"))]; return a; } };
         Action meanwhile = () => { };
-        var s = t.Session("delete the old note in Notepad", (_, _) => { meanwhile(); t.Front.Pressed(); return Task.FromResult(true); });
-        t.Front.Redraw = 0.3;
+        var s = t.Session("delete the old note in Notepad", (_, _) => { meanwhile(); return Task.FromResult(true); });
+        // A slow app has 0.8 seconds here.
+        t.Front.Redraw = 0.08;
         void note(string x) => t.App["title"].Value = x;
-        void clicks() { t.Front.Pressed(); async Task later() { await Task.Delay(120); note("Shopping"); } later().Go(); }
+        void slowly(double after) { t.Front.Pressed(); async Task later() { await Task.Delay(TimeSpan.FromSeconds(after)); note("Shopping"); } later().Go(); }
+        void clicks() => slowly(0.04);
         var button = Find((await s.Open("Notepad")).Text, "button \"Delete");
         Task<Result> press() => s.Do([Do("click", button)]);
         Task<Result> ask() => s.AskUser("Delete “Old”?", button);
-        async Task fresh() { meanwhile = () => { }; note("Old"); await Task.Delay(320); await s.Look(); }
+        async Task fresh() { meanwhile = () => { }; note("Old"); await Task.Delay(820); await s.Look(); }
         // Right before the question.
         await fresh();
         clicks();
@@ -331,6 +333,30 @@ public sealed class AppTests : Checks
         var r = await s.Do([new("wait", "0.02")]);
         Expect(r.Text.Contains("Nothing changed"), $"that look has read Shopping: {r.Text}");
         Expect((await ask()).Yes == true, "and a question after it is about Shopping, which the model has read");
+        // A slow app: the look after the click still shows the old one, and the question sees the difference.
+        await fresh();
+        t.Front.Pressed();
+        await s.Look();
+        note("Shopping");
+        Expect((await ask()).Text.Contains("Not asked"));
+        // Slower still. The question only comes up once such an app has had its time, and that is what it is about then.
+        await fresh();
+        slowly(0.45);
+        await s.Look();
+        Expect((await ask()).Text.Contains("Not asked"));
+        // Nothing was pressed before the look, and then something was before the question.
+        await fresh();
+        slowly(0.45);
+        Expect((await ask()).Text.Contains("Not asked"));
+        // Clicked while the question is open, and Allow right after it.
+        await fresh();
+        meanwhile = () => slowly(0.45);
+        Expect((await ask()).Yes == null && (await press()).Failed);
+        // Right after Allow.
+        await fresh();
+        Expect((await ask()).Yes == true);
+        slowly(0.45);
+        Expect((await press()).Failed);
         // While the question is open, and right after the yes.
         await fresh();
         meanwhile = clicks;
@@ -386,7 +412,7 @@ public sealed class AppTests : Checks
         var t = new Stand { Makes = p => { var a = new PretendApp(p, new()).WithMenus(); a["ok"].Name = "Delete"; return a; } };
         var asked = 0;
         Action meanwhile = () => { };
-        var s = t.Session("delete the old note in Notepad", (_, _) => { asked++; meanwhile(); t.Front.Pressed(); return Task.FromResult(true); });
+        var s = t.Session("delete the old note in Notepad", (_, _) => { asked++; meanwhile(); return Task.FromResult(true); });
         void at(bool isHere) => t.Elsewhere = isHere ? null : 1;
         void note(string x) => t.App["title"].Value = x;
         var v = (await s.Open("Notepad")).Text;
@@ -399,6 +425,9 @@ public sealed class AppTests : Checks
         {
             at(true);
             meanwhile = way;
+            // Some time after they last did something there: ten times as long as an app usually takes.
+            t.Front.Arrived();
+            await Task.Delay(220);
             await s.Look();
             Expect((await s.AskUser("Delete “Old”?", button)).Yes == true, $"{i}");
             var r = await s.Do([Do("click", button)]);
@@ -412,6 +441,22 @@ public sealed class AppTests : Checks
         Expect((await s.AskUser("Delete “Old”?", button)).Yes == true);
         t.Front.Pressed();
         Expect(!(await s.Do([Do("click", button)])).Failed && done() == 6);
+        // The time runs, and they have pressed something right before the look: one more look, and no question more than there has to be.
+        at(true);
+        t.Front.Pressed();
+        await s.Look();
+        note("11:01");
+        var n = asked;
+        Expect((await s.AskUser("Delete “Old”?", button)).Text.Contains("Not asked") && asked == n);
+        meanwhile = () => note("11:02");
+        for (i = 7; i <= 8; i++)
+        {
+            await s.Look();
+            Expect((await s.AskUser("Delete “Old”?", button)).Yes == true, $"{i}");
+            note($"11:0{i}");
+            Expect(!(await s.Do([Do("click", button)])).Failed && done() == i && asked == n + i - 6, $"{i}");
+        }
+        meanwhile = () => { };
         // The yes was asked for with the menu's name alone, and the step says it in another way: Allow itself is no reason to look again.
         Expect((await s.AskUser("Delete it?", null, Do("menu", text: "File > Delete"))).Yes == true);
         Expect(!(await s.Do([Do("menu", text: "File > Delete")])).Failed && t.App.Calls[^1] == "press delete");
@@ -433,6 +478,69 @@ public sealed class AppTests : Checks
         t.Elsewhere = null;
         t.App["title"].Value = "Shopping";
         Expect((await make()).Text.Contains("the user has used the mouse or the keyboard") && !(await make()).Failed);
+        await s.Close();
+    });
+    /// <summary>They click a note while another app is in front, and a step comes before this one is there. The click counts all the same.</summary>
+    [Fact] public void AStepForgetsNoClickThatBringsThemHere() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => new PretendApp(p, new()).WithMenus() };
+        var s = t.Session("make new files in Notepad");
+        await s.Open("Notepad");
+        void at(bool isHere) => t.Elsewhere = isHere ? null : 1;
+        at(false);
+        t.Front.Pressed();
+        var before = t.Front.Touches;
+        Expect(!(await s.Do([Do("menu", text: "File > New")])).Failed && t.Front.Touches == before);
+        at(true);
+        t.Front.Arrived();
+        Expect(t.Front.Touches == before + 1, "the step has taken the click away");
+        // They type in another app, and a step that needs the keyboard brings this one to the front. That is us, and not they.
+        at(false);
+        t.Front.Pressed();
+        t.App.Pass.Brings();
+        at(true);
+        t.Front.Arrived();
+        Expect(t.Front.Touches == before + 1, "that was the step");
+        // Once they have pressed something there again, it is they.
+        at(false);
+        t.Front.Pressed();
+        at(true);
+        t.Front.Arrived();
+        Expect(t.Front.Touches == before + 2);
+        await s.Close();
+    });
+    /// <summary>A window with thousands of parts: what is on show is read, what has the keyboard first, and it says that this isn't all.</summary>
+    [Fact] public void AHugeWindowIsReadTheWayTheySeeIt() => Loop.Run(async () =>
+    {
+        Thing line(int i, double y, double height = 20) => new($"line {i}", Node.Text, $"line {i}") { Rect = new(0, y, height > 0 ? 400 : 0, height) };
+        var list = new Thing("list", Node.List) { Rect = new(0, 0, 400, 600) };
+        var t = new Stand { Makes = p => new PretendApp(p, new()) { Keyboard = "search", Windows = { [0] = new("window", Node.Window, "Big", list, new("side", Node.Group, "", new Thing("search", Node.Edit, "Search") { Value = "", Rect = new(410, 10, 200, 20) }) { Rect = new(400, 0, 400, 600) }) { Rect = new(0, 0, 800, 600) } } } };
+        var s = t.Session("look for line 510 in Notepad");
+        async Task<string> read(IEnumerable<Thing> some) { list.Inside = [.. some]; return (await s.Open("Notepad")).Text; }
+        bool has(string v, int i) => v.Split('\n').Any(l => l.TrimEnd().EndsWith($"line {i}"));
+        var all = Enumerable.Range(100, 1000);
+        var v = await read(all.Select(i => line(i, (i - 500) * 20)));
+        Expect(has(v, 510) && has(v, 529) && !has(v, 499) && !has(v, 531) && v.Contains("more than can be read at once"), v.Cut(1500));
+        Expect(v.IndexOf("Search") is >= 0 and var field && field < v.IndexOf("line 510"));
+        // A long chat that is scrolled to its end, or grows upwards.
+        foreach (var isUp in new[] { false, true })
+        {
+            v = await read(all.Select(i => line(i, (isUp ? 1090 - i : i - 1080) * 20)));
+            Expect((isUp ? new[] { 1062, 1090 } : [1080, 1099]).All(i => has(v, i)) && !has(v, 500), $"{isUp} {v.Cut(900)}");
+        }
+        // Rows without a size among them: a day between two messages, or what isn't loaded yet.
+        v = await read(all.Select(i => i % 7 == 0 || i is >= 500 and < 508 ? line(i, 0, 0) : line(i, (i - 510) * 20)));
+        Expect(has(v, 510) && has(v, 529) && !has(v, 480) && !has(v, 545), v.Cut(900));
+        // None has a size, and each is made of several pieces: the newest is there.
+        Thing row(int i, int pieces, string what) => new($"row {i}", Node.Group, "", [.. Enumerable.Range(0, pieces).Select(k => new Thing($"row {i} {k}", Node.Text, $"row {i} {what} {k}") { Rect = new(0, 0, 400, 20) })]) { Rect = new(0, 0, 0, 0) };
+        v = await read(all.Select(i => row(i, 3, "part")));
+        Expect(v.Contains("row 1099 part 0"), v[^Math.Min(v.Length, 900)..]);
+        // The first, the middle and the last are small, and all the others large.
+        v = await read(all.Select(i => i is 100 or 600 or 1099 ? row(i, 3, "part") : row(i, 12, "piece")));
+        Expect(v.Contains("row 1099 part 0") && v.Contains("row 1098 piece 11"), v[^Math.Min(v.Length, 900)..]);
+        // Only what is in sight is loaded, somewhere in the middle.
+        v = await read(all.Select(i => i is >= 700 and < 730 ? line(i, (i - 700) * 20) : new Thing($"row {i}", Node.Group) { Rect = new(0, 0, 0, 0) }));
+        Expect(has(v, 700) && has(v, 729), v.Cut(900));
         await s.Close();
     });
 

@@ -58,11 +58,11 @@ internal static class CardView
         var mark = isAsk ? Look.Icon(Look.Sign.Needs, 15, Look.Amber) : c.Kind == CardKind.Good ? Look.Icon(Look.Sign.Check, 14, Look.Green) : Look.Icon(Look.Sign.Cross, 13, Look.Grey);
         // Who asks, and for what, is never cut off.
         var title = Look.Label(isAsk ? c.Title : c.Kind == CardKind.Good ? "Done" : "It didn’t work", 13, FontWeights.SemiBold, isAsk ? Look.Amber : Look.Text, isAsk ? 0 : 1);
-        title.Margin = new(8, 0, 0, 0);
-        DockPanel.SetDock(mark, Dock.Left);
-        mark.VerticalAlignment = VerticalAlignment.Top;
-        mark.Margin = new(0, 2, 0, 0);
-        var head = new DockPanel { MinHeight = 24, Children = { mark } };
+        title.Margin = new(8, isAsk ? 3 : 0, 0, isAsk ? 2 : 0);
+        // Beside the first line of the title, however many there are.
+        var first = new Border { Height = isAsk ? 24 : 26, VerticalAlignment = VerticalAlignment.Top, Child = mark };
+        DockPanel.SetDock(first, Dock.Left);
+        var head = new DockPanel { MinHeight = first.Height, Children = { first } };
         head.Children.Add(Look.Between(title, 12, [isAsk && c.Title.Length < 45 ? Look.Label("Waits for your answer", 13, FontWeights.Medium, Look.Grey) : null, .. c.Buttons.Where(b => b.Tag.Tap == Tap.Dismiss).Select(b => Button(b, press))]));
         var picture = c.Picture is { } d ? Picture(d) : null;
         var w = inside - (picture == null ? 0 : 178 + 24);

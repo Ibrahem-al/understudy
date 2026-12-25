@@ -44,7 +44,4 @@ public static class Named
         var brief = Rx.Replace(title, @"^(Google|Microsoft|Adobe|Apple|Autodesk|Mozilla) |(\.us| \((Beta|new|classic|x64|64-bit)\))$", "");
         return [title, brief, Rx.Replace(brief, @" 20\d\d$", "")];
     }
-
-    /// <summary>What the user calls some places, from settings.json: { "names": { "example.edu": ["schoolweb"] } }. Only names, they allow nothing by themselves.</summary>
-    public static IReadOnlyDictionary<string, string[]> Own { get; set; } = new Dictionary<string, string[]>();
 }

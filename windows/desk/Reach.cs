@@ -22,6 +22,15 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
     protected static IUIAutomationElement E(Node n) => (IUIAutomationElement)n.Handle!;
     internal static T? Has<T>(IUIAutomationElement e, P id) where T : class { try { return e.GetCurrentPattern(id) as T; } catch (COMException) { return null; } }
 
+    /// <summary>Presses a button. One that also opens a list, like the way back in Firefox, only says so in the older way.</summary>
+    internal static bool Run(IUIAutomationElement e)
+    {
+        if (Has<IUIAutomationInvokePattern>(e, P.UIA_InvokePatternId) is { } p) { p.Invoke(); return true; }
+        if (Has<IUIAutomationLegacyIAccessiblePattern>(e, P.UIA_LegacyIAccessiblePatternId) is not { } old || string.IsNullOrEmpty(old.CurrentDefaultAction.ToString())) return false;
+        old.DoDefaultAction();
+        return true;
+    }
+
     // MARK: Without the cursor
 
     /// <summary>Asks right before whether it may, and does it. What takes longer has been pressed all the same: a button often answers only when the dialog is closed that it has opened.</summary>
@@ -136,6 +145,12 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
     // MARK: With the user's cursor and keyboard
 
     public abstract Task<bool> ComeForward();
+    /// <summary>Brings a window to the front for a step, and leaves a note that it wasn't the user.</summary>
+    protected async Task<bool> Bring(HWND h)
+    {
+        if (Win.Root(Win.Front) != Win.Root(h)) pass.Brings();
+        return await Win.ComeForward(h);
+    }
     private void Check()
     {
         if (pass.Refusal is { } no) throw new Failure(no);

@@ -31,6 +31,7 @@ internal sealed class MainWindow : Window
     public MainWindow()
     {
         (Title, Width, Height, MinWidth, MinHeight, WindowStartupLocation, UseLayoutRounding) = (Home.Name, 1000, 680, 700, 440, WindowStartupLocation.CenterScreen, true);
+        Icon = Look.Mark;
         var nav = new StackPanel { Margin = new(10, 14, 10, 10) };
         foreach (var (s, title, sign) in sections)
         {
@@ -143,7 +144,7 @@ internal sealed class PageRow : Border
     {
         (Id, this.press) = (id, press);
         var words = Look.Column(2, title, text);
-        words.VerticalAlignment = VerticalAlignment.Center;
+        (words.VerticalAlignment, words.Margin) = (VerticalAlignment.Center, new(0, 11, 0, 12));
         line = Look.Between(words, 14, acts);
         DockPanel.SetDock(mark, Dock.Left);
         line.Children.Insert(0, mark);
@@ -225,7 +226,7 @@ internal sealed class PageRow : Border
             var b = new Knob(a.Title, Kind.Bare, () => { list.IsOpen = false; press(a, ""); }) { Gives = a.Gives, HorizontalContentAlignment = HorizontalAlignment.Left, Content = Look.Row(6, tick, Look.Label(a.Title, 14)), Padding = new(8, 0, 14, 1) };
             all.Children.Add(b.Named(i == now ? $"{a.Title}, chosen" : a.Title));
         }
-        list = new Popup { Placement = PlacementMode.Bottom, PlacementTarget = k, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 4, Child = new Border { Background = Look.Ground, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(9), Padding = new(5), Margin = new(0, 0, 12, 12), Child = all, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0.18 } } };
+        list = new Popup { Placement = PlacementMode.Custom, CustomPopupPlacementCallback = (size, target, _) => [new(new(target.Width - size.Width + 12, target.Height + 4), PopupPrimaryAxis.Horizontal)], PlacementTarget = k, StaysOpen = false, AllowsTransparency = true, Child = new Border { Background = Look.Ground, BorderBrush = Look.Line, BorderThickness = new(1), CornerRadius = new(9), Padding = new(5), Margin = new(0, 0, 12, 12), Child = all, Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Direction = 270, Opacity = 0.18 } } };
         list.Opened += (_, _) => (all.Children[Math.Max(now ?? 0, 0)] as Knob)?.Focus();
         list.Closed += (_, _) => { if (all.IsKeyboardFocusWithin || Keyboard.FocusedElement is null) k.Focus(); };
         all.PreviewKeyDown += (_, e) =>

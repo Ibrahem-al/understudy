@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Understudy;
 
 public enum Mark { None, Working, Asking, Waiting, Paused, Good, Bad }
-public enum Do { Card, Pause, GoOn, First, Again, Agents, Away, Screen, Shortcut, AtLogin, Key, KeyPage, Day, Month, Connect, Everything, Look }
+public enum Do { Card, Pause, GoOn, First, Again, Agents, Away, Screen, Shortcut, AtLogin, Key, CheckKey, KeyPage, Day, Month, Connect, Everything, Look }
 /// <summary>A button in the window.</summary>
 public sealed record PageAct(string Title, Do Do, int Id = 0, string Text = "", Tag? Tag = null)
 {
@@ -62,8 +62,8 @@ public static class Pages
             .Select(b => new Row($"agent {b.Session}", $"{b.Who} is using a hidden window", Mark: Mark.Working) { Acts = [PageAct.Of("Stop", Tap.StopAgent, text: b.Session)] }).ToList();
         var old = desk.Jobs.Where(j => j.IsOver && !j.IsUnnamed).TakeLast(40).Reverse().ToList();
         bool isToday(Job j) => (j.Ended ?? j.Created).ToLocalTime().Date == DateTime.Now.Date;
-        var asks = e.Cards([]).Where(c => c.Kind == CardKind.Ask).ToList();
-        var n = desk.Questions.Count;
+        var asks = desk.Asking.Select(e.Ask).ToList();
+        var n = asks.Count;
         return new(n switch { 0 => lines.Count + others.Count == 0 ? "Nothing is going on" : "Nothing needs you", 1 => "One thing needs you", _ => $"{n} things need you" })
         {
             Act = lines.Count + others.Count > 1 ? PageAct.Of("Stop all", Tap.StopAll) : null, Asks = asks,
@@ -84,7 +84,7 @@ public static class Pages
         string answer = j.Answer.Trim(), first = First(answer), who = j.ByUser ? "" : $"{j.From}: ";
         List<PageAct> more = [PageAct.Of("Copy", Tap.Copy, j.Id)];
         if (j.ByUser) more.Add(new("Do it again", Do.Again, j.Id));
-        return new($"task {j.Id}", First(j.Title), who + j.State switch { JobState.Stopped => "Stopped.", JobState.Failed => $"Didn’t work. {first}".Trim(), _ => first == "" ? "Done." : first }, j.State == JobState.Done ? Mark.Good : Mark.Bad)
+        return new($"task {j.Id}", First(j.Title), who + j.State switch { JobState.Stopped => "Stopped.", JobState.Failed => first.StartsWith("It didn") ? first : $"Didn’t work. {first}".Trim(), _ => first == "" ? "Done." : first }, j.State == JobState.Done ? Mark.Good : Mark.Bad)
         {
             Acts = Session.ShownPage(j.Page) != null ? [PageAct.Of(j.Opened ? "Open again" : "Open page", Tap.Page, j.Id)] : [],
             Whole = answer == "" ? "" : who + answer, MoreActs = answer == "" ? [] : more,
@@ -124,7 +124,7 @@ public static class Pages
     /// <summary>The command that tells an agent about this app.</summary>
     public static string Connect(string agent, string command) => $"{agent} mcp add {(agent == "claude" ? "--scope user " : "")}understudy -- {command} mcp";
 
-    public static readonly int[] Days = [2, 5, 10, 20, 50], Months = [20, 50, 100, 150, 300, 500];
+    public static readonly int[] Days = [2, 5, 10, 20, 50], Months = [20, 50, 100, 150, 300];
     public static Page Options(this Engine e, Ready r)
     {
         var s = e.Settings;
@@ -138,7 +138,7 @@ public static class Pages
         {
             Parts =
             [
-                new("Claude", [KeyRow(r)]),
+                new("Claude", [e.KeyRow(r)]),
                 new("How you call it", [new("key", "Shortcut", r.Shortcut ? "Opens the box, wherever you are." : "Another app has this shortcut. Choose another one.") { List = (Shortcuts.Shown(s.Shortcut), [.. Shortcuts.Choices.Select(k => new PageAct(Shortcuts.Shown(k), Do.Shortcut, Text: k))], Array.IndexOf(Shortcuts.Choices, s.Shortcut) is >= 0 and var i ? i : null) }]),
                 new("This PC", [new("login", "Open when you sign in", "It waits out of sight and uses next to no power.") { Choice = [new("On", Do.AtLogin, 1), new("Off", Do.AtLogin)], Chosen = r.AtLogin ? 0 : 1 }]),
                 new("What it costs",
@@ -150,9 +150,18 @@ public static class Pages
             ],
         };
     }
-    private static Row KeyRow(Ready r) => r.HasKey
-        ? new("claude", "Anthropic API key", "It’s in the Windows Credential Manager, and only goes to Anthropic.", Mark.Good) { Acts = [new("Remove", Do.Key)] }
-        : new("claude", "Anthropic API key", "Claude works out your own tasks with it. It’s kept in the Windows Credential Manager.", Mark.Asking) { Secret = new("Save", Do.Key, 1) { Gives = true }, Acts = [new("Get one", Do.KeyPage)] };
+    private static Row KeyRow(this Engine e, Ready r)
+    {
+        const string title = "Anthropic API key";
+        if (!r.HasKey) return new("claude", title, e.KeyProblem != "" ? e.KeyProblem : "Without one only sites and apps open by name. You make it at platform.claude.com.", Mark.Asking) { Secret = new("Save", Do.Key, 1) { Gives = true }, Acts = [new("Make one", Do.KeyPage)] };
+        var text = e.KeyWorks switch
+        {
+            true => "In the Windows Credential Manager, and Anthropic accepts it.",
+            false => "Anthropic doesn’t accept this key. Remove it and paste another one.",
+            null => e.KeyProblem != "" ? e.KeyProblem : "In the Windows Credential Manager. Your tasks are paid with it.",
+        };
+        return new("claude", title, text, e.KeyWorks == false ? Mark.Bad : Mark.Good) { Acts = [new("Check", Do.CheckKey), new("Remove", Do.Key)] };
+    }
 
     /// <summary>What has to be there, and what to do when it isn't.</summary>
     public static Page Check(this Engine e, Ready r)
@@ -160,7 +169,7 @@ public static class Pages
         static Row row(string id, bool isFine, string title, string text, params PageAct[] acts) => new(id, title, text, isFine ? Mark.Good : Mark.Asking) { Acts = isFine ? [] : acts };
         List<Row> all =
         [
-            KeyRow(r) is var k && r.HasKey ? k with { Acts = [], Text = "It’s there. Without it, only agents and simple commands work." } : k with { Text = "Claude works out your own tasks with it. Without it, only agents and simple commands work." },
+            e.KeyRow(r),
             row("shortcut", r.Shortcut, r.Shortcut ? $"{Shortcuts.Shown(e.Settings.Shortcut)} opens the box" : $"{Shortcuts.Shown(e.Settings.Shortcut)} belongs to another app", r.Shortcut ? "Type what you want and press Enter." : "Choose another shortcut in Settings. The sign beside the clock opens the box too.", new PageAct("Settings", Do.Look, Text: "settings")),
             row("browser", r.IsBrowserFine, r.IsBrowserFine ? $"Your tasks use {r.Browser}" : $"Your tasks use Microsoft Edge, not {r.Browser}", r.IsBrowserFine ? "Your own one, where you’re signed in." : "Only Edge, Chrome and Firefox can be used. To change it, choose one of them as your browser in Windows."),
             row("pages", r.HasPages, "Web pages out of sight", r.HasPages ? "Agents’ pages, and yours “in the background”. They’re signed in nowhere." : "The WebView2 Runtime from Microsoft is missing. Run windows\\setup.ps1 again."),

@@ -24,7 +24,7 @@ internal sealed class PretendPlatform : IPlatform, IHands, IKnobs
     public bool IsListening { get; private set; }
     public void Listen(bool isOn) => IsListening = isOn;
     public Action Touched { get; set; } = () => { };
-    public Action Pressed { get; set; } = () => { };
+    public Action<bool> Pressed { get; set; } = _ => { };
     public Action Ended { get; set; } = () => { };
     public Action Arrived { get; set; } = () => { };
     public double SincePressed { get; set; } = 100;

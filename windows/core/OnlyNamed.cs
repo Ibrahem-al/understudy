@@ -39,7 +39,7 @@ public sealed record OnlyNamed(Uri? Page = null, string? App = null)
         // A name, and nothing that could be a wish for more or be about what is there already.
         if (!Rx.Is(w.Name, @"^[\p{L}\p{N}&+'.-]+( [\p{L}\p{N}&+'.-]+){0,3}\z")) return null;
         var key = Plain(w.Name);
-        var site = w.Kind == Kind.App || !sites.TryGetValue(key, out var known) ? null : Links.Shown("https://" + known);
+        var site = w.Kind == Kind.App || (sites.GetValueOrDefault(key) ?? Meant.Place(key)) is not { } known ? null : Links.Shown("https://" + known);
         if (site == null && Words.IsNoName(w.Name)) return null;
         // What they have meant by it before goes first. When that went wrong the last time, the model has another look. "My mail" can be another one than "Mail".
         if ((before ?? []).LastOrDefault(j => j is { ByUser: true, IsOver: true, Added.Count: 0 } && Read(j.Goal) is { } o && Plain(o.Name) == key && o.Kind == w.Kind && o.IsMine == w.IsMine && o.IsBare == w.IsBare) is { } j)
@@ -49,12 +49,12 @@ public sealed record OnlyNamed(Uri? Page = null, string? App = null)
             return j.Log.LastOrDefault(l => l.StartsWith("app show \"")) is { } l ? new(App: l[10..^1]) : null;
         }
         // Where there is an app and a site of that name, nobody can tell which one they mean.
-        var own = w.Kind == Kind.Site || everyday.Contains(key) ? null : (app ?? (n => Rules.Apps.Find(n)?.Path))(w.Name);
+        var own = w.Kind == Kind.Site || w.Kind != Kind.App && everyday.Contains(key) ? null : (app ?? (n => Rules.Apps.Find(n)?.Path))(w.Name);
         // "Show me the numbers", "open my photos", "open the preview" are rarely about the app of that name.
         if (own != null && w.Kind != Kind.App && !w.IsBare) return null;
         return site != null && own == null ? new(site) : site == null && own != null ? new(App: w.Name) : null;
     }
-    private static string Plain(string s) => string.Concat(Letters.Runs(Letters.WithoutAccents(s.ToLowerInvariant()), "+"));
+    internal static string Plain(string s) => string.Concat(Letters.Runs(Letters.WithoutAccents(s.ToLowerInvariant()), "+"));
 
     /// <summary>The usual ends of an address. "Notes.txt" and "main.rs" are files.</summary>
     private static readonly HashSet<string> ends = Words.Set("com org net edu gov io ai co dev tv me us uk ca de fr es it nl ch at eu au nz in jp kr br mx se no dk fi pl ie be info fm gg so");

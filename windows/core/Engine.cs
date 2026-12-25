@@ -5,9 +5,10 @@ public interface IHands
 {
     /// <summary>Listens only while somebody needs it.</summary>
     void Listen(bool isOn);
-    /// <summary>They moved the mouse or pressed something, within that moment. A click, a scroll or a key comes as <see cref="Pressed"/> first. <see cref="Ended"/>: Esc twice.</summary>
+    /// <summary>They moved the mouse or pressed something, within that moment. A click, a scroll or a key comes as <see cref="Pressed"/> first, which says whether it was in a window
+    /// of this app or its shortcut. <see cref="Ended"/>: Esc twice.</summary>
     Action Touched { set; }
-    Action Pressed { set; }
+    Action<bool> Pressed { set; }
     Action Ended { set; }
     /// <summary>Another program has come to the front.</summary>
     Action Arrived { set; }
@@ -49,7 +50,7 @@ public sealed class Engine
     public Settings Settings
     {
         get => settings;
-        set { if (settings == value) return; settings = value; value.Save(settingsFile); Purse.Limit(value.MonthLimit, value.DayLimit); Named.Own = value.Names; }
+        set { if (settings == value) return; settings = value; value.Save(settingsFile); Purse.Limit(value.MonthLimit, value.DayLimit); Meant.Add(value.Names); }
     }
     public Purse Purse { get; }
     public Desk Desk { get; }
@@ -71,7 +72,7 @@ public sealed class Engine
         string file(string n) => System.IO.Path.Combine(folder, n);
         settingsFile = file("settings.json");
         settings = Settings.Load(settingsFile);
-        Named.Own = settings.Names;
+        Meant.Add(settings.Names);
         Purse = new Purse(file("spending.json"), settings.MonthLimit, settings.DayLimit);
         Desk = new Desk(file("tasks.json"), Work, away: () => pc.Hands.Away, locked: () => pc.IsLocked);
         Scene = new Scene(Desk);
@@ -96,7 +97,7 @@ public sealed class Engine
         // A task of the user's goes before an agent's turn at the screen, which goes on afterwards.
         Desk.TurnMoved = isAside => { if (isAside) Commands.Pause(true); else GoOn(); };
         pc.Hands.Touched = Touched;
-        pc.Hands.Pressed = () => { foreach (var f in fronts.Values) f.Pressed(); };
+        pc.Hands.Pressed = isOurs => { foreach (var f in fronts.Values) f.Pressed(isOurs); };
         pc.Hands.Arrived = () => { foreach (var f in fronts.Values) f.Arrived(); };
         pc.Hands.Ended = () =>
         {
@@ -161,8 +162,32 @@ public sealed class Engine
     public void GetReady() { try { Connect().Warm(); } catch (Failure) { } pc.GetReady(); }
     /// <summary>The key is read once, when the first task comes.</summary>
     private Claude Connect() => claude ??= connect(pc.Key(), Purse);
-    /// <summary>The user has given another key.</summary>
-    public void KeyChanged() => claude = null;
+    /// <summary>Whether Anthropic has taken the key that is saved, and null as long as nobody has asked.</summary>
+    public bool? KeyWorks { get; private set; }
+    /// <summary>What the user has to know about their key: why it wasn't saved, or why nobody can say whether it works.</summary>
+    public string KeyProblem { get; private set; } = "";
+    private const string unreachable = "Anthropic can’t be reached right now.";
+    /// <summary>What was pasted as a key goes to the place where Windows keeps it, unless Anthropic says no to it. Without internet it is saved all the same, and the first task shows it.</summary>
+    /// <param name="save">Says whether it could be saved.</param>
+    /// <returns>The key, once it is saved.</returns>
+    public async Task<string?> TakeKey(string pasted, Func<string, bool> save)
+    {
+        if (Claude.Cleaned(pasted) is not { } key) { KeyProblem = "That doesn’t look like a key of Anthropic’s. It begins with sk-ant- and has no spaces in it."; return null; }
+        bool? works = null;
+        try { works = await connect(key, Purse).IsAccepted(); } catch (Exception e) when (e is Failure or HttpRequestException or OperationCanceledException) { }
+        if (works == false) { KeyProblem = "Anthropic doesn’t accept this key. Copy it once more, or make a new one."; return null; }
+        if (!save(key)) { KeyProblem = "Windows couldn’t save the key. Try it once more."; return null; }
+        (claude, KeyWorks, KeyProblem) = (null, works, "");
+        return key;
+    }
+    /// <summary>The user has taken their key away.</summary>
+    public void ForgetKey() => (claude, KeyWorks, KeyProblem) = (null, null, "");
+    /// <summary>Whether Anthropic takes the key that is saved. It costs nothing.</summary>
+    public async Task CheckKey()
+    {
+        try { (KeyWorks, KeyProblem) = (await Connect().IsAccepted(), ""); }
+        catch (Exception e) when (e is Failure or HttpRequestException or OperationCanceledException) { (KeyWorks, KeyProblem) = (null, e is Failure ? e.Message : unreachable); }
+    }
     /// <summary>What else they have asked for lately, so that a misspelled name is still understood.</summary>
     private List<string> Earlier(Job j)
     {
@@ -215,7 +240,7 @@ public sealed class Engine
             {
                 Desk.InFront(j.Id);
                 await Desk.TakeHands(j.Id, stop: stop);
-                Desk.Doing(j.Id, q.What switch { Words.Quick.CloseAll or Words.Quick.CloseTab => "closing tabs", Words.Quick.NextTab or Words.Quick.PreviousTab => "switching to a tab", _ => "opening Settings" });
+                Desk.Doing(j.Id, q.What switch { Words.Quick.CloseAll or Words.Quick.CloseOthers or Words.Quick.CloseTab => "closing tabs", Words.Quick.NextTab or Words.Quick.PreviousTab => "switching to a tab", _ => "opening Settings" });
             });
             if (text == Player.Nothing) return null;
             await Scene.Ended(j.Id);
@@ -439,7 +464,8 @@ public sealed class Engine
         }
     }
 
-    private Card Ask(Question q)
+    /// <summary>A question the way it is asked, in the pill and in the window.</summary>
+    public Card Ask(Question q)
     {
         var mine = q.Job is { } i && Desk.Job(i)?.ByUser == true;
         CardButton no(string title = "Don’t allow") => new(title, new(Tap.No, q.Id));
@@ -462,7 +488,7 @@ public sealed class Engine
     public List<Card> Cards(IReadOnlyList<int> unread)
     {
         List<Card> all = [];
-        if (Desk.Question is { } q) all.Add(Ask(q));
+        all.AddRange(Desk.Shown.Select(Ask));
         if (Desk.Turn is { } t)
         {
             if (!Desk.IsTurnAside) all.Add(t.IsPaused ? new(CardKind.Screen, "Paused, the PC is yours", $"{t.Who} waits") { Buttons = [new("Go on", new(Tap.GoOn)), new("Stop", new(Tap.TakeBack))] }

@@ -47,7 +47,7 @@ $slow = Start-ThreadJob {
 $private = @{ msedge = '--inprivate'; chrome = '--incognito'; firefox = '-private-window' }
 $browsers = @{
     msedge  = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", @('--no-first-run', '--new-window'))
-    chrome  = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", @('--no-first-run', '--no-default-browser-check', '--new-window'))
+    chrome  = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", @('--no-first-run', '--no-default-browser-check', '--hide-crash-restore-bubble', '--new-window'))
     firefox = @("$env:ProgramFiles\Mozilla Firefox\firefox.exe", @('-new-window'))
 }
 foreach ($n in $browsers.Keys) {

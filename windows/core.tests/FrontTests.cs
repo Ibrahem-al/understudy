@@ -584,6 +584,37 @@ public sealed class TabTests : BrowserTests
         // Whether a tab is open is told only about words of theirs.
         Expect((await f.Tabs("show", "show me the news", "chase")).Text.Contains("hasn't said"));
     });
+    [Fact] public void AllButSome() => Loop.Run(async () =>
+    {
+        Many();
+        List<string> asked = [];
+        var f = Of(sure: (q, _) => { asked.Add(q); return Task.FromResult(false); });
+        // One of the names may have been heard wrong. Then nothing closes.
+        var r = await f.Tabs("close_others", "close all tabs except youtube and githup", "youtube");
+        Expect(r.Failed && r.Text.Contains("nothing was closed") && browser.All.Count == 6 && asked.Count == 0, r.Text);
+        Expect((await f.Tabs("close_others", "clean up and close what I don't need for YouTube", "youtube")).Text == "I closed nothing." && asked.SequenceEqual(["Close 4 tabs and keep “youtube”?"]), "not said plainly");
+        Expect((await f.Tabs("close_others", "show me youtube")).Failed && asked.Count == 1);
+        // The model gives other words than the user. Theirs count.
+        r = await f.Tabs("close_others", "close all tabs except youtube and paper", "paper");
+        Expect(r.Text.StartsWith("Closed 3 tabs.") && browser.All.All(p => p.Address.Contains("youtube") || p.Address.Contains("paper")) && asked.Count == 1, r.Text);
+        // The one in front, and only in its window.
+        browser.Add("https://other.example/start", 9);
+        browser.Windows.Remove(9);
+        browser.Windows.Add(9);
+        Show(1);
+        var (id, one) = browser.All.Where(p => p.Window == 7).Select(p => (p.Id, p.Address)).ElementAt(1);
+        // One of them closes while this waits for its turn. The one in front stays, whatever comes of it.
+        browser.Add("https://first.example/start", 7);
+        browser.Shown[7] = id;
+        await f.Quick(Words.Quick.CloseOthers, "close the other tabs", () => { browser.All.RemoveAt(0); return Task.CompletedTask; });
+        Expect(browser.All.Any(p => p.Address == one));
+        await f.Quick(Words.Quick.CloseOthers, "close the other tabs", () => Task.CompletedTask);
+        Expect(browser.All.Select(p => p.Address).SequenceEqual([one, "https://other.example/start"]), string.Join(' ', browser.All.Select(p => p.Address)));
+        Expect((await f.Quick(Words.Quick.CloseOthers, "close the other tabs", () => Task.CompletedTask)).Text == "No other tab is open here.");
+        var last = (await f.Tabs("close_others", "close all tabs except this one")).Text;
+        Expect(last == "Closed 1 tab. I kept the one in front of you.", last);
+        Expect(browser.All.Select(p => p.Address).SequenceEqual([one]) && asked.Count == 1);
+    });
     /// <summary>"Close this tab" means the one in front when it is said, also when it has to wait for its turn.</summary>
     [Fact] public void TheTabInFrontWhenTheySayIt() => Loop.Run(async () =>
     {
@@ -702,6 +733,32 @@ public sealed class TabTests : BrowserTests
         Expect(desk.Job(b.Id)?.State == JobState.Working && !desk.IsTurnAside && desk.TurnOf(t.Id)?.IsPaused == false);
         isOver = true;
         Expect((await desk.Wait(b.Id, 3))?.State == JobState.Done);
+        desk.StopAll();
+    });
+    /// <summary>What the user's own task needs comes before an agent's question, however old that one is.</summary>
+    [Fact] public void TheirOwnQuestionComesFirst() => Loop.Run(async () =>
+    {
+        var desk = new Desk(null, async (_, _, stop) => { await Task.Delay(30_000, stop); return new Finish(JobState.Done, ""); });
+        var mine = desk.Add("mine", "You", true).Id;
+        List<Task<bool>> all = [];
+        async Task ask(Asks k, string who, string text, int? job = null)
+        {
+            var n = desk.Questions.Count;
+            all.Add(desk.Ask(k, who, text, "", job));
+            await Eventually(text, () => desk.Questions.Count > n);
+        }
+        await ask(Asks.Approve, "Codex", "old");
+        Expect(desk.Question?.Text == "old");
+        await ask(Asks.Help, "Codex", "help");
+        await ask(Asks.YourTurn, "Understudy", "sign in", mine);
+        Expect(desk.Asking.Select(q => q.Text).SequenceEqual(["sign in", "old", "help"]) && desk.Shown.Select(q => q.Text).SequenceEqual(["sign in", "old"]), "signing in takes a while, so the next yes or no stands under it");
+        await ask(Asks.Approve, "Understudy", "send it", mine);
+        Expect(desk.Question?.Text == "send it" && desk.Shown.Count == 1);
+        desk.InFront(mine);
+        desk.AskForScreen("Codex", "screen", 1);
+        Expect(!desk.Asking.Any(q => q.Kind == Asks.Screen), "not while a task of theirs is in front");
+        foreach (var q in desk.Questions.ToList()) desk.Answer(q.Id, false);
+        foreach (var t in all) try { await t; } catch (Exception e) when (e is Failure or Withdrawn or Stopped or OperationCanceledException) { }
         desk.StopAll();
     });
     [Fact] public void AQuestionThatAnswersItself() => Loop.Run(async () =>

@@ -57,6 +57,29 @@ public sealed class PageTests : Checks
         Expect(!e.Press(The(e.Options(fine), "login").Choice[0]) && !e.Press(The(e.Options(fine), "key").List!.Value.Acts[0]));
         e.ShutDown();
     });
+    [Fact] public void TheKey() => Loop.Run(async () =>
+    {
+        var answer = 200;
+        var e = new Engine(pc, folder, (_, _) => new PretendClaude(new PretendClaude.Says(answer, "{}")).Client());
+        // One that can't be a key isn't saved, and neither is one that Anthropic doesn't take.
+        List<string> kept = [];
+        var key = "sk-" + "ant-" + new string('x', 24);
+        Expect(await e.TakeKey("hello", k => { kept.Add(k); return true; }) == null && The(e.Options(fine with { HasKey = false }), "claude").Text.StartsWith("That doesn’t look like"));
+        answer = 401;
+        Expect(await e.TakeKey(key, k => { kept.Add(k); return true; }) == null && The(e.Options(fine with { HasKey = false }), "claude").Text.StartsWith("Anthropic doesn’t accept") && kept.Count == 0);
+        await e.CheckKey();
+        Expect(The(e.Options(fine), "claude") is { Mark: Mark.Bad } && The(e.Check(fine), "claude").Mark == Mark.Bad);
+        // Nobody can say now, so it is saved all the same.
+        answer = 529;
+        Expect(await e.TakeKey(key, k => { kept.Add(k); return true; }) == key && e.KeyWorks == null && kept.SequenceEqual([key]));
+        await e.CheckKey();
+        Expect(The(e.Options(fine), "claude") is { Mark: Mark.Good } unsure && unsure.Text.Contains("529"));
+        answer = 200;
+        Expect(await e.TakeKey(" " + key + " ", _ => false) == null && await e.TakeKey(key, _ => true) == key && e.KeyWorks == true && The(e.Options(fine), "claude").Text.Contains("accepts"));
+        e.ForgetKey();
+        Expect(The(e.Options(fine with { HasKey = false }), "claude").Text.StartsWith("Without one"));
+        e.ShutDown();
+    });
     [Fact] public void WhatItNeeds() => Loop.Run(async () =>
     {
         await Task.Yield();

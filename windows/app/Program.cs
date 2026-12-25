@@ -225,7 +225,9 @@ internal sealed class Controller : IDisposable
             case Do.Card when a.Tag is { Tap: Tap.Copy } t: if (engine.Desk.Job(t.Id) is { } j) Copy(j.Answer); break;
             case Do.Shortcut: engine.Settings = engine.Settings with { Shortcut = a.Text }; SetShortcut(); break;
             case Do.AtLogin: Startup.Set(a.Id == 1); break;
-            case Do.Key: if (Vault.Write(a.Id == 1 ? typed : null)) engine.KeyChanged(); break;
+            case Do.Key when a.Id == 1: Key(typed).Go(); break;
+            case Do.Key: if (Vault.Write(null)) engine.ForgetKey(); break;
+            case Do.CheckKey: Check().Go(); break;
             case Do.KeyPage: pc.InBrowser(new("https://platform.claude.com/settings/keys")).Go(); break;
             case Do.Connect: Copy(Pages.Connect(a.Text, Facts.Command)); break;
             case Do.Look: window.Open(Section.Settings); break;
@@ -233,6 +235,12 @@ internal sealed class Controller : IDisposable
         }
         Soon();
     }
+    private async Task Key(string pasted)
+    {
+        if (await engine.TakeKey(pasted, k => Vault.Write(k)) is { } key) Quietly(() => { if (Clipboard.ContainsText() && Claude.Cleaned(Clipboard.GetText()) == key) Clipboard.Clear(); });
+        Soon();
+    }
+    private async Task Check() { await engine.CheckKey(); Soon(); }
     private static void Copy(string s) { try { Clipboard.SetText(s); } catch (System.Runtime.InteropServices.COMException) { } } // another program has it open
     private static void Quietly(Action a) { try { a(); } catch (Exception e) { Trouble.Write(e); } }
 

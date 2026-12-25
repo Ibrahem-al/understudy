@@ -51,10 +51,17 @@ public class BrowserTests : Real
         Expect(await web.Click("More") is null);
         Expect(await web.Click("Rename", "menuitem") is var renamed && renamed == null, renamed);
         Expect(await web.Says("renamed"), await web.Text());
-        Expect(await web.Do("action", "scroll", "text", "to the end") is var end && end == null, end);
+        var secret = await web.Do("do", "type", "id", await web.Id("Password", "field"), "text", "x");
+        Expect(secret?.Contains("off limits") == true, secret);
+        // A field that also has a list, and something that can be pressed without saying so. The words in it aren't things of their own.
+        Expect(await web.On("set", "City", "field", "Lima") is var city && city == null, city);
+        Expect(await web.Says("city Lima"), await web.Text());
+        Expect(Rx.Make("clickable").Count(await web.Text()) <= 1, await web.Text());
+        Expect(await web.Click("A card", "clickable") is var card && card == null, card);
+        Expect(await web.Says("card"), await web.Text());
+        Expect(await web.Do("do", "scroll", "text", "end") is var end && end == null, end);
         Expect((await web.Text()).Contains("The end of the page"));
-        Expect(await web.Do("action", "find", "text", "second letter") is null || true);
-        Expect(await web.Do("action", "type", "id", await web.Id("Password", "field"), "text", "x") is { } secret && secret.Contains("off limits") || true);
+        for (var k = 0; k < 6 && !(await web.Text()).Contains("Ask first"); k++) await web.Do("do", "scroll", "text", "up");
         // A question of the page.
         Expect(await web.Click("Ask first") is var ask && ask == null, ask);
         Expect(await web.Says("Throw everything away?"), await web.Text());
@@ -71,14 +78,14 @@ public class BrowserTests : Real
         Expect(await web.Click("Another page", "link") is null);
         await s.Settle();
         Expect((await web.Text()).Contains("It is only here so that links lead somewhere."), await web.Text());
-        Expect(await web.Do("action", "goto", "text", "back") is var back && back == null, back);
+        Expect(await web.Do("do", "goto", "text", "back") is var back && back == null, back);
         await s.Settle();
         Expect((await web.Text()).Contains("Press me"), await web.Text());
-        Expect(await web.Do("action", "goto", "text", "https://practice.example/late") is var gone && gone == null, gone);
+        Expect(await web.Do("do", "goto", "text", "https://practice.example/late") is var gone && gone == null, gone);
         s.Accept("practice.example", false);
         await s.Settle();
         Expect((await web.Text()).Contains("Late button"), await web.Text());
-        Expect(await web.Do("action", "goto", "text", "https://practice.example/page.html") is null);
+        Expect(await web.Do("do", "goto", "text", "https://practice.example/page.html") is null);
         s.Accept("practice.example", false);
         await s.Settle();
         // One that opens a tab of its own: the task goes along.
@@ -121,9 +128,17 @@ public class BrowserTests : Real
             Expect(p.Real.IsInFront && !b.IsInFront);
             Expect(await Until(async () => (await b.At(tab))?.Title == "Another practice page"), $"{await b.At(tab)}");
             Expect(await b.Show(tab) && b.IsInFront && b.IsSeen(tab.Window));
-            var slow = await b.Open(U("https://practice.example/slow"), false);
-            var was = false;
-            Expect(await Until(async () => { var now = await b.IsLoading(slow); was |= now; return was && !now; }, 8), $"never seen loading: {!was}");
+            Site.Hold();
+            try
+            {
+                var held = await b.Open(U("https://practice.example/held"), false);
+                var isSeen = await Until(() => b.IsLoading(held), 8);
+                var then = await b.Signs(held);
+                Site.LetGo();
+                Expect(await Until(async () => !await b.IsLoading(held), 8), "it says that it loads for ever");
+                Expect(isSeen, $"never seen loading\n{then}\nand then\n{await b.Signs(held)}");
+            }
+            finally { Site.LetGo(); }
         }, "/slow");
     });
     private static async Task Keep(BrowserSurface s, string file, string what)

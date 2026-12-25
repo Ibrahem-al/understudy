@@ -140,7 +140,7 @@ public sealed class Hands : IHands, IDisposable
 {
     private readonly SynchronizationContext home;
     public Action Touched { private get; set; } = () => { };
-    public Action Pressed { private get; set; } = () => { };
+    public Action<bool> Pressed { private get; set; } = _ => { };
     public Action Ended { private get; set; } = () => { };
     public Action Arrived { private get; set; } = () => { };
     private sealed class Ear { public uint Thread; public bool IsOver; }
@@ -170,11 +170,11 @@ public sealed class Hands : IHands, IDisposable
         (int X, int Y)? at = null;
         HashSet<uint> down = [];
         double told = 0;
-        void hear(Hand.Kind k, double distance = 0)
+        void hear(Hand.Kind k, double distance = 0, bool isOurs = false)
         {
             var now = Awake.Now;
             used = now;
-            if (k != Hand.Kind.Move) { pressed = now; home.Post(_ => Pressed(), null); }
+            if (k != Hand.Kind.Move) { pressed = now; home.Post(_ => Pressed(isOurs), null); }
             switch (hand.Hear(k, now, distance))
             {
                 case Hand.Verdict.Touched: if (k != Hand.Kind.Move || now - told > 0.05) { told = now; home.Post(_ => Touched(), null); } break;
@@ -192,7 +192,7 @@ public sealed class Hands : IHands, IDisposable
                 if ((m.flags & 1) == 0) // not LLMHF_INJECTED
                 {
                     if ((uint)w.Value == PInvoke.WM_MOUSEMOVE) { if (was is { } o) hear(Hand.Kind.Move, Math.Sqrt(Math.Pow(m.pt.X - o.X, 2) + Math.Pow(m.pt.Y - o.Y, 2))); }
-                    else if ((uint)w.Value is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN or PInvoke.WM_XBUTTONDOWN or PInvoke.WM_MOUSEWHEEL or PInvoke.WM_MOUSEHWHEEL) hear(Hand.Kind.Press);
+                    else if ((uint)w.Value is PInvoke.WM_LBUTTONDOWN or PInvoke.WM_RBUTTONDOWN or PInvoke.WM_MBUTTONDOWN or PInvoke.WM_XBUTTONDOWN or PInvoke.WM_MOUSEWHEEL or PInvoke.WM_MOUSEHWHEEL) hear(Hand.Kind.Press, isOurs: Win.Pid(PInvoke.WindowFromPoint(m.pt)) == Win.Us);
                 }
             }
             return PInvoke.CallNextHookEx(default(HHOOK), code, w, l);
@@ -206,7 +206,7 @@ public sealed class Hands : IHands, IDisposable
                 {
                     if ((uint)w.Value is PInvoke.WM_KEYUP or PInvoke.WM_SYSKEYUP) down.Remove(k.vkCode);
                     // A key that is held comes again and again, and that isn't pressing it twice.
-                    else if (down.Add(k.vkCode)) hear(k.vkCode == (uint)Vk.VK_ESCAPE ? Hand.Kind.Escape : Hand.Kind.Press);
+                    else if (down.Add(k.vkCode)) hear(k.vkCode == (uint)Vk.VK_ESCAPE ? Hand.Kind.Escape : Hand.Kind.Press, isOurs: Win.Pid(Win.Front) == Win.Us);
                     else used = pressed = Awake.Now;
                 }
             }

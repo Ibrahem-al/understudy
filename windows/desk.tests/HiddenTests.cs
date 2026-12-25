@@ -64,7 +64,7 @@ public class HiddenTests : Real
             Expect(await web.Click("Another page", "link") is null);
             await p.Settle();
             Expect((await web.Text()).Contains("It is only here so that links lead somewhere."), await web.Text());
-            Expect(await web.Do("action", "goto", "text", "back") is null);
+            Expect(await web.Do("do", "goto", "text", "back") is null);
             await p.Settle();
             Expect((await web.Text()).Contains("Press me"), await web.Text());
             // Nobody has noticed anything.
@@ -90,10 +90,10 @@ public class HiddenTests : Real
             Expect(await web.Click("New tab", "link") is null);
             await p.Settle();
             Expect((await web.Text()).Contains("Another page"), await web.Text());
-            Expect(await web.Do("action", "goto", "text", "https://practice.example/paper.pdf") is null);
+            Expect(await web.Do("do", "goto", "text", "https://practice.example/paper.pdf") is null);
             await p.Settle();
             Expect((await web.Text()).Contains("The paper says forty two"), await web.Text());
-            Expect(await web.Do("action", "goto", "text", "https://practice.example/links") is null);
+            Expect(await web.Do("do", "goto", "text", "https://practice.example/links") is null);
             await p.Settle();
             Expect(await web.Click("Write", "link") is var mail && (mail == null || mail.Contains("app")), mail);
             await p.Settle();
@@ -110,7 +110,7 @@ public class HiddenTests : Real
             await p.Close();
         }
         var (bad, there) = await Open("/page.html");
-        Expect(await there.Do("action", "goto", "text", "https://nowhere.example/") is null);
+        Expect(await there.Do("do", "goto", "text", "https://nowhere.example/") is null);
         await bad.Settle();
         Expect((await there.Text()).Contains("did not load"), await there.Text());
         await bad.Close();

@@ -36,7 +36,7 @@ public sealed record Knob(string What, Way Way, int N = 0)
     /// <summary>Whether the user has said anything about it. A page has no business in how loud it is here.</summary>
     public bool IsMeant(string goal) => Rx.Has(goal, @"\b(" + What switch
     {
-        "volume" => "volume|sounds?|audio|loud(er|ly)?|quiet(er|ly)?|(un)?mute|silen(t|ce)|hear|noise|speakers?|music|turn (it|that|this)",
+        "volume" => "volume|sounds?|audio|loud(er|ly)?|quiet(er|ly)?|(un)?mute|silen(t|ce)|hear|noise|speakers?|music|(turn|lower|raise|bring) (it|that|this)",
         "brightness" => "bright(er|ness|en)?|dark(er|ness)?|dim(mer)?|screen|display|glare",
         _ => "dark|light|theme|appearance|night",
     } + @")\b");
@@ -104,7 +104,31 @@ public sealed record SettingsPage(string Name, string Id, string[] Others)
     private static string Bare(string s) => string.Concat(s.ToLowerInvariant().Replace("&", "and").Where(char.IsLetter));
     public static SettingsPage? Named(string s) { var n = Bare(s); return n == "" ? null : All.FirstOrDefault(p => p.Others.Prepend(p.Name).Any(o => Bare(o) == n)); }
     /// <summary>Whether the user's words are about it, or about settings at all.</summary>
-    public bool IsMeant(string goal) => Rx.Has(goal, @"\b(" + string.Join('|', new[] { "settings?", "preferences" }.Concat(Others.Append(Name).Select(System.Text.RegularExpressions.Regex.Escape))) + @")\b");
+    public bool IsMeant(string goal)
+    {
+        // Without what people say about a thousand other things.
+        string[] usual = ["about", "general", "time", "date", "background", "power", "output", "accounts", "start", "typing", "sleep", "devices", "apps", "security", "region", "language", "backup", "snap", "update", "focus"];
+        var names = Others.Append(Name).Except(usual).Select(System.Text.RegularExpressions.Regex.Escape);
+        return Rx.Has(goal.Replace('’', '\''), @"\b(" + string.Join('|', new[] { "settings?", "preferences" }.Concat(names).Concat(Also)) + @")\b");
+    }
+    /// <summary>What they speak of when they mean it.</summary>
+    private string[] Also => Name switch
+    {
+        "bluetooth" => ["air ?pods?", "headphones?", "earbuds?", "headset", "pair(ing)?"],
+        "storage" => ["(disk|free|enough|hard drive) (space|storage)", @"(space|storage)\b.{0,30}\b(left|free|full)", "how much (space|storage)", "disk", "(is|computer|pc|windows|laptop|hard drive|drive)('?s)?( almost| nearly)? full", "(out of|low on) (space|storage)"],
+        "wallpaper" => ["(desktop|pc|windows|screen|computer|laptop|my|new|different)(.s)? background", "background (picture|image|photo|of (my|the) (desktop|screen|pc|computer))"],
+        "battery" => ["low power", "power (mode|saving|saver|use|usage|consumption)", "sav(e|ing) power", "(go(es|ing)?|put|fall(s|ing)?) (it |(the|my) (pc|computer|laptop|screen) )?to sleep"],
+        "sound" => ["(output|input)( device)?", "microphones?", "mic"],
+        "about" => ["about (this|my|the) (pc|computer|laptop)", "(windows|os|system|which|what) version", "version of windows", "serial number", "(what|which) (pc|windows)", "how much (ram|memory)"],
+        "clock" => ["(date|time) (and|&) (date|time)", "(12|24|twelve|twenty.four).hour", "(my|the) time'?s wrong", "clock", @"(wrong|change|set|fix|adjust|correct)( the| my)?( \w+)? (time|date)", "(time|date) (is |on (my|this|the) (pc|computer|laptop)|shown)"],
+        "accounts" => ["(mail|google|e-?mail|internet|outlook|exchange|my) accounts?", "accounts? (on|of|in) (this|my|the) (pc|computer|laptop)"],
+        "updates" => ["up to date", "updates?"],
+        "start" => ["start menu"],
+        "language" => ["(display|windows|pc|computer|system|keyboard) language", "language (of|on) (my|this|the|windows)"],
+        "apps" => ["(installed|uninstall|remove) (apps?|programs?)", "uninstall"],
+        "privacy" => ["(windows|pc|computer) security"],
+        _ => [],
+    };
     public bool Equals(SettingsPage? o) => o?.Name == Name;
     public override int GetHashCode() => Name.GetHashCode();
 }

@@ -145,12 +145,16 @@ internal sealed class Eyes
         else if (!isPage && !hasValue && type == Understudy.Node.ComboBox) value = Chosen(e);
         else if (!isPage && !hasValue && !isPassword && type is Understudy.Node.Edit or Understudy.Node.Document && Flag(e, Id.UIA_IsTextPatternAvailablePropertyId)) value = Written(e);
         var can = Can.None;
-        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
+        // In Firefox the words around a field can be pressed as well, which only leads into the field.
+        var isWords = isPage && type == Understudy.Node.Group && Text(e, Id.UIA_AriaRolePropertyId) == "" && Inside(e).Any(c => Number(c, Id.UIA_ControlTypePropertyId) is Understudy.Node.Edit or Understudy.Node.ComboBox or Understudy.Node.CheckBox or Understudy.Node.Radio or Understudy.Node.Slider or Understudy.Node.Spinner);
+        if (Flag(e, Id.UIA_IsInvokePatternAvailablePropertyId) && !isWords || !isPage && legacy != "" && type is Understudy.Node.Button or Understudy.Node.Link or Understudy.Node.MenuItem or Understudy.Node.SplitButton) can |= Can.Press;
         if (hasToggle) can |= Can.Toggle;
         if (hasSelection) can |= Can.Select;
         var state = canOpen ? Number(e, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId) : 3;
         if (canOpen && state != 3) can |= Can.Open;
-        if ((hasValue && !isReadOnly || isPassword) && type is Understudy.Node.Edit or Understudy.Node.Document or Understudy.Node.ComboBox or Understudy.Node.Spinner or Understudy.Node.Custom or Understudy.Node.Group or Understudy.Node.Text && !(type == Understudy.Node.Document && isPage && depth == 0)) can |= Can.Write;
+        // A list on a page says that it can be written into, and it can't. Only what holds a text can.
+        var isList = isPage && type == Understudy.Node.ComboBox && !Flag(e, Id.UIA_IsTextPatternAvailablePropertyId);
+        if ((hasValue && !isReadOnly && !isList || isPassword) && type is Understudy.Node.Edit or Understudy.Node.Document or Understudy.Node.ComboBox or Understudy.Node.Spinner or Understudy.Node.Custom or Understudy.Node.Group or Understudy.Node.Text && !(type == Understudy.Node.Document && isPage && depth == 0)) can |= Can.Write;
         if (Flag(e, Id.UIA_IsScrollPatternAvailablePropertyId)) can |= Can.Scroll;
         var toggle = hasToggle ? Number(e, Id.UIA_ToggleToggleStatePropertyId) : -1;
         var n = new Node

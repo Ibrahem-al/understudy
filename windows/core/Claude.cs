@@ -118,6 +118,24 @@ public sealed class Claude
         try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20)); using var _ = await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, at), limit.Token); } catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { }
     });
 
+    /// <summary>Whether Anthropic takes the key. Asks for the list of models, which costs nothing. Throws when that can't be found out now.</summary>
+    public async Task<bool> IsAccepted()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var r = Asked(HttpMethod.Get, "v1/models?limit=1");
+        using var answer = await http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+        return (int)answer.StatusCode switch { 200 => true, 401 or 403 => false, var code => throw new Failure($"Anthropic can’t say right now whether it takes the key ({code}). Try it again later") };
+    }
+    private HttpRequestMessage Asked(HttpMethod how, string what)
+    {
+        var r = new HttpRequestMessage(how, new Uri(at, what));
+        r.Headers.TryAddWithoutValidation("x-api-key", key);
+        r.Headers.TryAddWithoutValidation("anthropic-version", "2026-10-21");
+        return r;
+    }
+    /// <summary>What was pasted, if it can be a key. It is never shown or written anywhere, also not when it is wrong.</summary>
+    public static string? Cleaned(string pasted) => pasted.Trim() is var k && Rx.Is(k, @"\Ask-ant-[A-Za-z0-9_-]{20,300}\z") ? k : null;
+
     public static JsonObject Body(Model model, string system, JsonArray? tools, IEnumerable<JsonObject> messages)
     {
         JsonObject keep() => new() { ["type"] = "ephemeral" };
@@ -183,10 +201,8 @@ public sealed class Claude
         {
             hold();
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            using var r = new HttpRequestMessage(HttpMethod.Post, new Uri(at, "v1/messages")) { Content = new ByteArrayContent(body) };
-            r.Content.Headers.ContentType = new("application/json");
-            r.Headers.TryAddWithoutValidation("x-api-key", key);
-            r.Headers.TryAddWithoutValidation("anthropic-version", "2026-10-21");
+            using var r = Asked(HttpMethod.Post, "v1/messages");
+            r.Content = new ByteArrayContent(body) { Headers = { ContentType = new("application/json") } };
             using var answer = await http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, quiet.Token).ConfigureAwait(false);
             if (answer.StatusCode == HttpStatusCode.OK)
             {

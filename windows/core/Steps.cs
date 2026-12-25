@@ -67,7 +67,7 @@ public sealed partial class Session
                     }
                     else if (w.IsTheirApp)
                     {
-                        if (Front != null) { await Front.Hands(isReal); await Front.LetGo(); }
+                        if (Front != null) { await Front.Hands(isReal); await Front.LetGo(isStep: true); }
                         if (isAnothers(a, i)) break;
                         // They may have gone to another document. A shortcut is for whatever is in front, and the same number may belong to that document by now, so nothing in the
                         // window may have changed.
@@ -86,12 +86,13 @@ public sealed partial class Session
                     for (var tries = 0; !isStill && tries < 8 && !(tries > 0 && hasNews()) && isThere(); tries++)
                     {
                         var loads = await w.Loads();
+                        var hand = Front?.Touches;
                         refused = await Refusal(a, n, w);
                         // Loading and looking take time, in which the user may have stopped or changed it. So once more, right before it is done.
                         var t = Awake.Now;
                         await Pass();
                         // After a pause, or on a page that was loaded anew, it may be about something else by now.
-                        isStill = await w.Loads() == loads && Awake.Now - t < 0.05;
+                        isStill = await w.Loads() == loads && Awake.Now - t < 0.05 && (!w.IsTheirApp || hand == Front?.Touches);
                     }
                     // Judging it takes time too.
                     if (isNews() || isAnothers(a, i)) break;
@@ -179,7 +180,7 @@ public sealed partial class Session
         async Task<bool> allowed(Kind k)
         {
             if (yes is not { } y || y.Window != n || y.Place != place || y.Returns != (Front?.Returns ?? 0) || y.Until <= DateTime.UtcNow || !(y.Kind == k || k == Kind.Other || y.Kind == Kind.Other && verdict.Is != Is.Ask) || !y.Covers(a, c, loads)) return false;
-            if (w.IsTheirApp && y.Touches != (Front?.Touches ?? 0) && (y.Done != null || await Still(w) is not { } shows || !shows.SequenceEqual(y.Shows))) return false;
+            if (w.IsTheirApp && y.Touches != (Front?.Touches ?? 0) && (y.Done != null || await Still(w, isSure: true) is not { } shows || !shows.SequenceEqual(y.Shows))) return false;
             if (y.Done == null)
             {
                 if (await w.Row(a) != y.Row || y.Onto != null && y.Onto != on?.Text) { isOther = true; return false; }
@@ -243,9 +244,10 @@ public sealed partial class Session
         }
         if (w.IsTheirApp && Front != null) await Front.Redrawn();
         Front?.Arrived();
-        var (hand, turn) = (Front?.Touches ?? 0, Front?.Returns ?? 0);
+        var (hand, turn, isFresh) = (Front?.Touches ?? 0, Front?.Returns ?? 0, Front?.IsFresh == true);
         var v = await w.Read();
         (seen[n], links[n], touches[n], returns[n]) = (v, await w.Link(), hand, turn);
+        if (w.IsTheirApp && isFresh) fresh.Add(n); else fresh.Remove(n);
         Picture picture;
         try { picture = await w.Shoot(); } catch (Failure e) { return new($"No picture: {e}.", true); }
         return Drawing?.Marked(picture, v.Items) is { } d ? new("A pixel in the picture is the point to click.", Picture: d) : new("There is no picture of this window.", true);
@@ -333,13 +335,14 @@ public sealed partial class Session
             _ when isField => (c.Submits is { } b ? $"presses {Words.Quote(b)} with Return, " : "") + $"in {Words.Quote(c.Name)} on {place}",
             _ => $"presses {Words.Quote(c.Name)} on {place}",
         };
-        // The question has to be about what is there now, and the yes about what was there when they read it.
+        // The question has to be about what is there now, and the yes about what was there when they read it. So it only comes up once a slow app has shown what they
+        // opened there last: later, a yes would be for something they haven't seen.
         var isTheirs = w.IsTheirApp;
-        var now = isTheirs ? await Still(w) : [];
+        var now = isTheirs ? await Still(w, isSure: true) : [];
         Front?.Arrived();
         var (hand, turn) = (Front?.Touches ?? 0, Front?.Returns ?? 0);
         List<string> shows = now ?? [];
-        if (now == null || turn != returns.GetValueOrDefault(n) || isTheirs && hand != touches.GetValueOrDefault(n) && !shows.SequenceEqual(seen.GetValueOrDefault(n)?.Lines ?? [])) return new("Not asked: something else may be open or selected here since you last looked. Look, and ask about what is there now.", true);
+        if (now == null || turn != returns.GetValueOrDefault(n) || isTheirs && (hand != touches.GetValueOrDefault(n) || fresh.Contains(n)) && !shows.SequenceEqual(seen.GetValueOrDefault(n)?.Lines ?? [])) return new("Not asked: something else may be open or selected here since you last looked. Look, and ask about what is there now.", true);
         Asked.Add(q);
         Log.Add($"ask_user \"{q.Cut(120)}\"");
         var start = Awake.Now;
@@ -357,8 +360,7 @@ public sealed partial class Session
         Front?.Arrived();
         var later = Front?.Touches ?? 0;
         var isMoved = turn != (Front?.Returns ?? 0);
-        // Pressing Allow is one of them, when this app was in front then.
-        if (!isMoved && isTheirs && later - hand > (Front?.IsHere == true ? 1 : 0)) isMoved = await Still(w) is not { } s2 || !s2.SequenceEqual(shows);
+        if (!isMoved && isTheirs && later != hand) isMoved = await Still(w, isSure: true) is not { } s2 || !s2.SequenceEqual(shows);
         if (isMoved) return new("The user said yes, but something else has been opened or selected here meanwhile, so this yes counts for nothing. Look, and ask again if the step is still needed.", true);
         // They have done nothing here since the last look but answer, or it still shows the same.
         if (isTheirs) touches[n] = later;

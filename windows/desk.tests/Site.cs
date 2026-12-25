@@ -24,6 +24,9 @@ internal static class Site
     public static Task Run() => running.Value;
     /// <summary>What was asked for, without pictures.</summary>
     public static List<string> Asked { get; } = [];
+    private static TaskCompletionSource held = new();
+    public static void Hold() => held = new();
+    public static void LetGo() => held.TrySetResult();
     private static readonly string folder = Path.Combine(AppContext.BaseDirectory);
     private static Task Start()
     {
@@ -48,6 +51,14 @@ internal static class Site
                 await r.WriteAsync("<!DOCTYPE html><html lang=en><title>Slow page</title><h1>First half</h1>" + new string(' ', 4000));
                 await r.Body.FlushAsync();
                 await Task.Delay(2500);
+                await r.WriteAsync("<p>Second half</p>");
+                return;
+            // The second half only comes once the test has seen that something is missing.
+            case "/held":
+                r.ContentType = "text/html; charset=utf-8";
+                await r.WriteAsync("<!DOCTYPE html><html lang=en><title>Held page</title><h1>First half</h1>" + new string(' ', 4000));
+                await r.Body.FlushAsync();
+                await Task.WhenAny(held.Task, Task.Delay(30_000));
                 await r.WriteAsync("<p>Second half</p>");
                 return;
             case "/late": await html("<title>Late page</title><h1>Late</h1><div id=a></div><script>setTimeout(()=>{document.getElementById('a').innerHTML='<p>Here it is at last, a text that came after the page.</p><button>Late button</button>'},900)</script>"); return;
@@ -100,7 +111,7 @@ internal sealed class Web(ISurface s)
         return await s.Do(a);
     }
     public Task<string?> Click(string name, string role = "[a-z ]+") => On("click", name, role);
-    public async Task<string?> On(string action, string name, string role = "[a-z ]+", string? text = null) { var id = await Id(name, role); return text == null ? await Do("action", action, "id", id) : await Do("action", action, "id", id, "text", text); }
+    public async Task<string?> On(string action, string name, string role = "[a-z ]+", string? text = null) { var id = await Id(name, role); return text == null ? await Do("do", action, "id", id) : await Do("do", action, "id", id, "text", text); }
     /// <summary>Whether the page says so within this time.</summary>
     public async Task<bool> Says(string what, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if ((await Text()).Contains(what)) return true; return false; }
 }

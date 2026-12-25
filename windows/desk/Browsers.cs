@@ -191,7 +191,7 @@ public sealed class Browsers : IBrowser
         var s = await f.Look(true);
         if (f.Find(s, tab) is not { IsShown: true } || s.Back is not { } back || s.Asks != null) return false;
         if (pass.Refusal is { } no) throw new Failure(no);
-        if (!await f.Do(() => { if (!Eyes.Flag(back, Id.UIA_IsEnabledPropertyId) || Reach.Has<IUIAutomationInvokePattern>(back, P.UIA_InvokePatternId) is not { } p) return false; p.Invoke(); return true; })) return false;
+        if (!await f.Do(() => { if (!Eyes.Flag(back, Id.UIA_IsEnabledPropertyId) || !Reach.Run(back)) return false; return true; })) return false;
         return await Left(f, tab, s, 3);
     }
     /// <summary>Whether another page has come up there, or asks whether it may be left.</summary>
@@ -202,6 +202,7 @@ public sealed class Browsers : IBrowser
         return false;
     }
     public async Task<bool> IsLoading(TabId tab) { try { return In(tab) is { } f && await f.IsLoading(); } catch (Exception e) when (e is Eyes.Gone or Busy) { return false; } }
+    internal async Task<string> Signs(TabId tab) => In(tab) is { } f ? await f.Signs() : "no such tab";
     IReach IBrowser.Page(TabId tab, Pass pass) => In(tab) is { } f ? new PageReach(f, tab, pass) : throw new Failure(BrowserSurface.Gone);
 }
 
@@ -262,15 +263,17 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
         {
             foreach (var e in Eyes.Inside(at))
             {
-                var (type, kind) = (Eyes.Number(e, Id.UIA_ControlTypePropertyId), Eyes.Text(e, Id.UIA_ClassNamePropertyId));
+                var (type, kind, id) = (Eyes.Number(e, Id.UIA_ControlTypePropertyId), Eyes.Text(e, Id.UIA_ClassNamePropertyId), Eyes.Text(e, Id.UIA_AutomationIdPropertyId));
                 if (type == Node.Document) { if (Eyes.Rect(e) is { IsEmpty: false }) pages.Add((e, at)); continue; }
                 if (type == Node.Tab) { tabs.Add((e, at)); continue; }
-                if (type == Node.Button) { if (kind == "BackForwardButton" || Eyes.Text(e, Id.UIA_AutomationIdPropertyId) == "back-button") back ??= e; else if (kind == "ReloadButton") reload ??= e; continue; }
-                if (type == Node.Edit) { if (kind == "OmniboxViewViews" || Eyes.Text(e, Id.UIA_AutomationIdPropertyId) == "urlbar-input") bar ??= e; continue; }
+                if (type == Node.Button) { if (kind == "BackForwardButton" || id == "back-button") back ??= e; else if (kind == "ReloadButton" || id is "reload-button" or "stop-button") reload ??= e; continue; }
+                if (type is Node.Edit or Node.ComboBox) { if (kind == "OmniboxViewViews" || id == "urlbar-input") bar ??= e; continue; }
                 if (!Holds(type) || depth > 16) continue;
+                // Firefox has the pages of all its tabs there, one behind the other. This says which one is on show.
+                if (Rx.Is(kind, @"\bbrowserSidebarContainer\b") && !Rx.Is(kind, @"\bdeck-selected\b|\bsplit-view-panel")) continue;
                 var d = IsDialog(e) ? e : dialog;
                 if (kind == "BrowserRootView") inner = e;
-                if (kind.StartsWith("JavaScript", StringComparison.Ordinal)) asks = d ?? e;
+                if (kind.StartsWith("JavaScript", StringComparison.Ordinal)) asks = d ?? e; else if (id == "commonDialogWindow") { asks = e; continue; }
                 try { look(read.Few(e), d, depth + 1); } catch (Eyes.Gone) { } catch (COMException) { }
             }
         }
@@ -295,6 +298,8 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
         static string name(IUIAutomationElement e) => Eyes.Text(e, Id.UIA_NamePropertyId);
         // While a page asks something, the browser shows nobody anything else. What was there before is still there.
         if (asks != null && tabs.Count == 0 && was is { Tabs.Count: > 0 }) return was with { Asks = asks, At = Awake.Now };
+        // Not even whether the window is private. So it is treated as if it were.
+        var isUnknown = asks != null && tabs.Count == 0;
         var chosen = tabs.Where(t => Eyes.Flag(t.E, Id.UIA_SelectionItemIsSelectedPropertyId)).ToList();
         // Two pages side by side, or several tabs that are chosen at once: the right pair has the same title.
         var shown = chosen.Count > 1 ? chosen.FirstOrDefault(t => pages.Any(p => name(p.E) is { Length: > 0 } n && name(t.E).StartsWith(n, StringComparison.Ordinal)), chosen[0]) : chosen.FirstOrDefault();
@@ -302,7 +307,7 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
         string address = page.E == null ? "" : Eyes.Text(page.E, Id.UIA_ValueValuePropertyId), title = page.E == null ? "" : name(page.E);
         List<Tab> all = [.. tabs.Select(t => new Tab(Eyes.Key(t.E), Plain(name(t.E)), shown.E != null && Eyes.Key(t.E) == Eyes.Key(shown.E), t.E))];
         if (all.Count == 0 && (page.E ?? asks) is { } it) all = [new(Frame.Only, title, true, it)];
-        return new(all, top != null && PrivateWindow.IsOne(name(top)), page.E, page.E == null ? "" : Eyes.Key(page.E), address, title, asks) { Strips = [.. tabs.DistinctBy(t => Eyes.Key(t.Around)).Select(t => t.Around)], Around = page.Around, Top = top, At = Awake.Now };
+        return new(all, isUnknown || top != null && PrivateWindow.IsOne(name(top)), page.E, page.E == null ? "" : Eyes.Key(page.E), address, title, asks) { Strips = [.. tabs.DistinctBy(t => Eyes.Key(t.Around)).Select(t => t.Around)], Around = page.Around, Top = top, At = Awake.Now };
     }
 
     // MARK: Doing something around the page
@@ -310,13 +315,21 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
     public Task<bool> Close(Tab t) => Do(() =>
     {
         var button = Eyes.Inside(act.Few(t.E)).LastOrDefault(e => Eyes.Number(e, Id.UIA_ControlTypePropertyId) == Node.Button);
-        if (button == null || Reach.Has<IUIAutomationInvokePattern>(button, P.UIA_InvokePatternId) is not { } p) return false;
-        p.Invoke();
-        return true;
+        return button != null && Reach.Run(button);
     });
+    /// <summary>For a test: what a browser says of itself while a page loads.</summary>
+    internal async Task<string> Signs()
+    {
+        var s = await Look(true);
+        Id[] all = [Id.UIA_NamePropertyId, Id.UIA_AutomationIdPropertyId, Id.UIA_LegacyIAccessibleStatePropertyId, Id.UIA_LegacyIAccessibleDescriptionPropertyId, Id.UIA_HelpTextPropertyId, Id.UIA_FullDescriptionPropertyId, Id.UIA_ItemStatusPropertyId, Id.UIA_AriaPropertiesPropertyId, Id.UIA_IsEnabledPropertyId];
+        string one(string what, IUIAutomationElement? e) => $"{what}: " + (e == null ? "none" : string.Join(" | ", all.Select(p => { try { return $"{e.GetCurrentPropertyValue(p)}"; } catch (Exception x) { return $"0x{x.HResult:X}"; } })));
+        return await read.Do(() => string.Join('\n', [one("page", s.Page), one("button", s.Reload), .. s.Tabs.Where(t => t.IsShown).Select(t => one("tab", t.E))]));
+    }
     public async Task<bool> IsLoading()
     {
         var s = await Look();
+        // Firefox puts another button in the place of the one that loads the page again.
+        if (s.Reload is { } button && maker.Kind == "MozillaWindowClass") return await read.Do(() => Eyes.Text(button, Id.UIA_AutomationIdPropertyId) == "stop-button");
         return s.Page is { } page && await read.Do(() => page.GetCurrentPropertyValue(Id.UIA_LegacyIAccessibleStatePropertyId) is int state && (state & 0x800) != 0); // STATE_SYSTEM_BUSY
     }
 }
@@ -358,5 +371,5 @@ internal sealed class PageReach(Frame frame, TabId tab, Pass pass) : Reach(frame
             return null;
         });
     }
-    public override async Task<bool> ComeForward() => await Win.ComeForward(frame.Window) && await Seen() != null;
+    public override async Task<bool> ComeForward() => await Bring(frame.Window) && await Seen() != null;
 }

@@ -82,6 +82,8 @@ public sealed partial class Session
     private readonly CancellationToken stop;
     private readonly SortedDictionary<int, ISurface> windows = [];
     private readonly Dictionary<int, int> touches = [], returns = [];
+    /// <summary>Windows that were read shortly after the user had pressed something there: an app that is slow may still have shown what was open before.</summary>
+    private readonly HashSet<int> fresh = [];
     private readonly Dictionary<int, View> seen = [];
     private int count;
     private Allowed? yes;
@@ -174,7 +176,7 @@ public sealed partial class Session
         return null;
     }
     private int Last(int besides = -1) => windows.Keys.Where(k => k != besides).DefaultIfEmpty(0).Max();
-    private void Forget(int n) { seen.Remove(n); accounts.Remove(n); untouched.Remove(n); entered.Remove(n); }
+    private void Forget(int n) { seen.Remove(n); accounts.Remove(n); untouched.Remove(n); entered.Remove(n); fresh.Remove(n); }
     public const string TookBack = "The user took the question back, because they have just said something new. Read that first. If the step is still needed then, ask again.";
 
     private const string after = "after reading ";
@@ -339,19 +341,20 @@ public sealed partial class Session
         if (!isThere()) return (null, gone);
         if (w.IsTheirApp && Front != null) await Front.Redrawn();
         Front?.Arrived();
-        var (hand, turn) = (Front?.Touches ?? 0, Front?.Returns ?? 0);
+        var (hand, turn, isFresh) = (Front?.Touches ?? 0, Front?.Returns ?? 0, Front?.IsFresh == true);
         var v = await Filled(w);
         if (w is BrowserSurface it) foreach (var a in await it.Leads()) leadsTo.Add(Links.Parse(a) is { } u ? Same(u) : a);
         (touches[n], returns[n]) = (hand, turn);
+        if (w.IsTheirApp && isFresh) fresh.Add(n); else fresh.Remove(n);
         if (!isThere()) return (null, gone);
         links[n] = await w.Link();
         if (Links.Parse(links[n]) is { } l && Links.Host(l) != "") hasSeen.Add(Logins.Site(l));
         return (v, gone);
     }
     /// <summary>What their app shows now. Null when they press something there meanwhile, because then it may be about to show something else.</summary>
-    private async Task<List<string>?> Still(ISurface w)
+    private async Task<List<string>?> Still(ISurface w, bool isSure = false)
     {
-        if (Front != null) await Front.Redrawn();
+        if (Front != null) await Front.Redrawn(isSure);
         var hand = Front?.Touches;
         var lines = (await w.Read()).Lines;
         Front?.Arrived();
@@ -466,6 +469,7 @@ public sealed partial class Session
         yes = null;
         if (!keep && t is Target.Page to && windows.TryGetValue(Current, out var here) && await here.Go(to.At))
         {
+            isAdrift = false; // it knows where it is now
             var n = Current;
             untouched[n] = to.At;
             return await Shown(n);
@@ -506,7 +510,7 @@ public sealed partial class Session
         {
             var n = Current;
             await Front!.HandsOff(b);
-            if (await b.Go(u)) return await Shown(n);
+            if (await b.Go(u)) { isAdrift = false; return await Shown(n); }
         }
         return await Add(new Target.Front(u));
     }

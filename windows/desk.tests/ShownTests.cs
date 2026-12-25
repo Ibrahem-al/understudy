@@ -219,6 +219,7 @@ public class ShownTests : Real
                 {
                     w.Open(s);
                     w.Come();
+                    await Win.ComeForward(Win.H(new WindowInteropHelper(w).Handle));
                     await Shot($"window-{s}-{look}.png".ToLowerInvariant(), w);
                 }
                 // The list opens, and allowing more from now on takes the user's own hand too.

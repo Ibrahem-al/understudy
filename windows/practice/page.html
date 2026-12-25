@@ -24,6 +24,8 @@
 <div id="rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Letter" style="border:1px solid #888;min-height:40px"></div>
 <table><caption>Letters</caption><tr><th>Letter<th>Do</tr><tr><td>First letter<td><button class="remove">Remove</button></tr><tr><td>Second letter<td><button class="remove">Remove</button></tr></table>
 <iframe title="A frame" srcdoc="<!DOCTYPE html><html lang=en><p>Inside the frame</p><button onclick=&quot;this.textContent='Pressed in the frame'&quot;>Button in the frame</button>" width="400" height="90"></iframe>
+<label>City <input id="city" list="cities" autocomplete="off"><datalist id="cities"><option>Aarhus<option>Lima</datalist></label>
+<div id="card"><p>A card</p><p>It says to nobody that it can be pressed</p></div>
 <div class="far"></div>
 <h2 id="second">Second part</h2>
 <p>The end of the page</p>
@@ -40,6 +42,8 @@ $('alert').addEventListener('click', () => { alert('This is only a word'); say('
 $('confirm').addEventListener('click', () => say(confirm('Throw everything away?') ? 'thrown away' : 'kept'))
 $('more').addEventListener('click', () => { const m = $('menu'); m.hidden = !m.hidden; $('more').setAttribute('aria-expanded', String(!m.hidden)) })
 $('menu').addEventListener('click', e => { say(e.target.textContent.toLowerCase() + 'd'); $('menu').hidden = true })
+$('city').addEventListener('input', () => say('city ' + $('city').value))
+$('card').addEventListener('click', () => say('card'))
 $('rich').addEventListener('input', () => say('letter is ' + $('rich').textContent))
 for (const b of document.querySelectorAll('.remove')) b.addEventListener('click', () => { const r = b.closest('tr'); say('removed ' + r.cells[0].textContent.toLowerCase()); r.remove() })
 if (location.search === '?confirm') setTimeout(() => $('confirm').click(), 500)

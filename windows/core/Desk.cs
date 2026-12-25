@@ -172,11 +172,36 @@ public sealed class Desk
     public List<Job> Active => [.. jobs.Where(j => running.ContainsKey(j.Id) && !j.IsOver)];
     /// <summary>Not begun yet, the next one first.</summary>
     public List<Job> Waiting => [.. line.Select(Job).OfType<Job>()];
-    /// <summary>The user is only asked one thing at a time, and about the screen only while nobody has it. A call for help can stay for long, and so can
-    /// signing in, so those hold up nothing.</summary>
-    public Question? Question =>
-        questions.FirstOrDefault(q => q.Kind is Asks.Approve or Asks.SiteOnce or Asks.AppOnce) ?? questions.FirstOrDefault(q => q.Kind is Asks.YourTurn or Asks.Prove)
-        ?? questions.FirstOrDefault(q => q.Kind == Asks.Screen && Turn == null && !IsUserWatching) ?? questions.FirstOrDefault(q => q.Kind == Asks.Help);
+    /// <summary>The user is asked one thing at a time, and first what their own tasks need. This order is the only one: the pill and the window both go by it.</summary>
+    public Question? Question => Asking.FirstOrDefault();
+    /// <summary>Everything that can be answered now, the next one first. About the screen only while nobody has it. A call for help can stay for long, so it comes last.</summary>
+    public List<Question> Asking
+    {
+        get
+        {
+            int? rank(Question q)
+            {
+                var own = Job(q.Job)?.ByUser == true ? 0 : 10;
+                return q.Kind switch
+                {
+                    Asks.Approve or Asks.SiteOnce or Asks.AppOnce => own,
+                    Asks.YourTurn or Asks.Prove => own + 1,
+                    Asks.Screen => Turn == null && !IsUserWatching ? own + 3 : null,
+                    _ => own + 4,
+                };
+            }
+            return [.. questions.Select(q => (Q: q, Rank: rank(q))).Where(x => x.Rank != null).OrderBy(x => x.Rank).Select(x => x.Q)];
+        }
+    }
+    /// <summary>What shows in the pill. While a task of theirs waits for something that takes them a while, the next question that is only a yes or a no stands under it.</summary>
+    public List<Question> Shown
+    {
+        get
+        {
+            var all = Asking;
+            return all is [{ Kind: Asks.YourTurn or Asks.Prove } first, ..] && all.Skip(1).FirstOrDefault(q => q.Kind is Asks.Approve or Asks.SiteOnce or Asks.AppOnce) is { } next ? [first, next] : [.. all.Take(1)];
+        }
+    }
     public Turn? Turn => turns.FirstOrDefault(t => t.State == TurnState.Granted);
     public Turn? TurnOf(int id) => turns.FirstOrDefault(t => t.Id == id);
 
@@ -447,8 +472,8 @@ public sealed class Desk
                 _ => j.Doing != "" ? j.Doing : j.ByUser ? "starting" : "its turn",
             };
             var all = Waiting;
-            return [.. jobs.Where(j => !j.IsOver && !line.Contains(j.Id)).Select(j => new TaskLine(j.Id, j.Goal, status(j, null), j.State, j.ByUser)),
-                    .. all.Select((j, i) => new TaskLine(j.Id, j.Goal, status(j, i), j.State, j.ByUser, i > 0, i + 1 < all.Count, true))];
+            return [.. jobs.Where(j => !j.IsOver && !line.Contains(j.Id)).Select(j => new TaskLine(j.Id, j.Title, status(j, null), j.State, j.ByUser)),
+                    .. all.Select((j, i) => new TaskLine(j.Id, j.Title, status(j, i), j.State, j.ByUser, i > 0, i + 1 < all.Count, true))];
         }
     }
 

@@ -60,7 +60,7 @@ public class WindowsTests : Real
     [Fact] public void HearsOnlyTheUser() => Go(async () =>
     {
         int touched = 0, pressed = 0;
-        using var h = new Hands(SynchronizationContext.Current!) { Touched = () => touched++, Pressed = () => pressed++ };
+        using var h = new Hands(SynchronizationContext.Current!) { Touched = () => touched++, Pressed = _ => pressed++ };
         h.Listen(true);
         await Task.Delay(500);
         var away = h.Away;

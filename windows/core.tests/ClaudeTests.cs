@@ -29,6 +29,17 @@ public class ClaudeTests : Checks
         Expect(r.Stop == "tool_use" && Target(r) == "example.com" && waits == "" && r.Held == 0);
         Expect(Near(spent, 0.6) && Near(r.Dollars, 0.6) && asked == 1, $"{spent}");
     }
+    /// <summary>Asked before a key is saved, and when the user wants to know.</summary>
+    [Fact] public async Task WhetherTheKeyWorks()
+    {
+        static Task<bool> works(PretendClaude.Answer a) => new PretendClaude(a).Client(0, 1).IsAccepted();
+        Expect(await works(says(200, "{}")) && !await works(says(401, "{}")) && !await works(says(403, "{}")));
+        // Neither yes nor no.
+        foreach (var a in new PretendClaude.Answer[] { fails(), says(529, "busy") }) { var isSaid = true; try { await works(a); } catch (Exception e) when (e is Failure or HttpRequestException) { isSaid = false; } Expect(!isSaid); }
+        var good = "sk-" + "ant-" + new string('x', 24);
+        Expect(Claude.Cleaned($"  {good}\r\n") == good);
+        foreach (var bad in new[] { "", good[..15], good + " x", "x" + good, good + "\n" + good, good + "ä" }) Expect(Claude.Cleaned(bad) == null, bad);
+    }
     [Fact] public async Task WithoutInternetItWaits()
     {
         // One that is over at once is nothing to talk about.

@@ -62,6 +62,7 @@ public sealed class Front
     private readonly HashSet<int> pids = [];
     /// <summary>They have pressed something while another app was in front. It may have been the click that brought one of these to the front, and that one can have opened something here.</summary>
     private bool wasElsewhere;
+    private double elsewhereAt;
     /// <summary>Called before the first step in an app.</summary>
     public Action StartsInApps { get; set; } = () => { };
     /// <summary>The time that it has waited for the user's hand and for other tasks.</summary>
@@ -101,11 +102,13 @@ public sealed class Front
         await LetGo();
     }
     /// <summary>Before something comes to the front, wherever the user is typing right now.</summary>
-    internal async Task LetGo()
+    internal Task LetGo() => LetGo(false);
+    /// <param name="isStep">Before a step in an app, which brings nothing there.</param>
+    internal async Task LetGo(bool isStep)
     {
         await Idling(free);
         Arrived();
-        wasElsewhere = false; // what they did a moment ago hasn't brought them here, so if this app comes to the front now, it was us
+        if (!isStep) wasElsewhere = false; // what they did a moment ago hasn't brought them here, so if this app comes to the front now, it was us
         passes.ForEach(p => p.Resume());
     }
 
@@ -194,11 +197,13 @@ public sealed class Front
     }
     /// <summary>The user has moved the mouse or pressed something. What is being typed or dragged stops there.</summary>
     public void Touched() => passes.ForEach(p => p.Pause());
-    /// <summary>Not only moved the mouse, so something else may be in front or selected now. What they type in another app changes nothing here.</summary>
-    public void Pressed()
+    /// <summary>Not only moved the mouse, so something else may be in front or selected now. What they type in another app changes nothing here, and neither does what they press in
+    /// a window of this app, such as Allow (<paramref name="isOurs"/>).</summary>
+    public void Pressed(bool isOurs = false)
     {
         passes.ForEach(p => p.Press());
-        if (desktop.Who() is { } p && pids.Count > 0 && !pids.Contains(p)) { wasElsewhere = true; return; }
+        if (isOurs) return;
+        if (desktop.Who() is { } p && pids.Count > 0 && !pids.Contains(p)) { (wasElsewhere, elsewhereAt) = (true, Awake.Now); return; }
         Arrived();
         (Touches, lastPress) = (Touches + 1, Awake.Now);
     }
@@ -206,16 +211,26 @@ public sealed class Front
     public void Arrived()
     {
         if (!wasElsewhere || !IsHere) return;
-        (wasElsewhere, Touches, lastPress) = (false, Touches + 1, Awake.Now);
+        wasElsewhere = false;
+        // A step that needs the keyboard has brought it here since, and not they.
+        if (passes.Any(p => p.BroughtAt > elsewhereAt)) return;
+        (Touches, lastPress) = (Touches + 1, Awake.Now);
     }
     private double lastPress = double.NegativeInfinity;
     /// <summary>An app takes a moment to show what they have just opened in it. Read sooner, it would still show what was there before, and that would pass for what is there now.</summary>
-    internal async Task Redrawn()
+    /// <param name="isSure">For a yes, which nobody can take back. Then even a slow app has had the time.</param>
+    internal async Task Redrawn(bool isSure = false)
     {
         Arrived();
-        if (Awake.Now - lastPress >= Redraw) return;
-        await Idling(async () => { while (Awake.Now - lastPress < Redraw) await Task.Delay(20, stop); });
+        var wait = isSure ? Slowest : Redraw;
+        if (Awake.Now - lastPress >= wait) return;
+        // They are told why nothing happens: it goes on as soon as they pause there.
+        if (isSure && wait - (Awake.Now - lastPress) > 1) scene?.Desk.Doing(id, "waiting until you pause in the app it works in");
+        await Idling(async () => { while (Awake.Now - lastPress < wait) await Task.Delay(20, stop); });
     }
+    /// <summary>They have pressed something so lately that a slow app may not have shown it yet.</summary>
+    internal bool IsFresh => Awake.Now - lastPress < Slowest;
+    private double Slowest => Redraw * 10;
     internal double Redraw { get; set; } = 0.5;
     /// <summary>Whether an app of this task is in front.</summary>
     internal bool IsHere => desktop.Who() is not { } p || pids.Contains(p);
@@ -332,7 +347,7 @@ public sealed class Front
         return (some.FirstOrDefault(t => t.IsShown) ?? some[0], some.Count);
     }
 
-    public static readonly string[] TabWords = ["show", "close", "close_all", "next", "previous"];
+    public static readonly string[] TabWords = ["show", "close", "close_others", "close_all", "next", "previous"];
     /// <summary><paramref name="words"/> name the tabs, as the user says it. Nothing about a tab is in the answer that the user hasn't said themselves.</summary>
     public async Task<Result> Tabs(string what, string goal, string words = "")
     {
@@ -364,6 +379,14 @@ public sealed class Front
                     if (!Words.IsNamed(words, said, true, n) && !await sure($"Close {(n == 1 ? "the tab" : $"the {n} tabs")} with {Words.Quote(words)} in the title or address?", $"closes {(n == 1 ? "it" : "them")} in your browser")) throw new Failure("the user doesn't want that");
                     return new(Told(await Close(some), n) + $" Those with {Words.Quote(words)} in their title or address.");
                 }
+                case "close_others":
+                {
+                    if (!Words.MentionsClosing(goal)) throw new Failure("the user hasn't said that tabs should close");
+                    // What they have said plainly counts, whatever the model has made of it.
+                    var plain = Words.Closings(goal).LastOrDefault(c => c.But != null)?.But;
+                    string[] names = plain?.Keep ?? [.. words.Split(',', ';').SelectMany(p => p.Split(" and ")).Select(p => p.Trim()).Where(p => p != "")];
+                    return new(await CloseOthers(names, plain?.Everywhere ?? names.Length > 0, plain != null, goal));
+                }
                 case "close_all":
                     if (!Words.MentionsClosing(goal)) throw new Failure("the user hasn't said that tabs should close");
                     return new(await CloseAll(Words.Closings(goal).Contains(Words.Closing.AllTabs)));
@@ -376,7 +399,7 @@ public sealed class Front
                     await Bring(row[(row.IndexOf(t) + (what == "next" ? 1 : row.Count - 1)) % row.Count]);
                     return new($"The {what} tab is in front of the user now.");
                 }
-                default: return new("do is one of show, next, previous, close and close_all.", true);
+                default: return new("do is one of show, next, previous, close, close_others and close_all.", true);
             }
         }
         catch (Failure e) { return new($"Not done: {e}.", true); }
@@ -407,6 +430,25 @@ public sealed class Front
         return Told(await Close(all), all.Count);
     }
 
+    /// <summary>All but the tabs with these names, or but the one in front. When one of the names fits no tab, nothing closes: it may have been written wrong.</summary>
+    private async Task<string> CloseOthers(string[] names, bool everywhere, bool isSaid, string goal)
+    {
+        var all = await browser.Tabs();
+        var front = names.Length == 0 ? await Shown() : null;
+        foreach (var n in names)
+        {
+            if (!isSaid && !Named.Has(goal, n)) throw new Failure($"the user hasn't said {Words.Quote(n)}. Use their own words for the tabs they mean");
+            // One in a private window stays as well, but nobody is told of it.
+            if (!all.Any(t => !t.IsPrivate && Matches(t, n))) throw new Failure($"no open tab has {Words.Quote(n)} in its title or address, so nothing was closed");
+        }
+        List<OpenTab> some = [.. all.Where(t => front is { } f ? t.Tab != f.Tab && (everywhere || t.Tab.Window == f.Tab.Window) : !names.Any(n => Matches(t, n)))];
+        var kept = front != null ? "the one in front of you" : names.Length == 1 ? Words.Quote(names[0]) : string.Join(", ", names[..^1].Select(n => Words.Quote(n))) + (names.Length > 2 ? "," : "") + " and " + Words.Quote(names[^1]);
+        if (some.Count == 0) return "No other tab is open.";
+        var them = some.Count == 1 ? "it" : "them";
+        if (!isSaid && !await sure($"Close {(some.Count == 1 ? "1 tab" : $"{some.Count} tabs")} and keep {kept}?", front == null || everywhere ? $"closes {them} in every window. Those of private windows can’t be opened again" : $"closes {them} in your browser")) return "I closed nothing.";
+        return Told(await Close(some), some.Count) + $" I kept {kept}.";
+    }
+
     /// <summary>Without a model. <paramref name="started"/> is called for all but sound, which needs no turn at the screen.</summary>
     public async Task<(bool IsDone, string Text)> Quick(Words.Order q, string goal, Func<Task> started)
     {
@@ -416,10 +458,18 @@ public sealed class Front
             case Words.Quick.Knob: return knobs is { } k ? k.Turn(q.Knob!) : (false, "That can't be changed here.");
         }
         // The one that is in front while they say it, whatever another task puts there before this one gets its turn.
-        var one = q.What == Words.Quick.CloseTab ? await Shown() : null;
+        var one = q.What is Words.Quick.CloseTab or Words.Quick.CloseOthers ? await Shown() : null;
+        // Tabs come and go while this waits. Only those close that were there when they said it.
+        List<OpenTab> others = q.What == Words.Quick.CloseOthers ? [.. (await browser.Tabs()).Where(t => t.Tab.Window == one!.Tab.Window && t.Tab != one.Tab)] : [];
         await started();
         if (q.What == Words.Quick.Settings) return (await Open(q.Page!), "Here you are.");
         if (q.What == Words.Quick.CloseAll) return (true, await CloseAll());
+        if (q.What == Words.Quick.CloseOthers)
+        {
+            if (others.Count == 0) return (true, "No other tab is open here.");
+            var n = await Close(others);
+            return (n == others.Count, Told(n, others.Count));
+        }
         if (one != null) { var n = await Close([one]); return (n == 1, Told(n, 1)); }
         var r = await Tabs(q.What == Words.Quick.NextTab ? "next" : "previous", goal);
         return (!r.Failed, r.Text);

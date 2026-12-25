@@ -73,7 +73,7 @@ internal sealed class RealApp : Reach, IApp
         if (window.Handle is not HWND h) return true; // the one that is read is the one in front
         if (Pass.Refusal is { } no) throw new Failure(no);
         if (!Pass.MayTouch) throw new NeedsHands();
-        return await Win.ComeForward(h);
+        return await Bring(h);
     }
     public override async Task<Node?> Focused()
     {
@@ -100,7 +100,7 @@ internal sealed class RealApp : Reach, IApp
         if (HasQuit) throw new Quit(Title);
         if (Main is not { IsNull: false } m) return false;
         if (Win.IsAbove(Pid)) throw Win.Above(Title);
-        return await Win.ComeForward(m);
+        return await Bring(m);
     }
     public Task<Picture> Shoot() => Main is { IsNull: false } m ? Pictures.Window(m) : throw new Quit(Title);
 }

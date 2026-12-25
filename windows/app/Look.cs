@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Understudy.Windows;
 
 namespace Understudy.Shown;
@@ -54,6 +55,14 @@ internal static class Look
     /// <summary>A sign says nothing by itself to a screen reader, so the words beside it have to say it all.</summary>
     public static TextBlock Icon(string sign, double size, Brush color) => new Silent { Text = sign, FontSize = size, Foreground = color, FontFamily = signs, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
     private sealed class Silent : TextBlock { protected override AutomationPeer? OnCreateAutomationPeer() => null; }
+
+    /// <summary>The app's own sign, for the title bar and the taskbar.</summary>
+    public static ImageSource? Mark { get; } = Load();
+    private static BitmapFrame? Load()
+    {
+        try { return BitmapFrame.Create(new Uri(Path.Combine(AppContext.BaseDirectory, "understudy.ico")), BitmapCreateOptions.None, BitmapCacheOption.OnLoad); }
+        catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { return null; }
+    }
 
     public static StackPanel Row(double space, params UIElement?[] some) => Stack(Orientation.Horizontal, space, some);
     public static StackPanel Column(double space, params UIElement?[] some) => Stack(Orientation.Vertical, space, some);

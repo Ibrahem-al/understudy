@@ -70,7 +70,10 @@ internal abstract class Floating : Window
     /// <summary>In the middle of that display, with its upper edge at <paramref name="top"/> pixels, and as large as what is in it.</summary>
     protected Box Place(Screen on, double top)
     {
+        // What has changed deep inside counts too, and it doesn't when the outermost thing is only asked how large it would be.
+        UpdateLayout();
         var inside = (FrameworkElement)Content;
+        inside.InvalidateMeasure();
         inside.Measure(new(on.Work.Width / on.Scale - 16, double.PositiveInfinity));
         double w = Math.Ceiling(inside.DesiredSize.Width * on.Scale), h = Math.Ceiling(inside.DesiredSize.Height * on.Scale);
         var at = new Box(Math.Round(on.Work.MidX - w / 2), Math.Round(top), w, Math.Min(h, on.Work.Bottom - top));

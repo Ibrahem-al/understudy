@@ -5,9 +5,35 @@ public class MeantTests : Checks
     static Uri u(string s) => U(s);
     [Fact] public void SitesTheyName()
     {
-        foreach (var (s, w) in new[] { ("youtube.com", "open up Sam's newest video on YouTube"), ("github.com", "look at my GitHub"), ("ebay.com", "check my orders on ebay"), ("netflix.com", "play something on netflix"), ("mine.example", "go to mine.example"), ("example.org", "open example dot org"), ("bestbuy.com", "how much is it at Best Buy?") }) { Expect(Meant.Names(s, w), $"{s} in {w}"); }
+        foreach (var (s, w) in new[] { ("youtube.com", "open up Sam's newest video on YouTube"), ("github.com", "look at my GitHub"), ("netflix.com", "play something on netflix"), ("mine.example", "go to mine.example"), ("example.org", "open example dot org"), ("bestbuy.com", "how much is it at Best Buy?") }) { Expect(Meant.Names(s, w), $"{s} in {w}"); }
         // Anybody can have a site that is called like something people say.
         foreach (var (s, w) in new[] { ("weather.com", "how is the weather"), ("recipes.com", "find me some recipes"), ("evil.example", "open evil"), ("mail.com", "read my mail"), ("netflix.evil.example", "open netflix"), ("notgithub.com", "open github"), ("github.io", "open github"), ("youtube.com", "find a video, but not on youtube"), ("mine.example", "open mine.example.org") }) { Expect(!Meant.Names(s, w), $"{s} in {w}"); }
+    }
+    /// <summary>"names" in settings.json. A name counts only for its own site, and takes nothing away from the well-known ones.</summary>
+    [Fact] public void NamesOfTheirOwn()
+    {
+        static Settings from(string s) => Settings.From((System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(s)!);
+        var s = from("""{"front": false, "names": {"my.example.edu": ["SchoolWeb", "weather", "my mail", "YouTube", "ab"]}}""");
+        Expect(!s.Front && s.Names.Count == 1);
+        Expect(!from("""{"front": false, "names": ["schoolweb"]}""").Front, "a mistake there costs only the names");
+        Expect(!Meant.Names("example.edu", "check the timetable on schoolweb"));
+        try
+        {
+            Meant.Add(s.Names);
+            Expect(Meant.Names("example.edu", "check the timetable on schoolweb") && Meant.Names("example.edu", "enter it at schoolweb", closely: true));
+            Expect(!Meant.Names("example.edu", "check the timetable, but don't look at schoolweb"));
+            foreach (var w in new[] { "how is the weather", "look in my mail", "open youtube", "go to ab" }) Expect(!Meant.Names("example.edu", w), w);
+            foreach (var other in new[] { "example.com", "schoolweb.example", "notexample.edu" }) Expect(!Meant.Names(other, "check the timetable on schoolweb"), other);
+            Expect(Meant.Names("youtube.com", "open youtube"));
+            // "Open schoolweb" needs no model then, and goes to the very address.
+            OnlyNamed? open(string x, string? app = null) => OnlyNamed.Find(x, [], _ => app);
+            Expect(open("open schoolweb") == new OnlyNamed(U("https://my.example.edu")) && open("open the schoolweb website") == open("open schoolweb"));
+            Expect(open("open youtube") == new OnlyNamed(U("https://www.youtube.com")) && open("open the weather") == null && open("open schoolweb", @"C:\Schoolweb.exe") == null);
+            Meant.Add(new Dictionary<string, string[]> { ["my.example.edu"] = ["schoolweb"], ["www.example.com"] = ["schoolweb"], ["chase.com"] = ["moneyplace"] });
+            Expect(open("open schoolweb") == null, "two sites by that name");
+            if (open("open moneyplace") is { Page: { } page }) Expect(Rules.Site(page, askedByUser: true) != null, "what is off limits stays that");
+        }
+        finally { Meant.Add(new Dictionary<string, string[]>()); }
     }
     // What they have said last wins, for sites and apps as well as for mail.
     [Fact] public void WhatTheyTookBack()
@@ -76,8 +102,8 @@ public class MeantTests : Checks
     // Only these put a task off. Everything else is for now.
     [Fact] public void LaterOnlyInTheirWords()
     {
-        foreach (var (s, g) in new[] { ("find me a flight to Rome later", "Find me a flight to Rome"), ("Later, clean up my downloads folder.", "Clean up my downloads folder"), ("after that, open YouTube", "Open YouTube"), ("when you're done, summarize this page", "Summarize this page"), ("open github once you're finished with that", "Open github"), ("open the video later", "Open the video"), ("check what's new when you're done", "Check what's new"), ("add book a table to your list", "Book a table"), ("add buy a train ticket to the queue", "Buy a train ticket"), ("Later, email Sam the list", "Email Sam the list"), ("When you're done, send Alex the list", "Send Alex the list"), ("add order a pizza to the task list", "Order a pizza"), ("add find a hotel to the end of your list", "Find a hotel"), ("check the weather later", "Check the weather"), ("add find me a flight to the queue", "Find me a flight"), ("find me a hotel in Lisbon and add it to the end of the queue", "Find me a hotel in Lisbon"), ("put this at the end of the line: write a note about the bridge", "Write a note about the bridge"), ("send the mail to Grace later", "Send the mail to Grace"), ("look for a table for two later", "Look for a table for two"), ("summarize it later", "Summarize it"), ("ok, do the translation, then please open my notes later on", null) }) { Expect(g == null || Words.Later(s) == g, $"{s} {(Words.Later(s) ?? "-")}"); }
-        foreach (var s in new[] { "open up Sam's newest video", "add this video to watch later", "remind me later to call Grace", "add this song to the queue", "add milk to my shopping list", "find a later flight", "look up what happened later that day", "add milk to the list", "write a mail to Grace that I come later today", "find the video about queues", "is this open later tonight", "what comes after that", "see you later", "open the todo list", "check if it's going to rain later", "find a restaurant that's open later", "find restaurants open later", "look up what happened after that", "find out who won afterwards", "add buy milk to my to-do list", "add buy milk to my list", "find flights leaving later", "tell Grace I'll call her later", "send mom a message that I'll be home later", "reply to Bob that we can talk later", "email the dean that I'll send the form later", "write Grace that I can't make it until later", "tell Grace to call me later", "tell Grace I'll call her once it's done", "open it now, not later", "add buy milk to the list", "put call mom on the list", "Add buy milk to the list, please", "Add to the list: buy milk", "Add read chapter 5 to the list", "Message Alex talk later", "text Sam see you later", "tell Alex we'll catch up later" }) { Expect(Words.Later(s) == null, $"{s} {(Words.Later(s) ?? "-")}"); }
+        foreach (var (s, g) in new[] { ("find me a flight to Rome later", "Find me a flight to Rome"), ("Later, clean up my downloads folder.", "Clean up my downloads folder"), ("after that, open YouTube", "Open YouTube"), ("when you're done, summarize this page", "Summarize this page"), ("open github once you're finished with that", "Open github"), ("open the video later", "Open the video"), ("check what's new when you're done", "Check what's new"), ("add book a table to your list", "Book a table"), ("add buy a train ticket to the queue", "Buy a train ticket"), ("Later, email Sam the list", "Email Sam the list"), ("When you're done, send Alex the list", "Send Alex the list"), ("add order a pizza to the task list", "Order a pizza"), ("add find a hotel to the end of your list", "Find a hotel"), ("check the weather later", "Check the weather"), ("add find me a flight to the queue", "Find me a flight"), ("find me a hotel in Lisbon and add it to the end of the queue", "Find me a hotel in Lisbon"), ("put this at the end of the line: write a note about the bridge", "Write a note about the bridge"), ("send the mail to Grace later", "Send the mail to Grace"), ("look for a table for two later", "Look for a table for two"), ("summarize it later", "Summarize it"), ("write the call notes later", "Write the call notes"), ("Add check flights to the end of your tasks", "Check flights"), ("put this at the end of the queue: find a hotel", "Find a hotel"), ("message Alex about the bridge later", "Message Alex about the bridge"), ("email Sam the dinner plans later", "Email Sam the dinner plans"), ("ok, do the translation, then please open my notes later on", null) }) { Expect(g == null || Words.Later(s) == g, $"{s} {(Words.Later(s) ?? "-")}"); }
+        foreach (var s in new[] { "open up Sam's newest video", "add this video to watch later", "remind me later to call Grace", "add this song to the queue", "add milk to my shopping list", "find a later flight", "look up what happened later that day", "add milk to the list", "write a mail to Grace that I come later today", "find the video about queues", "is this open later tonight", "what comes after that", "see you later", "open the todo list", "check if it's going to rain later", "find a restaurant that's open later", "find restaurants open later", "look up what happened after that", "find out who won afterwards", "add buy milk to my to-do list", "add buy milk to my list", "find flights leaving later", "tell Grace I'll call her later", "send mom a message that I'll be home later", "reply to Bob that we can talk later", "email the dean that I'll send the form later", "write Grace that I can't make it until later", "tell Grace to call me later", "tell Grace I'll call her once it's done", "open it now, not later", "add buy milk to the list", "put call mom on the list", "Add buy milk to the list, please", "Add to the list: buy milk", "Add read chapter 5 to the list", "Message Alex talk later", "text Sam see you later", "tell Alex we'll catch up later", "Message Alex let's meet later", "Reply to Alex maybe later", "message my boss sorry I'll call later", "Add see attached at the end", "text Sam, let's meet later", "tell Sam let's meet later", "email Sam sorry maybe later", "write a summary and add it to the end", "find the citation and put it at the end", "download the logo and put it at the end", "text John Smith, let's meet later", "message Sam, let's meet later" }) { Expect(Words.Later(s) == null, $"{s} {(Words.Later(s) ?? "-")}"); }
     }
     [Fact] public void WhatKindOfPageItIs()
     {
@@ -94,5 +120,33 @@ public class MeantTests : Checks
     {
         foreach (var (h, s) in new[] { ("github.com", "github.com"), ("gist.github.com", "github.com"), ("a.b.example.co.uk", "example.co.uk"), ("ada.github.io", "ada.github.io"), ("x.ada.github.io", "ada.github.io"), ("team.slack.com", "team.slack.com"), ("localhost", "localhost"), ("10.0.0.1", "10.0.0.1"), ("WWW.Shop.DK", "shop.dk") }) { Expect(Logins.Site(h) == s, $"{h}"); }
     }
-
+    // "Read what Sam wrote" asks for the messages. What somebody has said about something may be in the news.
+    [Fact] public void WhatSomebodyHasWrittenToThem()
+    {
+        Uri chat = u("https://web.whatsapp.com/"), mail = u("https://mail.google.com/mail/u/0");
+        foreach (var s in new[] { "Read what Sam wrote me", "read me what Anna Lee said to me yesterday", "did he write back", "Has Sam answered me yet?", "what did my boss write back?", "tell me what Sam sent me", "see if she wrote me", "has my sister replied", "did he text me", "did my mom text me", "did she reply to me", "did sam write to me", "did he write back about the lease", "open the link Sam sent me", "check the file my boss sent me", "did he text me back" }) { Expect(Meant.Messages(chat, s) && Meant.Messages(mail, s) && Meant.Messages("Messages", s), s); }
+        foreach (var s in new[] { "show me what Trump said today", "see what Apple said", "tell me what Trump wrote", "Has Apple responded?", "Amazon sent me the wrong size, find out how to return it", "the school sent me a letter, look up what it means", "what did the president say about taxes", "read what Hemingway wrote in 1926", "find the article Sam wrote about bridges", "look up who wrote this song", "don't read what Sam wrote", "answer this question", "write back in time", "did they write about the war", "has he replied to my comment on YouTube" }) { Expect(!Meant.Messages(chat, s) && !Meant.Messages("Messages", s), s); }
+        foreach (var s in new[] { "Did Mom text me?", "has Alex messaged me yet", "send a text to Alex", "write Sam a quick text", "shoot him a text that I'm late", "send my mom a text", "send John Smith a text", "send a text", "send a quick text", "did Sam text", "did Sam text yet" }) { Expect(Meant.Messages("Messages", s), s); }
+        foreach (var s in new[] { "send a text file to the printer", "find a text field", "did the text change?", "write a short text about cats", "send the text document", "did the text yet appear" }) { Expect(!Meant.Messages("Messages", s), s); }
+    }
+    [Fact] public void WhatTheirMessagesAreAbout()
+    {
+        Uri chat = u("https://web.whatsapp.com/");
+        foreach (var s in new[] { "did he reply about the invoice", "did she answer about Friday", "did he write to me about the lease", "did they respond yet" }) { Expect(Meant.Messages(chat, s), s); }
+        foreach (var s in new[] { "did they write about the war", "has she written about cooking" }) { Expect(!Meant.Messages(chat, s), s); }
+        foreach (var (p, s) in new[] { ("wallpaper", "change my PC’s background"), ("storage", "my computer’s full"), ("storage", "my laptop's almost full"), ("clock", "the time’s wrong"), ("clock", "my times wrong"), ("storage", "my pcs full") }) { Expect(SettingsPage.Named(p)!.IsMeant(s), s); }
+        foreach (var s in new[] { "email Sam, do it later", "message John Smith, do it later" }) { Expect(Words.Later(s) != null, s); }
+    }
+    // "Don't check Gmail, check Outlook": the no ends where the next wish begins, and not in a list of what they don't want.
+    [Fact] public void ANoEndsWhereTheNextWishBegins()
+    {
+        Uri gmail = u("https://mail.google.com/mail/u/0"), outlook = u("https://outlook.live.com/mail/");
+        Expect(Meant.Messages(outlook, "Don't check Gmail, check Outlook") && !Meant.Messages(gmail, "Don't check Gmail, check Outlook"));
+        foreach (var s in new[] { "don't use gmail, please open outlook", "don't check gmail, check outlook for anything from Sam", "don't check gmail, go to outlook for anything from Sam" }) { Expect(Meant.Messages(outlook, s) && !Meant.Messages(gmail, s), s); }
+        // Said later, each of them takes the first one back.
+        foreach (var s in new[] { "skip gmail, check outlook", "ignore gmail, check outlook", "not gmail, check outlook", "don't bother with gmail, check outlook", "don't check gmail, check outlook", "never mind gmail, check outlook" }) { Expect(!Meant.Messages(gmail, "check gmail\n" + s), s); }
+        foreach (var s in new[] { "never mind my mail, open youtube", "skip gmail", "Skip Gmail.", "ignore gmail", "nvm gmail", "not gmail", "don't bother with gmail", "don't bother with my mail" }) { Expect(!Meant.Messages(gmail, "check my mail\n" + s), s); }
+        foreach (var s in new[] { "skip emails from Bob", "skip spam emails", "don't email anybody", "don't reply", "skip the first one" }) { Expect(Meant.Messages(gmail, "check my mail\n" + s), s); }
+        foreach (var s in new[] { "don't read my mail, open my messages or look at my photos", "don't touch my files, read my mail or anything", "never open my mail, check my inbox or reply to anybody", "Do not, under any circumstances, open my mail", "don't, please, read my mail", "don't touch my files, open my mail, look at my photos", "don't open my mail", "Don't look at my files, check my mail or messages", "Don't look at my photos, check my mail or my notes", "Never look at my photos, read my mail and check my messages", "Don't go through my notes, read my messages without asking", "do not under any circumstances, open my mail", "should not ever, open my mail", "don't open any files, read any mail", "don't look at my files, read my mail under any circumstances", "don't look at my files, read my mail/messages", "never look at my photos, read my mail", "find a flight to Rome and get back to me" }) { Expect(!Meant.Messages(gmail, s) && !Meant.Messages("Messages", s), s); }
+    }
 }
