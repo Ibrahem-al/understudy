@@ -204,12 +204,12 @@ public sealed class Browsers : IBrowser
     {
         if (In(tab) is not { } f) return false;
         var s = await f.Look(true);
-        if (f.Find(s, tab) is not { IsShown: true } || s.Back is not { } back || s.Asks != null) return false;
+        if (f.Find(s, tab) is not { IsShown: true } || s.Asks != null) return false;
         if (pass.Refusal is { } no) throw new Failure(no);
-        // In Firefox this button also opens a list, and pressed from here it does neither.
-        if (f.Maker.Kind == "MozillaWindowClass" && pass.MayTouch)
+        // In Firefox this button also opens a list, and pressed from here it does neither. Chrome sometimes doesn't show it to screen readers.
+        if (s.Back is not { } back || f.Maker.Kind == "MozillaWindowClass" && pass.MayTouch)
         {
-            if (!await f.Do(() => Eyes.Flag(back, Id.UIA_IsEnabledPropertyId)) || !await Show(tab)) return false;
+            if (!pass.MayTouch || s.Back is { } b && !await f.Do(() => Eyes.Flag(b, Id.UIA_IsEnabledPropertyId)) || !await Show(tab)) return false;
             await Press(f, "alt+left", pass);
             return await Left(f, tab, s, 3);
         }
@@ -353,7 +353,7 @@ internal sealed class Frame(HWND window, Browsers.Maker maker, Eyes read, Eyes a
         var s = await Look(true);
         Id[] all = [Id.UIA_NamePropertyId, Id.UIA_AutomationIdPropertyId, Id.UIA_LegacyIAccessibleStatePropertyId, Id.UIA_LegacyIAccessibleDescriptionPropertyId, Id.UIA_HelpTextPropertyId, Id.UIA_FullDescriptionPropertyId, Id.UIA_ItemStatusPropertyId, Id.UIA_AriaPropertiesPropertyId, Id.UIA_IsEnabledPropertyId];
         string one(string what, IUIAutomationElement? e) => $"{what}: " + (e == null ? "none" : string.Join(" | ", all.Select(p => { try { return $"{e.GetCurrentPropertyValue(p)}"; } catch (Exception x) { return $"0x{x.HResult:X}"; } })));
-        return await read.Do(() => string.Join('\n', [one("page", s.Page), one("button", s.Reload), .. s.Tabs.Where(t => t.IsShown).Select(t => one("tab", t.E))]));
+        return await read.Do(() => string.Join('\n', [one("page", s.Page), one("button", s.Reload), .. s.Tabs.Where(t => t.IsShown).Select(t => one("tab", t.E)), .. s.Reload == null || s.Back == null ? [read.Tree(window)] : Array.Empty<string>()]));
     }
     internal async Task<string> Around(string name) { var s = await Look(true); return s.Page is { } p ? await read.Do(() => read.Way(p, name)) : "no page"; }
     public async Task<bool> IsLoading()

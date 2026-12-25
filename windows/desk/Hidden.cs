@@ -66,21 +66,35 @@ public sealed class HiddenPage : ISurface, IPatient
     {
         if (engine is { IsFaulted: false, IsCanceled: false } e) return e;
         if (Interlocked.Exchange(ref isTidy, 1) == 0) Tidy(Home.Path("web"));
-        return engine = CoreWebView2Environment.CreateAsync(null, Home.Path("web"), new CoreWebView2EnvironmentOptions
+        return engine = start(Home.Path("web"));
+        static async Task<CoreWebView2Environment> start(string folder)
+        {
+            var e = await CoreWebView2Environment.CreateAsync(null, folder, options());
+            // It ends soon after the last page has been closed, and only then lets go of the folders.
+            e.BrowserProcessExited += (_, _) => Tidy(folder);
+            return e;
+        }
+        static CoreWebView2EnvironmentOptions options() => new()
         {
             // Windows tells the engine that nobody sees its window, and then pages would stand still.
             AdditionalBrowserArguments = "--disable-features=CalculateNativeWinOcclusion --mute-audio --autoplay-policy=user-gesture-required --disable-backgrounding-occluded-windows --disable-renderer-backgrounding",
             AreBrowserExtensionsEnabled = false,
-        });
+        };
     }
     private static int isTidy;
     private const string private_ = "page-";
-    /// <summary>The engine removes the profiles of closed pages when it ends itself, soon after the last page. When the app ended in the middle, by a crash or without power, some are left, and they go now.</summary>
+    /// <summary>The profiles of the pages that are open.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> open = [];
+    private string profile = "";
+    /// <summary>Removes the profiles of closed pages: when the engine has ended, and at the start those that are left because the app ended in the middle, by a crash or without power.</summary>
     internal static void Tidy(string folder)
     {
-        if (!Directory.Exists(folder)) return;
-        foreach (var d in Directory.GetDirectories(folder, $"WV2Profile_{private_}*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true }))
-            try { Directory.Delete(d, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var web = Path.Combine(folder, "EBWebView");
+        if (!Directory.Exists(web)) return;
+        const string begins = "WV2Profile_";
+        foreach (var d in Directory.GetDirectories(web, $"{begins}{private_}*"))
+            if (!open.ContainsKey(Path.GetFileName(d)[begins.Length..]))
+                try { Directory.Delete(d, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
     /// <summary>Whether the engine is on this PC. Every Windows 11 has it, unless somebody has taken it away.</summary>
     public static bool IsThere { get { try { return !string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString()); } catch (WebView2RuntimeNotFoundException) { return false; } } }
@@ -113,7 +127,8 @@ public sealed class HiddenPage : ISurface, IPatient
         var e = await Engine();
         stop.ThrowIfCancellationRequested();
         var o = e.CreateCoreWebView2ControllerOptions();
-        (o.ProfileName, o.IsInPrivateModeEnabled) = (private_ + Guid.NewGuid().ToString("N")[..12], true);
+        open[profile = private_ + Guid.NewGuid().ToString("N")[..12]] = true;
+        (o.ProfileName, o.IsInPrivateModeEnabled) = (profile, true);
         controller = await e.CreateCoreWebView2ControllerAsync((nint)Win.N(home), o);
         stop.ThrowIfCancellationRequested();
         (controller.BoundsMode, controller.ShouldDetectMonitorScaleChanges, controller.RasterizationScale) = (CoreWebView2BoundsMode.UseRawPixels, false, 1);
@@ -578,10 +593,12 @@ public sealed class HiddenPage : ISurface, IPatient
         Release();
         if (web != null)
         {
-            // The profile goes with everything that the pages have left in it.
-            try { web.Stop(); var p = web.Profile; controller.Close(); p.Delete(); } catch (Exception e) when (e is COMException or InvalidOperationException or ObjectDisposedException) { }
+            // The profile goes with everything that the pages have left in it. That has to be said while it is still open.
+            foreach (var step in new Action[] { web.Stop, () => web.Profile.Delete(), controller.Close })
+                try { step(); } catch (Exception e) when (e is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
         else if (controller != null) controller.Close();
+        open.TryRemove(profile, out _);
         if (!home.IsNull) { PInvoke.DestroyWindow(home); home = default; }
         await Task.CompletedTask;
     }

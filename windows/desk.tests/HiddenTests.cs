@@ -83,7 +83,10 @@ public class HiddenTests : Real
         // If the engine calls them something else one day, this says so.
         try { Expect(left().Length > 0, string.Join(' ', Directory.GetDirectories(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 1 }))); }
         finally { await p.Close(); }
-        Expect(await Until(() => Task.FromResult(left().Length == 0), 30), string.Join(' ', left()));
+        Expect(await Until(() => Task.FromResult(left().Length == 0), 30), $"{string.Join(' ', left())}; {System.Diagnostics.Process.GetProcessesByName("msedgewebview2").Length} of the engine are running");
+        // The next page starts it again.
+        var (next, web) = await Open("/page.html");
+        try { Expect(await web.Says("Practice page"), await web.Text()); } finally { await next.Close(); }
         var old = Path.Combine(Path.GetTempPath(), $"us-web-{Guid.NewGuid():N}");
         Directory.CreateDirectory(Path.Combine(old, "EBWebView", "WV2Profile_page-0123456789ab", "Cache"));
         Directory.CreateDirectory(Path.Combine(old, "EBWebView", "Default"));

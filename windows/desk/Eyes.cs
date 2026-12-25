@@ -133,6 +133,21 @@ internal sealed class Eyes
         return string.Join('\n', all);
     }
 
+    /// <summary>For a test: everything around the page, also what screen readers pass over.</summary>
+    internal string Tree(HWND window)
+    {
+        List<string> all = [];
+        void add(IUIAutomationElement e, int depth)
+        {
+            if (all.Count > 250 || depth > 24) return;
+            all.Add($"{new string(' ', depth)}{e.CurrentControlType} {e.CurrentClassName} #{e.CurrentAutomationId} “{e.CurrentName.ToString().Cut(40)}” {Rect(e)}");
+            if ((int)e.CurrentControlType == Understudy.Node.Document && Rect(e).Height > 200) return;
+            for (var c = ui.RawViewWalker.GetFirstChildElement(e); c != null; c = ui.RawViewWalker.GetNextSiblingElement(c)) try { add(c, depth + 1); } catch (COMException x) { all.Add($"0x{x.HResult:X}"); }
+        }
+        add(ui.ElementFromHandle(window), 0);
+        return string.Join('\n', all);
+    }
+
     private const int most = 30_000;
     /// <summary>As the rest of the program knows it, with everything that came along.</summary>
     internal static Node Node(IUIAutomationElement e, bool isPage, bool isDialog = false)
