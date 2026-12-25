@@ -86,7 +86,8 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     private async Task Current() { if (Awake.Now - looked > 0.15) await Read(); }
     public async Task<Control?> About(Act a)
     {
-        await Current();
+        if (a.Id == null && a.Kind is "type" or "key" && (!app.IsInFront && pass.MayTouch && Refusal == null && await app.ComeForward() || app.IsInFront == (reading.Focused == null))) await Fresh();
+        else await Current();
         var c = reading.About(a, app.Title, marked);
         judged = (a, c, a.Id == null && a.Kind is ("type" or "key") ? reading.Focused?.Key : null);
         return c;
@@ -337,8 +338,8 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         // Not when it has the keyboard already, because that would drop what is selected in it.
         if (n != null && (await app.Focused())?.Key != n.Key) await app.Focus(n);
         if ((await Astray(n, a.Id, a.Kind == "key" ? text : null) ?? Refusal) is { } no) return no;
-        if (n == null && judged?.Keyboard is { } j && await app.Focused() is { } has && has.Key != j) return Elsewhere;
         var k = Keys.Read(text);
+        if (n == null && judged is { } j && await app.Focused() is { } has && has.Key != j.Keyboard && (j.Keyboard != null || a.Kind == "type" || !(Keys.OnlyMoves(text) || k.Mods.Contains("ctrl") && k.Key is not ("return" or "delete" or "v" or "x")))) return Elsewhere;
         if (a.Kind == "key" && k.Key == "v" && k.Mods.Contains("ctrl") && app.HasCopiedSecret) return "NOT DONE: what the user has copied is a password, and those are off limits";
         // Copying and saving leave it as it is.
         if ((a.Kind == "type" || !(Keys.OnlyMoves(text) || k.Key is "c" or "s" && k.Mods.SetEquals(["ctrl"]))) && await LongSelected() is { } most) return most;

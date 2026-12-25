@@ -1058,4 +1058,165 @@ public sealed class AppTests : Checks
         for (var k = 0; k < 2; k++) Expect(await one("Outlook", "to read", "") && asked.SequenceEqual([Asks.AppOnce]));
         Expect(await login("find my newest email")("Outlook", "to read", "") && asked.Count == 1);
     });
+    /// <summary>An app behind another window doesn't report what has its keyboard until it comes to the front. Judging keyless input brings it forward first (when allowed), and Press also catches focus that appears afterwards.</summary>
+    [Fact] public void BehindAppJudgesRealFocus() => Loop.Run(async () =>
+    {
+        List<string> asked = [];
+        var t = new Stand
+        {
+            Makes = p => new(p, new())
+            {
+                Windows =
+                [
+                    new("window", Node.Window, "Untitled",
+                        new Thing("title", Node.Edit, "Title") { Value = "old", Rect = new(120, 90, 200, 20) },
+                        new Thing("secret", Node.Edit, "Password") { IsPassword = true, Rect = new(120, 130, 200, 20) },
+                        new Thing("ask", Node.Window, "",
+                            new Thing("asks", Node.Text, "Delete “Layer 1”?") { Rect = new(300, 90, 200, 20) },
+                            new Thing("ok", Node.Button, "Delete") { Rect = new(500, 180, 60, 20) }) { IsDialog = true, Rect = new(300, 80, 300, 150) }) { Rect = new(100, 50, 800, 600) },
+                ],
+                Keyboard = "ok",
+            },
+        };
+        var s = t.Session("work in Notepad", (_, d) => { asked.Add(d); return Task.FromResult(true); });
+        Expect(!(await s.Open("Notepad")).Failed);
+        // App behind, "Delete" focused: key return with and without harmless must ask, and press nothing.
+        t.App.IsInFront = false;
+        t.App.Keyboard = "ok";
+        var r = await s.Do([Do("key", text: "return")]);
+        Expect(r.Failed && r.Text.Contains("the user has to agree first") && t.App.Calls.Count == 0, r.Text);
+        t.App.IsInFront = false;
+        r = await s.Do([Do("key", text: "return", harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("the user has to agree first") && t.App.Calls.Count == 0, r.Text);
+        // App behind, ordinary field focused: type goes through once.
+        t.App.IsInFront = false;
+        t.App.Keyboard = "title";
+        r = await s.Do([Do("type", text: "hello")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["type hello"]) && t.App["title"].Value == "oldhello", $"{r.Text} {string.Join('|', t.App.Calls)}");
+        // App behind, fails to come forward: refused without typing, and no loop.
+        t.App.Calls.Clear();
+        t.App.IsInFront = false;
+        t.App.CanComeForward = false;
+        var beforeCalls = t.App.ComeForwardCalls;
+        r = await s.Do([Do("type", text: "nope")]);
+        Expect(r.Failed && r.Text.Contains("come to the front") && t.App.Calls.Count == 0 && t.App.ComeForwardCalls - beforeCalls <= 2, $"{r.Text} calls={t.App.ComeForwardCalls - beforeCalls}");
+        t.App.Keyboard = "ok";
+        beforeCalls = t.App.ComeForwardCalls;
+        r = await s.Do([Do("key", text: "return", harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("come to the front") && t.App.Calls.Count == 0 && t.App.ComeForwardCalls - beforeCalls <= 2, $"{r.Text} calls={t.App.ComeForwardCalls - beforeCalls}");
+        t.App.CanComeForward = true;
+        // Whole-window shortcuts and moves still work when the app is behind (both with focus and without).
+        foreach (var kb in new[] { "title", null })
+        {
+            t.App.Keyboard = kb;
+            foreach (var key in new[] { "ctrl+s", "escape", "tab", "down" })
+            {
+                t.App.Calls.Clear();
+                t.App.IsInFront = false;
+                r = await s.Do([Do("key", text: key)]);
+                Expect(!r.Failed && t.App.Calls.SequenceEqual([$"key {key}"]), $"kb={kb} key={key}: {r.Text}");
+            }
+        }
+        // Second line of defence: nothing focused when judged, then "Delete" gets focus before Press.
+        t.App.IsInFront = true;
+        t.App.Keyboard = null;
+        t.App.LiveFocused = () => t.App["ok"].Of("ok");
+        t.App.Calls.Clear();
+        r = await s.Do([Do("key", text: "return", harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("something else has got the keyboard") && t.App.Calls.Count == 0, r.Text);
+        r = await s.Do([Do("type", text: "hi")]);
+        Expect(r.Failed && r.Text.Contains("something else has got the keyboard") && t.App.Calls.Count == 0, r.Text);
+        foreach (var key in new[] { "escape", "tab", "down", "ctrl+s" })
+        {
+            t.App.Calls.Clear();
+            r = await s.Do([Do("key", text: key)]);
+            Expect(!r.Failed && t.App.Calls.SequenceEqual([$"key {key}"]), $"live {key}: {r.Text}");
+        }
+        t.App.LiveFocused = null;
+        // In AskUser while the app is behind, the question is about the control that really has the keyboard, and the yes covers it.
+        t.App.Calls.Clear();
+        t.App.IsInFront = false;
+        t.App.Keyboard = "ok";
+        Expect((await s.AskUser("Delete Layer 1?", null, Do("key", text: "return"))).Yes == true);
+        r = await s.Do([Do("key", text: "return")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["key return"]), r.Text);
+        // Same for a field whose Return submits a button: AskUser names that button.
+        t.App.Windows[0].Inside.RemoveAll(x => x.Key == "ask");
+        t.App.Windows[0].Inside.Add(new("send", Node.Button, "Send") { Rect = new(120, 160, 60, 20) });
+        await s.Look();
+        t.App.Calls.Clear();
+        t.App.IsInFront = false;
+        t.App.Keyboard = "title";
+        asked.Clear();
+        Expect((await s.AskUser("Send it?", null, Do("key", text: "return"))).Yes == true);
+        Expect(asked.Count == 1 && asked[0].Contains("“Send”"), string.Join('|', asked));
+        r = await s.Do([Do("key", text: "return")]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["key return"]), r.Text);
+        // App behind, password field focused: type is refused as off limits, nothing typed.
+        t.App.Calls.Clear();
+        t.App.IsInFront = false;
+        t.App.Keyboard = "secret";
+        r = await s.Do([Do("type", text: "hunter2")]);
+        Expect(r.Failed && r.Text.Contains("off limits") && s.Refused && t.App.Calls.Count == 0, r.Text);
+        await s.Close();
+    });
+    /// <summary>When another task has the hands, a behind app waits before coming forward to judge keyless input, then judges by the real focus.</summary>
+    [Fact] public void BehindAppWaitsForHandsBeforeJudging() => Loop.Run(async () =>
+    {
+        var t = new Several();
+        t.Notepad.Windows[0].Inside.RemoveAll(x => x.Key == "ask");
+        t.Notepad.Windows[0].Inside.Add(new("cancel", Node.Button, "Cancel") { Rect = new(420, 180, 60, 20) });
+        t.Notepad.Windows[0].Inside.Add(new("ok", Node.Button, "Delete") { Rect = new(500, 180, 60, 20) });
+        bool isOpen = false, may1 = false, calc1Done = false, sawBehind1 = false, may2 = false, calc2Done = false, sawBehind2 = false;
+        Result? deleteResult = null, typeResult = null;
+        t.Does["Notepad"] = async s =>
+        {
+            Expect(!(await s.Open("Notepad")).Failed);
+            isOpen = true;
+            while (!may1) await Task.Delay(10);
+            t.Notepad.IsInFront = false;
+            t.Notepad.Keyboard = "ok";
+            await s.Look();
+            deleteResult = await s.Do([Do("key", text: "return", harmless: true)]);
+            Expect(calc1Done, "waited for first Calculator before judging return");
+            while (!may2) await Task.Delay(10);
+            t.Notepad.IsInFront = false;
+            t.Notepad.Keyboard = "title";
+            await s.Look();
+            typeResult = await s.Do([Do("type", text: "after")]);
+            Expect(calc2Done, "waited for second Calculator before typing");
+        };
+        t.Does["Calculator"] = async s =>
+        {
+            Expect(!(await s.Open("Calculator")).Failed && !(await s.Do([Do("key", text: "ctrl+i", harmless: true)])).Failed);
+            may1 = true;
+            await Eventually("Notepad waits for return", () => !string.IsNullOrEmpty(t.Desk.Job(1)?.Why));
+            await Task.Delay(200);
+            sawBehind1 = !t.Notepad.IsInFront;
+            Expect(!t.Calls.Contains("key return") && !t.Notepad.IsInFront, "didn't steal focus while Calculator held hands");
+            Expect(!(await s.Do([Do("key", text: "ctrl+u", harmless: true)])).Failed);
+            calc1Done = true;
+        };
+        t.Does["Calculator 2"] = async s =>
+        {
+            Expect(!(await s.Open("Calculator")).Failed && !(await s.Do([Do("key", text: "ctrl+b", harmless: true)])).Failed);
+            may2 = true;
+            await Eventually("Notepad waits for type", () => !string.IsNullOrEmpty(t.Desk.Job(1)?.Why));
+            await Task.Delay(200);
+            sawBehind2 = !t.Notepad.IsInFront;
+            Expect(!t.Calls.Contains("type after") && !t.Notepad.IsInFront, "didn't steal focus while Calculator 2 held hands");
+            Expect(!(await s.Do([Do("key", text: "ctrl+u", harmless: true)])).Failed);
+            calc2Done = true;
+        };
+        var a = t.Add("Notepad");
+        await Eventually("open", () => isOpen);
+        var c1 = t.Add("Calculator");
+        Expect((await t.Desk.Wait(c1, 10))?.State == JobState.Done);
+        await Eventually("delete judged", () => deleteResult != null);
+        var c2 = t.Add("Calculator 2");
+        foreach (var i in new[] { c2, a }) { var j = await t.Desk.Wait(i, 10); Expect(j?.State == JobState.Done, j?.Answer); }
+        Expect(sawBehind1 && sawBehind2, "Notepad stayed behind while both Calculator tasks worked");
+        Expect(deleteResult is { Failed: true } && deleteResult.Text.Contains("the user has to agree first") && !t.Calls.Contains("key return"), deleteResult?.Text);
+        Expect(typeResult is { Failed: false } && t.Calls.Count(x => x == "type after") == 1 && t.Notepad["title"].Value == "oldafter", $"{typeResult?.Text} {string.Join('|', t.Calls)}");
+    });
 }

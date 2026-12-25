@@ -82,15 +82,17 @@ internal sealed class PretendApp : IApp
     private void Popup(string key, List<Thing> items) => Windows.Add(new($"popup {key}", Node.Menu, "", [.. items]) { Rect = new(100, 70, 200, 200) });
     private void Shut() => Windows.RemoveAll(w => w.Key.StartsWith("popup "));
 
+    public bool CanComeForward { get; set; } = true;
+    public int ComeForwardCalls { get; private set; }
     public Func<Node?>? LiveFocused { get; set; }
-    public Task<List<Node>> Look() { var all = Windows.Select(w => w.Of(Keyboard)).ToList(); Reading.GiveKeyboard(all, Keyboard); return Task.FromResult(all); }
+    public Task<List<Node>> Look() { var k = IsInFront ? Keyboard : ""; var all = Windows.Select(w => w.Of(k)).ToList(); Reading.GiveKeyboard(all, k); return Task.FromResult(all); }
     public async Task<Node?> Focused()
     {
-        if (!IsInFront) { if (!Pass.MayTouch) return null; await ComeForward(); }
+        if (!IsInFront) { if (!Pass.MayTouch) return null; if (!await ComeForward()) throw new Failure("its window doesn’t come to the front, so nothing was pressed"); }
         return LiveFocused != null ? LiveFocused() : (await Look()).SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard);
     }
     public Task<List<Node>> Others() => Task.FromResult(Behind.Select(b => new Node { Key = $"behind {b}", Type = Node.Window, Name = b }).ToList());
-    public Task<bool> ComeForward() => Task.FromResult(IsInFront = true);
+    public Task<bool> ComeForward() { ComeForwardCalls++; if (!CanComeForward) return Task.FromResult(false); if (!IsInFront) Pass.Brings(); return Task.FromResult(IsInFront = true); }
     public Picture? Picture { get; set; }
     public Task<Picture> Shoot() => Task.FromResult(Picture ?? throw new Failure("no picture here"));
     public Task<bool> Press(Node n)
@@ -137,10 +139,11 @@ internal sealed class PretendApp : IApp
     public Task<bool> IsSeen(Node n) => Task.FromResult(Lies is not { } f || f(n.Rect.MidX, n.Rect.MidY) is { } k && Find(k) != null && ((Thing)n.Handle!).All().Any(t => t.Key == k));
     public Task<int> Selected() => Task.FromResult(Chosen.Length);
     private void Ask() { if (!Pass.MayTouch) throw new NeedsHands(); if (Pass.Refusal is { } no) throw new Failure(no); }
+    private async Task Front() { Ask(); if (!IsInFront && !await ComeForward()) throw new Failure("its window doesn’t come to the front, so nothing was pressed"); }
     public Task Click(double x, double y, int times, bool isRight) { Ask(); Calls.Add($"{(isRight ? "right" : times == 2 ? "double" : "click")} {x},{y}"); if (isRight && Context.Count > 0) Popup("context", Context); return Task.CompletedTask; }
     public Task Drag(double x, double y, double toX, double toY, bool isRight, double seconds) { Ask(); Calls.Add($"drag {toX},{toY}"); return Task.CompletedTask; }
     public Task Wheel(double x, double y, bool isUp) { Ask(); return Task.CompletedTask; }
-    public Task Key(string key, double hold) { Ask(); if (key == "escape") Shut(); Calls.Add($"key {key}"); if (key == "tab" && TabTo != null) Keyboard = TabTo; if (key == "return" && ReturnTo is { } to) _ = Later(to); return Task.CompletedTask; }
+    public async Task Key(string key, double hold) { await Front(); if (key == "escape") Shut(); Calls.Add($"key {key}"); if (key == "tab" && TabTo != null) Keyboard = TabTo; if (key == "return" && ReturnTo is { } to) _ = Later(to); }
     private async Task Later(string to) { await Task.Delay(50); Keyboard = to; }
-    public Task Type(string text) { Ask(); Calls.Add($"type {text}"); if (Find(Keyboard) is { Type: Node.Edit } t) t.Value += text; return Task.CompletedTask; }
+    public async Task Type(string text) { await Front(); Calls.Add($"type {text}"); if (Find(Keyboard) is { Type: Node.Edit } t) t.Value += text; }
 }

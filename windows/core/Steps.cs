@@ -345,8 +345,17 @@ public sealed partial class Session
         var left = isClick ? await w.LeaveField(press) : Left.Nothing;
         if (left == Left.Question) return new("The page asks something first. Look, answer that, and then ask the user.", true);
         var loads = await w.Loads();
-        var found = await w.About(press);
-        var row = await w.Row(press);
+        var needsFront = w is AppSurface { IsInFront: false } && press.Id == null && press.Kind is "type" or "key";
+        if (needsFront && Front != null) await Front.Hands(true);
+        Control? found;
+        string row;
+        try
+        {
+            if (needsFront && Front != null) await Front.LetGo(isStep: true);
+            found = await w.About(press);
+            row = await w.Row(press);
+        }
+        finally { if (needsFront && w is IBefore b) Front?.HandsDone(b); }
         if (press.Id is { } i && found == null) return new($"There is no [{i}] in the window.", true);
         // The question is about what was there before, such as a total that is only worked out now.
         if (left == Left.Field && (then?.Name != found?.Name || then?.Role != found?.Role || there != row)) return new("The page changed when the field before this was left, so the question may no longer be right, and the user was not asked. Look, and ask about what is there now. If something there changes all the time, such as a countdown, say so instead of asking over and over.", true);
