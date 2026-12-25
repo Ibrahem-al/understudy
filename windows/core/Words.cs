@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Understudy;
+
+/// <summary>Text from agents, pages and models, made safe to show in a question. What is shown there must be all there is, on one line, and not pretend to
+/// be anything else. And what the user's own words say without a model.</summary>
+public static class Words
+{
+    /// <summary>What people call their browser.</summary>
+    internal const string Browser = "(?:(?:microsoft )?edge|(?:google )?chrome|(?:mozilla )?firefox|brave|opera|vivaldi|arc|zen|safari)";
+    private const string Pc = "(?:pc|computer|laptop|windows|mac)";
+    internal static bool IsBrowser(string s) => Rx.Is(s, "^" + Browser + "$");
+
+    /// <summary>The same text a little later: "5 seconds ago" says nothing about what it belongs to.</summary>
+    public static string Timeless(string s) => Rx.Replace(s, @"\b(\d+|a few|an?|one) ?(s|secs?|seconds?|m|mins?|minutes?|moment) ago\b|\bjust now\b", "now");
+
+    /// <summary>Without characters that can't be seen or that turn the text around, and with single spaces.</summary>
+    public static string Clean(string s)
+    {
+        var b = new StringBuilder(s.Length);
+        foreach (var r in s.EnumerateRunes())
+            switch (Rune.GetUnicodeCategory(r))
+            {
+                case UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.SpaceSeparator: b.Append(' '); break;
+                case UnicodeCategory.Format or UnicodeCategory.PrivateUse or UnicodeCategory.Surrogate or UnicodeCategory.OtherNotAssigned: if (r.Value == 0x200D) b.Append('\u200D'); break; // this one joins emoji
+                default: if (r.Value != 0xFFFD) b.Append(r.ToString()); break;
+            }
+        return string.Join(' ', b.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+    /// <summary>The letters a rule should judge: what looks like a letter is one, and what can't be seen isn't there.</summary>
+    public static string Plain(string s)
+    {
+        var b = new StringBuilder(s.Length);
+        foreach (var r in s.EnumerateRunes())
+        {
+            if (Letters.IsIgnorable(r.Value)) continue;
+            // The long s and joined letters are only another way to write ordinary ones. .NET's patterns don't take them for the same, as the Mac's do.
+            if (r.Value is 0x17F or (>= 0x2100 and <= 0x214F) or (>= 0x2460 and <= 0x24FF) or (>= 0xFB00 and <= 0xFB06) or (>= 0xFF00 and <= 0xFFEF) or (>= 0x1D400 and <= 0x1D7FF) or (>= 0x1F130 and <= 0x1F189)) b.Append(r.ToString().Normalize(NormalizationForm.FormKC));
+            else b.Append(r.ToString());
+        }
+        return Clean(b.ToString());
+    }
+    /// <summary>A name in quotes. Quotes in the name can't end them, and a cut can be seen.</summary>
+    public static string Quote(string s, int most = 60)
+    {
+        var c = Rx.Replace(Clean(s), "[“”„«»\"]", "'");
+        return "“" + (c.Signs() > most ? c.Cut(most).Trim(' ') + "…" : c) + "”";
+    }
+    private const string openIt = @"^((ok(ay)?|no|yes|now|please|actually|wait|and|then|just|can you|you can),? )*((open|show me|show|pull up|bring up|play) (it|that|this|the page|that page|the video)|(pull|bring) (it|that|the page) up|take me there|go there)( up| now| please| for me| after all)*[.!?]*$";
+
+    // What is done at once, without a model: a sentence that is nothing but one of these.
+    public enum Quick { Pause, Play, Next, Previous, CloseAll, CloseTab, NextTab, PreviousTab, Louder, Quieter, Mute, Unmute, Volume }
+
+    /// <summary><c>Level</c>: how loud, from 0 to 100, for <c>Volume</c>.</summary>
+    public readonly record struct Order(Quick What, int Level = 0);
+
+    public static Order? Quickly(string s)
+    {
+        const string polite = "(ok(ay)?|hey|please|can you|could you|would you|will you|just|now|and|then|go ahead and|i want you to|i need you to)";
+        const string thing = "(videos?|movie|film|show|music|songs?|track|album|playlist|podcast|audio|sound|playback|media|youtube|spotify|clip|stream)";
+        const string place = "( (that is|that's|thats|which is|i'm|i am))?( (currently|right now|now))?( (playing|watching|listening to|open))?( (currently|right now|now))?( (in|on) (the|my|this) (web )?(browser|" + Browser + "|tab|" + Pc + "|screen|background))*( in " + Browser + ")?( on (youtube|spotify))?( right now)?";
+        var t = Clean(s).ToLowerInvariant().Replace('’', '\'');
+        bool says(string p) => Rx.Is(t, $"^({polite},? )*({p})( again| for me| please| now| for a (moment|second|minute|sec))*[.!?]*$");
+        const string its = "( (it|this|that|the|my|whatever|what|whatever's|what's))?( (is|current))?";
+        if (says($"(pause|hold){its}( {thing})?{place}|stop (the |my |this |that )?{thing}{place}")) return new(Quick.Pause);
+        if (says($"(play|resume|unpause|continue|keep playing|start)( (it|this|that|the|my))?( {thing})?( (playing|again))?{place}") && !says("(continue|start|resume)( (it|this|that))?")) return new(Quick.Play);
+        if (says("skip( (it|this|that|the))?( (song|video|track|one))?|(play |go to |skip to |put on )?(the )?next (song|video|track)|next one")) return new(Quick.Next);
+        if (says("(play |go (back )?to |skip (back )?to |put on )?(the )?previous (song|video|track)|(play |go back to )the last (song|video|track)|go back (a|one) (song|video|track)")) return new(Quick.Previous);
+        if (says($"close (all|every|each)( of)?( (the|my|single|open))*( (web|browser|{Browser}|open))* tabs?( (that are |that is )?(currently |right now )?open)?( (that )?i have open)?( (in|on) ({Browser}|my browser|the browser|(my|this|the) {Pc}))?")) return new(Quick.CloseAll);
+        if (says($"close (this|the|the current|my current|current|that) (current )?(web |browser |{Browser} )?tab")) return new(Quick.CloseTab);
+        if (says("(go to |switch to |show( me)? |open )?(the )?next tab")) return new(Quick.NextTab);
+        if (says("(go (back )?to |switch (back )?to |show( me)? |open )?(the )?(previous|last) tab")) return new(Quick.PreviousTab);
+        const string volume = "(the |my )?(volume|sound|audio|music)", bit = "( (a (little )?bit|a little|some))?( more)?";
+        if (says($"(turn|make) (it|this|that|{volume}) up{bit}|turn up {volume}{bit}|(make|turn) (it|this|that|{volume}){bit} louder|(raise|increase) {volume}{bit}|louder|volume up")) return new(Quick.Louder);
+        if (says($"(turn|make) (it|this|that|{volume}) down{bit}|turn down {volume}{bit}|(make|turn) (it|this|that|{volume}){bit} (quieter|softer)|(lower|decrease|reduce) {volume}{bit}|quieter|volume down")) return new(Quick.Quieter);
+        if (says($"mute( (it|this|that|everything|{volume}|(my|the|this) {Pc}))?|turn off (the |my )?(volume|sound|audio)|turn (the |my )?(volume|sound|audio) off")) return new(Quick.Mute);
+        if (says($"unmute( (it|this|that|everything|{volume}|(my|the|this) {Pc}))?|turn on (the |my )?(volume|sound|audio)|turn (the |my )?(volume|sound|audio)( back)? on")) return new(Quick.Unmute);
+        if (Matches($"^(?:{polite},? )*(?:set|turn|put) (?:the |my )?(?:volume|sound)(?: up| down)? (?:to|at) (\\d{{1,3}}) ?(?:%|percent)?(?: please| now)*[.!?]*$", t).FirstOrDefault() is { } m && int.TryParse(m[^1], out var n) && n <= 100) return new(Quick.Volume, n);
+        return null;
+    }
+    /// <summary>Only "stop": everything that works for the user ends.</summary>
+    public static bool IsStop(string s) => Rx.Has(Clean(s).Replace('’', '\''), @"^((ok(ay)?|hey|please|no|wait|now|just),? )*(stop|cancel|abort|halt)( (it|that|this|everything|all( of (it|that|them))?|all tasks|the tasks?|what you('re| are) doing|working))?( now| please| right now)*[.!]*$");
+
+    /// <summary>Each place where a pattern fits, with its groups.</summary>
+    internal static List<string[]> Matches(string p, string s) => [.. Rx.Make(p).Matches(s).Select(m => m.Groups.Cast<Group>().Select(g => g.Value).ToArray())];
+
+    // Something the user has plainly asked to close. Only whole sentences of the plainest kind count, because whatever they leave open is simply asked about.
+
+    /// <summary><c>Name</c>: in small letters and without spaces; empty for the tab in front (<c>IsAll</c> false) or all tabs (true). <c>IsTab</c>: it was called a tab or page, and so is no app. <c>IsMany</c>: more than one may go.</summary>
+    public sealed record Closing(string Name, bool IsTab, bool IsMany, bool IsAll = false)
+    {
+        public static readonly Closing ThisTab = new("", true, false), AllTabs = new("", true, true, true);
+        public static Closing Named(string n, bool isTab, bool isMany) => new(n, isTab, isMany);
+    }
+    public static List<string> Parts(string s) => Letters.Runs(Letters.WithoutAccents(s.ToLowerInvariant()).Replace('’', '\''), "'");
+    private static string Name(string s) => string.Concat(Parts(s).Select(p => p.Replace("'", "")));
+
+    /// <summary>What the user wants closed, by the last thing they have said. <paramref name="s"/> has a line for each time they spoke.</summary>
+    public static List<Closing> Closings(string s)
+    {
+        List<Closing> all = [];
+        var i = 0;
+        foreach (var l in s.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var t = Rx.Replace(Clean(l).ToLowerInvariant().Replace('’', '\''), "^later the user added: *", "", false);
+            var here = OneClosing(t, i++ == 0);
+            all = here.Count > 0 && Rx.Is(t, @"\b(also|too|as well)\b") ? [.. all, .. here] : here;
+        }
+        return all;
+    }
+    /// <summary>None of these is ever a name, and with one of them in it a sentence isn't plain.</summary>
+    private static readonly HashSet<string> noNames = Set("""
+        a an the my our your his her their its this that these those it them all both every each any some one ones other others another else rest on in at to from with for about by of off as is are was were be been am i i'm i've i'd i'll we he she they me us
+        and or not no nope but if unless until when while where which who what how why whether before after once then than except besides apart instead rather without never don't dont keep leave let stay still only just wait hold stop cancel actually sorry mean meant need
+        maybe later tomorrow tonight today soon afterwards monday tuesday wednesday thursday friday saturday sunday morning evening night noon hour hours minute minutes undo reopen nevermind
+        unlike excluded spare skip nah leaving keeping excluding sparing minus stays remain remains remaining should finishes finished done old older oldest new newer newest last first second third next previous left right same extra few most many recent whole entire everything anything nothing duplicate duplicates unused open opened current active front
+        tab tabs page pages window windows app apps application applications program programs site sites website websites browser browsers web mac pc laptop computer screen
+        """);
+    internal static HashSet<string> Set(string s) => [.. s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)];
+
+    /// <summary><paramref name="isAlone"/>: nothing was said before that "it" could mean.</summary>
+    private static List<Closing> OneClosing(string s, bool isAlone)
+    {
+        static string[]? group(string p, string s) => Matches("^(?:" + p + ")$", s).FirstOrDefault();
+        // Up to four words that can be nothing else than a name.
+        static bool isName(string s)
+        {
+            var w = s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return w.Length is >= 1 and <= 4 && w.All(x => Rx.Is(x, @"^[\p{L}\p{N}]([\p{L}\p{N}.'+-]*[\p{L}\p{N}'+-])?$")) && !Parts(s).Any(noNames.Contains) && !noNames.Contains(s);
+        }
+        // One short wish may follow, and nothing that could be about what is to be closed.
+        var t = s;
+        if (group(@"(.*?)(?:[.;!,] (?:and then |and |then )?| (?:and then|and|then) )(?:(?:also|please|just|now) )*(?:(open|go to|go back to) (.+?)|(?:search|search for|look up|find|play) (.+?))[ .!?]*", s) is { } f)
+        {
+            HashSet<string> small = ["for", "to", "the", "a", "of", "about", "me", "some", "on"];
+            if (!(f[2] == "" ? Rx.Is(f[4], @"^[\p{L}\p{N}.' -]+$") && !f[4].Contains(". ") && !f[4].Contains(" - ") && Parts(f[4]).Count <= 8 && !Parts(f[4]).Any(x => noNames.Contains(x) && !small.Contains(x)) : isName(f[3]))) return [];
+            t = f[1];
+        }
+        const string before = "(?:(?:ok|okay|hey|so|and|then|now|also|please|just|alright|all right|yes|yeah|go ahead and|can you|could you|would you|will you|i want you to|i need you to|i'd like you to),? )*";
+        const string after = "(?:,? (?:please|now|right now|right away|immediately|at once|for me|too|as well|thanks|thank you))*[ .!?]*";
+        if (group(before + "(close|shut|quit|exit|kill|get rid of|clear|(?:would|do) you mind closing)(?: (?:out|down))?(?: of)? (.+?)" + after, t) is not { } all) return [];
+        string verb = all[1], what = all[2];
+        if (isAlone && verb is not ("clear" or "quit" or "exit" or "kill") && what is "it" or "this" or "that" or "this one" or "that one") return [Closing.ThisTab];
+        const string place = "(?: (?:in|on|from) (?:" + Browser + "|my browser|the browser|this browser|(?:my|this|the) " + Pc + "|my screen))?";
+        if (verb != "clear" && group("(?:this|that|the|my)(?: (?:current|open|active|front))?(?: (?:web|browser|" + Browser + "))? (?:tab|page|webpage)(?: (?:here|in front|in front of me|i'm on|i am on|i'm looking at|i am looking at|that is open|that's open))?" + place, what) != null) return [Closing.ThisTab];
+        if (group("(?:all|every|each)(?: single)?(?: of)?(?: (?:the|my))?(?: (?:single|open|current|web|browser|" + Browser + "))* tabs?(?: (?:open|i have|i have open|that i have open|that are open|that are currently open|i've got open))?" + place, what) != null) return [Closing.AllTabs];
+        if (verb == "clear") return [];
+        if (group("(all(?: of)? |both(?: of)? )?(?:the |my )?(tabs?|pages?) (?:about|on|with|for|called|named|from) (?:the )?(.+?)" + place, what) is { } m)
+            return isName(m[3]) && !IsBrowser(m[3]) ? [Closing.Named(Name(m[3]), true, m[2].EndsWith('s'))] : [];
+        // "The github and the youtube tab", "Spotify and Discord".
+        var isTabs = group(".* (?:tabs?|pages?|ones?)" + place, what) != null;
+        List<Closing> named = [];
+        foreach (var p in (isTabs ? Rx.Replace(what, place + "$", "", false) : what).Split(" and "))
+            if (isTabs)
+            {
+                if (group("(all(?: of)? |both(?: of)? |every )?(?:(?:the|my) )?(.+?)(?: (tabs?|pages?|ones?))?", p) is not { } g || !isName(g[2]) || IsBrowser(g[2])) return [];
+                named.Add(Closing.Named(Name(g[2]), true, g[1] != "" || g[3].EndsWith('s')));
+            }
+            else
+            {
+                if (group("(?:(?:the|my) )?(.+?) (?:app|application|program)|(.+)", p) is not { } g || !isName(g[1] + g[2])) return [];
+                named.Add(Closing.Named(Name(g[1] + g[2]), false, false));
+            }
+        return named;
+    }
+    /// <summary>Whether they have named this tab, app or site with exactly these words. <paramref name="count"/>: how many would go.</summary>
+    public static bool IsNamed(string words, List<Closing> all, bool tab, int count = 1)
+    {
+        var w = Name(words);
+        return w != "" && all.Any(c => c.Name != "" && c.Name == w && (tab || !c.IsTab) && (c.IsMany || count == 1));
+    }
+    public static bool MentionsTabs(string s) => Rx.Has(s, $@"\b(tabs?|open(ed)?|pages?|windows?|{Browser}|browser)\b");
+    public static bool MentionsClosing(string s) => Rx.Has(s, @"\b(clos(e|ing)|shut|quit|exit|kill|clear|get(ting)? rid)\b");
+
+    /// <summary>What a task begins with. "Add milk to the list" is no task for later, and a song goes to a music player's queue.</summary>
+    private const string verb = @"(?:open|go|find|search|look|check|write|make|create|book|order|send|reply|answer|close|summari[sz]e|read|tell|get|download|compare|show|pull|bring|turn|set|change|fix|clean|update|draft|email|message|figure|research|quit|start|run|play|watch|rename|move|copy|fill|sign|log|print|translate|count|list|buy|see|do)\b";
+
+    /// <summary>When they take back in the same breath what they began with, the wish that they put in its place: "find a flight, actually nvm just open my mail". What is said
+    /// last wins. Null when they haven't, or only change a part of it.</summary>
+    public static (string Before, string Now)? Instead(string s)
+    {
+        var t = Clean(s);
+        // "Don't actually open it" takes nothing back.
+        const string word = @"\bnvm+\b|\bnever ?mind\b|\bscratch that\b|\bforget (?:about )?(?:it|that)\b|\bon second thoughts?\b|\b(?:i )?changed my mind\b|\bno,? wait\b|\bwait,? no\b";
+        const string actually = @"(?<!n't )(?<!n’t )(?<!\b(?:not|dont|never|to|you|i|we|they|he|she|it|that|this|is|are|was|were|can|could|would|should|will|did|does|do|have|has|had|what|who|how) )\bactual?l?y\b";
+        var m = Rx.Make($@"(?:{word}|{actually})[^\p{{L}}\p{{N}}]*").Matches(t).LastOrDefault();
+        if (m == null) return null;
+        var now = Rx.Replace(t[(m.Index + m.Length)..], "^(?:(?:just|please|instead|then|and|but|so|no|ok|okay|can you|could you|you can|i want you to|let's|lets),? )+", "");
+        // "Actually" alone is said about small things too.
+        var wish = m.Value.ToLowerInvariant().StartsWith("actua") ? @"(?:open|show|go to|pull up|bring up|take me|play|watch)\b" : verb;
+        if (!Rx.Has(now, "^(?!(?:make|change|set|do) (?:it|that|them) (?!later|now|in|on))" + wish)) return null;
+        return (t[..m.Index].Trim(' ', ',', '.', ';', ':', '-', '–', '—'), now);
+    }
+    /// <summary>Whether the user wants a task's page left behind the button on the pill ("in the background", "don't open it"), or opened (false). Null when they
+    /// said neither. By a fixed rule, so that a page never opens against their word: any "not" before "open" counts, and "open it" only as a whole sentence.</summary>
+    public static bool? Background(string s)
+    {
+        if (Instead(s)?.Now is { } now && now != Clean(s)) return Background(now) ?? (Rx.Has(now, @"^(open|show|go to|pull up|bring up|take me)\b") ? false : null);
+        // What is running there already is no wish to work there ("what is it doing in the background"), unless it is to stay there.
+        const string about = @"(?<!\b(keep|leave|have) (it|that|this|them) )(?<!\b(keep|leave|let|have|continue|go on) )\b(running|playing|going( on)?|happening|working|doing|done|that's|thats|that is|which is|is|are|was|were|tasks?|apps?|agents?)( (right now|now|currently|already|still|there))? (in|on) (the )?back ?ground\b";
+        var all = Rx.Replace(Clean(s).ToLowerInvariant().Replace('’', '\''), about, "going on there", false);
+        // "Don't open a new tab, use this one" says where, and not that they don't want to see it.
+        const string another = @"(n't|\b(dont|do not|not|never|without|no need to|stop|instead of)) open(ing)? (up )?(another|((a|an|any) )?(new|more|other|extra|second|separate|different)) (browser )?(tabs?|windows?|pages?|one)\b";
+        var isHere = Rx.Is(all, another) && Rx.Is(all, @"\b(use (this|that|the same|the current|my current|the existing|the open) (one|tab|page|window)|(in|on) (this|that|the same|the current|my current|the existing|the open) (one|tab))\b|\b(right|just|stay|do it|find it|open it) here\b");
+        // A no to the background means in front, and so does a rule with an exception.
+        var t = Rx.Replace(isHere ? Rx.Replace(all, another, ",", false) : all, @"\bnot in (the )?back ?ground\b|((?<!ca)n't|\b(dont|do not|never|not|no more|stop|instead of|rather than)) ([^\s.,;:!?]+ ){0,5}(in|on) (the )?back ?ground\b|\b(unless|except( when| if)?|only (when|if)) [^.;:!?]*\bback ?ground\b", ",", false);
+        if (Rx.Is(t, @"\b(in|on|to) (the )?back ?ground\b|((?<!\b(ca|wo|have|has|had|is|was|are|were))n't|\b(dont|didnt|shouldnt|neednt|not|never|without|no need|avoid))\b[^.,;:!?]{0,30}\b(open|show|pull|bring|pop|take me|go there|launch)|\bi (don't|dont|do not|didn't) (really )?(need|want|have) to (see|watch|look at)\b|\bopen(ing)? [^.,;:!?]{0,20}\bmyself\b|\bi('ll| will) open\b|\bjust (tell me|give me the (link|name|title|address|answer))\b")) return true;
+        return t != all || IsOpenIt(t) ? false : null;
+    }
+    /// <summary>Whether a task plainly asks to see a page ("go to", "show me", "find me a video") and asks nothing besides. The model decides the rest.</summary>
+    public static bool WantsToSee(string s)
+    {
+        var t = Clean(s).ToLowerInvariant().Replace('’', '\'');
+        if (Background(t) == true || Rx.Is(t, @"\?|\b(tell me|how (many|much|long|old|far|do|does|to)|what|which|when|who|whose|why|whether|summari[sz]e|compare|list|count|check|just|only)\b|\band (?!(then )?(open|play|show|watch|go to|pull up|bring up)\b)")) return false;
+        return Rx.Is(t, @"(^|[,.;:] |\b(and|then|please|can you) )(go to|open( up)?(?! an? (issue|ticket|account|case|claim|pr|pull request)\b)|show me|play|watch|pull up|bring up|take me to|find( me)? (an? |the |some |[\w.'-]+ (the )?)?([\w.'-]+ ){0,4}(video|clip|song|trailer|article|recipe|map|picture|photo)s?)\b");
+    }
+    /// <summary>Whether a wish is nothing more than to have one page opened, so that no model has to look at it: "go to youtube", "search youtube for cats". Everything else, such as
+    /// logging in there or finding something, begins with opening the page. When in doubt it is more, because that only takes a moment longer.</summary>
+    public static bool IsOnlyOpening(string s)
+    {
+        var t = (Instead(s)?.Now ?? Clean(s)).ToLowerInvariant().Replace('’', '\'');
+        const string polite = "^(?:(?:ok|okay|hey|so|and|then|now|also|please|just|can you|could you|would you|will you|i want you to|i need you to|i want to|go ahead and),? )*";
+        if (Rx.Is(t, polite + @"(?:search (?:on |in )?[\w.'-]+(?: [\w.'-]+)? for|search for .+ on|look up .+ on) ")) return !Rx.Is(t, @"(?:\b(?:and|then|to)|,) (?:then )?" + verb);
+        return Rx.Is(t, polite + @"(?:go (?:back )?to|open(?: up)?|show me|take me to|bring me to|get me to|pull up|bring up|visit|navigate to|head (?:over )?to|load)\b")
+            && !Rx.Is(t, @"\b(?:and|then|after|so|where|while|until|if|how|what|when|why|who|which|log|logged|login|signed|sign|sign-?in|connect|connected|chat|support|agents?|representatives?|reps?|contact|someone|somebody|talk|speak|reach|newest|latest|last|first|recent|cheapest|best|most|my (?:order|bill|account|balance)s?)\b|[,;.] (?:then )?" + verb);
+    }
+    /// <summary>Whether they want one video and this is only a place where videos are listed.</summary>
+    public static bool IsOnlyAList(Uri u, string wish)
+    {
+        var h = Links.Host(u);
+        if (h != "youtube.com" && !h.EndsWith(".youtube.com") || new[] { "/watch", "/shorts/", "/live/", "/playlist" }.Any(Links.PlainPath(u).StartsWith)) return false;
+        return Rx.Is(Clean(wish).ToLowerInvariant(), @"\b(video|clip|song|trailer|episode|play|watch)\b");
+    }
+    /// <summary>Whether the user has put this off themselves: "find me a flight later", "add … to the queue". Then what is left without those words, otherwise null. Everything else is
+    /// for now, also what only sounds like it, such as a video for "watch later", a reminder or the queue of a music player.</summary>
+    public static string? Later(string s)
+    {
+        static string big(string s) => s[..1].ToUpperInvariant() + s[1..];
+        // "Find a flight later, nvm open it now" is for now, and "open it, no wait, do it later" isn't.
+        if (Instead(s) is { Before: not "" } i) return Later(i.Now) is { } l ? l.ToLowerInvariant() is "do it" or "do that" ? big(i.Before) : l : null;
+        var t = Clean(s);
+        const string done = "(?:when|once|after) (?:you(?:'re| are|’re)|(?:that|this|it)(?:'s|’s| is)|you(?:'ve| have|’ve)) (?:done|finished|through|ready)(?: with (?:that|this|it|everything|the (?:other|rest)[^,.]*))?", put = "(?:add|put|queue|line)(?: up)?";
+        // The list of this app, and not one of theirs, such as what they have to do or buy.
+        const string place = "(?:to|on|in|at) (?:(?:the |my |your )?(?:very )?(?:(?:end|back|bottom) of (?:the |my |your )?)?(?:queue|line|waiting list|end)|(?:the |your )(?:(?:end|back|bottom) of (?:the |your )?)?(?:task )?list|your tasks)", polite = "(?:(?:ok|okay|hey|please|and|then|also|can you|could you|just),? )*", end = "(?:,? (?:please|for me|thanks|thank you))*[.!?]*$";
+        // "Tell Grace I'll call her later": that is part of what they want said.
+        const string isSaid = @"\b(i|we|you|he|she|it|they)( |['’])(ll|d|m|re|s|am|are|is|can|can['’]t|could|would|should|may|might|have|has|want|need)\b|\b(tell|say|reply|answer|write|send|message|email)\b.*\b(i|we|he|she|they)\b|\btell .*\bto \w|\b(until|till|not)$";
+        string? rest(string p, int n = 1)
+        {
+            if (Matches("^" + polite + p, t).FirstOrDefault() is not { } m || m.Length <= n) return null;
+            var g = m[n].Trim(' ', ',', '.', ';', ':', '-', '–', '—');
+            return Rx.Has(g, "^" + polite + verb) ? big(g) : null;
+        }
+        if (Rx.Has(t, @"\b(remind|reminder|alarm|timer|snooze|sooner or later|watch later|read later|buy later|for later|later (today|tonight|this|that|in|on|at|than|version|episode|one|date|train|flight)|see you later|\w+ (minutes?|hours?|days?|weeks?|months?|years?) later)\b")) return null;
+        if ((rest("(?:later(?: on)?|after that|afterwards|" + done + "),? (.+?)" + end) ?? rest("(.+?),? (?:do (?:it|that) )?" + done + end)) is { } a && (!Rx.Has(a, isSaid) || Rx.Has(t, "^" + polite + "(?:later|after|when|once)"))) return a;
+        // "Check if it's going to rain later" and "find a place that's open later" are about later, and for now.
+        if (rest("(.+?),? (?:later(?: on)?|after that|afterwards)" + end) is { } b && !Rx.Has(b, @"\b(if|whether|what|when|who|whose|whom|which|where|why|how|that's|going to|gonna|will|was|were|happen(s|ed|ing)?|leaving|starting|playing|showing|airing|arriving|coming|opening|closing|streaming)\b|\w \w*\bopen$|(is|are|'s|’s|be|stays?|still) open\b|" + isSaid)) return b;
+        if (Rx.Has(t, @"\b(songs?|music|tracks?|albums?|playlists?|spotify|podcasts?|episodes?|cart|wish ?list|shopping|grocer(y|ies))\b")) return null;
+        return rest("(.+?)[,.;:]? (?:and |but |then )*" + put + " (?:it|this|that) " + place + end) ?? rest(put + " (?:(?:this|it|that) )?" + place + "[:,.]? (?:to )?(.+?)" + end) ?? rest(put + " (?:a task )?(?:to )?(.+?) " + place + end);
+    }
+    /// <summary>Only "open it", said about what is there already.</summary>
+    public static bool IsOpenIt(string s) => Rx.Is(Clean(s).ToLowerInvariant(), openIt);
+    /// <summary>What will be typed, whole. Null when it is too long to be shown.</summary>
+    public static string? Typed(string s)
+    {
+        var c = Clean(s.Replace("\r\n", "\n").Replace("\n", " ⏎ "));
+        return c.Signs() > 400 ? null : Quote(c, 400);
+    }
+    /// <summary>Marks that only we may set, taken out of what a window shows, so nothing in it can pass for the user's words.</summary>
+    public static string Unmarked(string s) => Rx.Replace(s, @"<(?=\s*/?\s*(user_says|window_now|done_before|asked_before))", "‹");
+}

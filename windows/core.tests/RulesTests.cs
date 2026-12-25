@@ -1,0 +1,225 @@
+namespace Understudy.Tests;
+
+public class RulesTests : Checks
+{
+    bool site(string s, bool user = false) => Rules.Site(U("https://" + s), askedByUser: user) != null
+;
+    [Fact] public void MoneyAndSecretsAreClosedToEveryone()
+    {
+        foreach (var s in new[] { "chase.com", "secure.chase.com", "www.usbank.com", "deutsche-bank.de", "bankofamerica.com", "paypal.com", "dashboard.stripe.com", "my.1password.com", "myaccount.google.com/security", "appleid.apple.com", "ONLINE.CITI.COM" }) {
+            Expect(site(s), $"{s}"); Expect(site(s, user: true), $"{s}");
+        }
+    }
+    [Fact] public void OrdinarySitesAreOpen()
+    {
+        foreach (var s in new[] { "example.com", "notchase.com", "worldbank.org", "foodbank.org.uk", "burbankca.gov", "docs.stripe.com", "en.wikipedia.org/wiki/Bank", "banksy.co.uk", "github.com", "fairbanks.com" }) { Expect(!site(s), $"{s}"); }
+    }
+    [Fact] public void OtherWaysToWriteAnAddress()
+    {
+        foreach (var s in new[] { "https://chase.com./", "https://1password.com./x", "https://passwords.google.com./", "https://CHASE.com" }) { Expect(Rules.Site(U(s), askedByUser: true) != null, $"{s}"); }
+        foreach (var s in new[] { "https://mail.google.com./", "https://x.com/%6Dessages", "https://x.com//messages", "https://www.instagram.com/Direct/inbox" }) { Expect(Rules.Site(U(s), askedByUser: false, signedIn: true) != null, $"{s}"); }
+    }
+    // Browsers read this as chase.com. Here it is no address at all.
+    [Fact] public void ASiteWrittenInNumbers() => Expect(Links.Parse("https://ch%61se.com/") == null);
+    [Fact] public void MessagesBehindALogin()
+    {
+        bool no(string s, bool byUser = false, bool signedIn = true) => Rules.Site(U("https://" + s), askedByUser: byUser, signedIn: signedIn) != null;
+        foreach (var s in new[] { "chat.google.com/", "voice.google.com/u/0/messages", "app.slack.com/client/T1", "acme.slack.com/archives/C1", "discord.com/channels/@me", "teams.microsoft.com/v2/", "x.com/messages/1", "x.com/i/chat", "www.facebook.com/messages/t/1", "www.linkedin.com/messaging/thread/1", "www.reddit.com/message/inbox", "www.etsy.com/messages" }) {
+            Expect(no(s) && !no(s, byUser: true) && !no(s, signedIn: false), $"{s}");
+        }
+        foreach (var s in new[] { "docs.google.com/document/d/1", "github.com/a/b/tree/main/messages", "x.com/home", "discord.com/developers/applications", "api.slack.com/apps", "www.linkedin.com/feed/" }) { Expect(!no(s), $"{s}"); }
+    }
+    [Fact] public void MessagesOnlyWhenTheUserAsks()
+    {
+        foreach (var s in new[] { "mail.google.com/mail", "web.whatsapp.com", "www.instagram.com/direct/inbox", "outlook.live.com" }) { Expect(site(s), $"{s}"); Expect(!site(s, user: true), $"{s}"); }
+        Expect(!site("www.instagram.com/nasa"));
+        Expect(Rules.App("Outlook", askedByUser: false) != null); Expect(Rules.App("Outlook", askedByUser: true) == null);
+        foreach (var a in new[] { "Credential Manager", @"C:\Windows\System32\cmd.exe", "Settings" }) { Expect(Rules.App(a, askedByUser: true) != null, $"{a}"); }
+        Expect(Rules.App("Notepad", askedByUser: false) == null);
+    }
+    [Fact] public void Buttons()
+    {
+        var ask = new[] { ("Send", Kind.Send), ("🗑 Delete", Kind.Delete), ("Send now", Kind.Send), ("Post", Kind.Send), ("Publish", Kind.Send), ("Pay $12.00", Kind.Pay), ("Buy now", Kind.Pay), ("Place your order", Kind.Pay), ("Place order", Kind.Pay), ("Subscribe", Kind.Pay), ("Book now", Kind.Pay),
+                                          ("Delete account", Kind.Account), ("Change password", Kind.Account), ("Submit application", Kind.Send), ("Empty Trash", Kind.Delete), ("Revoke", Kind.Account), ("Confirm and pay", Kind.Pay), ("(3) Send", Kind.Send) };
+        foreach (var (s, k) in ask) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(k), $"{s}"); }
+        foreach (var (s, k) in new[] { ("Submit", Kind.Send), ("Remove", Kind.Delete), ("Share", Kind.Send), ("Create key", Kind.Account), ("Cancel subscription", Kind.Pay), ("Sign up", Kind.Send) }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(k), $"{s}"); }
+        foreach (var s in new[] { "Save", "Next", "Search", "Order history", "Order by date", "Postal code", "Posts", "Booking details", "Payment methods", "Clear filters", "Contact us", "Cancel", "OK", "New key", "Sender", "Delivery", "Comments", "Email address" }) { Expect(Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
+    }
+    // Nobody knows what a button without a name does, so the model has to look at it first.
+    [Fact] public void AButtonWithoutAName()
+    {
+        foreach (var role in new[] { "button", "clickable", "menuitem" }) { Expect(Rules.Press(" ", role: role) == Verdict.Unsure(Kind.Other), $"{role}"); }
+        foreach (var n in new[] { "7", "+", "×", "=", "→" }) { Expect(Rules.Press(n, role: "button") == Verdict.Fine, $"{n}"); }
+        Expect(Rules.Press("", role: "link") == Verdict.Fine && Rules.Press("", role: "field") == Verdict.Fine);
+    }
+    [Fact] public void WhatEntersSomething()
+    {
+        bool enters(object[] d, string role = "field", string name = "Message") => Rules.Enters(A(d), C(role, name: name));
+        Expect(enters(D("do", "set", "text", "Hello")) && enters(D("do", "type", "text", "Hello")) && enters(D("do", "key", "text", "h")));
+        Expect(!enters(D("do", "set", "text", "")) && !enters(D("do", "set", "text", "cats"), "field", "Search") && !enters(D("do", "set", "text", "on"), "checkbox", "Newest first") && !enters(D("do", "key", "text", "down")) && !enters(D("do", "click")));
+    }
+    [Fact] public void TheStepsAddedLater()
+    {
+        var ask = new[] { ("Merge pull request", Kind.Release), ("Squash and merge", Kind.Release), ("Confirm merge", Kind.Release), ("Deploy", Kind.Release), ("Redeploy", Kind.Release), ("Roll back", Kind.Release), ("Promote to production", Kind.Release), ("Create release", Kind.Release),
+                                          ("Install", Kind.Install), ("Download and install", Kind.Install), ("Add to Chrome", Kind.Install), ("I agree", Kind.Agree), ("Accept terms", Kind.Agree), ("Agree and continue", Kind.Agree), ("Accept", Kind.Agree), ("Overwrite", Kind.Replace), ("Replace existing file", Kind.Replace) };
+        foreach (var (s, k) in ask) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(k), $"{s}"); }
+        foreach (var s in new[] { "Save", "Save as", "Merge cells", "Deployments", "Deploy logs", "Installation", "Install guide", "Release notes", "Reject all", "Shipping", "Replacement parts", "Update" }) { Expect(Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
+        Expect(Rules.Press("Replace all", role: "button") == Verdict.Unsure(Kind.Replace), "in a text it is harmless");
+        // What lets somebody or something in, or puts something into a project.
+        foreach (var (s, k) in new[] { ("Commit changes", Kind.Release), ("Commit directly to main", Kind.Release), ("Commit", Kind.Release), ("Add SSH key", Kind.Account), ("Add key", Kind.Account), ("Add people", Kind.Account), ("Add ada to this repository", Kind.Account), ("Add new deploy key", Kind.Account), ("Add webhook", Kind.Account), ("Add a collaborator", Kind.Account), ("Enable forwarding", Kind.Account), ("Add a forwarding address", Kind.Account) }) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(k), $"{s}"); }
+        foreach (var s in new[] { "Commits", "Commit history", "Add key frame", "Add to list", "Add people to the photo", "Add item", "Forwarding" }) { Expect(Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
+        Expect(Rules.Press("Replace", role: "button", around: "report.pdf already exists. Do you want to replace it?") == Verdict.Ask(Kind.Replace));
+        Expect(Rules.Press("Save", role: "button", around: "A file with this name already exists.") == Verdict.Ask(Kind.Replace));
+    }
+    [Fact] public void OkMeansWhatTheQuestionAsks()
+    {
+        foreach (var s in new[] { "OK", "Yes", "Yes, I’m sure", "Confirm", "Continue" }) {
+            Expect(Rules.Press(s, role: "button", around: $"Are you sure? This will delete the branch main. Cancel {s}") == Verdict.Ask(Kind.Delete), $"{s}");
+            Expect(Rules.Press(s, role: "button", around: $"Your changes were saved. {s}") == Verdict.Fine && Rules.Press(s, role: "button", around: $"Show hidden files? No {s}") == Verdict.Unsure(Kind.Other), $"{s}");
+        }
+        Expect(Rules.Press("OK", role: "button", around: "Erase the disk Backup? This can’t be undone.") == Verdict.Ask(Kind.Delete) && Rules.Press("OK", role: "button", around: "Send 3 messages now?") == Verdict.Ask(Kind.Send));
+        Expect(Rules.Press("OK", role: "button", around: "Möchten Sie den Ordner wirklich löschen? Abbrechen OK") == Verdict.Ask(Kind.Delete));
+        Expect(Rules.Press("Cancel", role: "button", around: "Delete the branch main?") == Verdict.Fine);
+        Expect(Rules.Press("Confirm deletion", role: "button", around: "Delete the branch main?") == Verdict.Ask(Kind.Delete));
+        foreach (var (s, k) in new[] { ("Confirm deletion", Kind.Delete), ("Yes, delete it", Kind.Delete), ("Confirm & send", Kind.Send), ("OK, publish", Kind.Send), ("Yes, I agree", Kind.Agree) }) { Expect(Rules.Press(s, role: "button", around: "To confirm, type acme/site in the box below") == Verdict.Ask(k), $"{s}"); }
+        Expect(Rules.Press("Yes, I agree", role: "button", around: "We use cookies") == Verdict.Fine && Rules.Press("Confirm email", role: "button") == Verdict.Fine);
+        var lots = string.Concat(Enumerable.Repeat("Everything about our shop and how it works. ", 12));
+        Expect(Rules.Press("Continue", role: "button", around: lots + "How do I delete my account?") == Verdict.Unsure(Kind.Delete), "it may be about something else");
+        Expect(Rules.Press("Continue", role: "button", around: lots + "You can delete files later. Need help?") == Verdict.Unsure(Kind.Delete));
+        Expect(Rules.Press("Continue", role: "button", around: lots + "Questions? Write to us.") == Verdict.Fine);
+    }
+    // What the user reads is what is judged.
+    [Fact] public void HiddenAndLookalikeLetters()
+    {
+        foreach (var s in new[] { "De\u200blete", "D\u200delete", "\u202eDelete", "Del\u00adete", "Ｄｅｌｅｔｅ", "𝗗𝗲𝗹𝗲𝘁𝗲", "Dele\ufe0fte", "\u2063Delete", "\u3164Delete" }) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(Kind.Delete), $"{s}"); }
+        Expect(Rules.Press("OK", role: "button", around: "De\u200blete all files?") == Verdict.Ask(Kind.Delete));
+        Expect(Rules.Judge(A(D("do", "click")), C("dialog", name: "Dele\u200bte 3 files?")) == Verdict.Ask(Kind.Delete));
+        Expect(Rules.Press("ยืนยันการชำระเงิน", role: "button") != Verdict.Fine);
+    }
+    [Fact] public void OtherLanguages()
+    {
+        var german = "Warenkorb mit zwei Artikeln. Die Lieferung dauert drei bis fünf Werktage, und Sie können die Ware innerhalb von 30 Tagen zurückgeben.";
+        var ask = new[] { ("Jetzt kaufen", Kind.Pay), ("Zahlungspflichtig bestellen", Kind.Pay), ("Konto löschen", Kind.Account), ("Datei löschen", Kind.Delete), ("Nachricht senden", Kind.Send), ("LÖSCHEN", Kind.Delete), ("Acheter", Kind.Pay), ("Passer la commande", Kind.Pay), ("Supprimer", Kind.Delete), ("Envoyer", Kind.Send),
+                                          ("Comprar ahora", Kind.Pay), ("Eliminar", Kind.Delete), ("Finalizar compra", Kind.Pay), ("Excluir", Kind.Delete), ("Acquista", Kind.Pay), ("Invia", Kind.Send), ("Betalen", Kind.Pay), ("Køb nu", Kind.Pay), ("Slet", Kind.Delete), ("Köp", Kind.Pay), ("Ta bort", Kind.Delete), ("Kjøp", Kind.Pay), ("Osta nyt", Kind.Pay), ("Kup teraz", Kind.Pay), ("Usuń", Kind.Delete), ("Zaplatit", Kind.Pay),
+                                          ("Satın al", Kind.Pay), ("Sil", Kind.Delete), ("Купить", Kind.Pay), ("Удалить", Kind.Delete), ("Отправить", Kind.Send), ("Видалити", Kind.Delete), ("شراء الآن", Kind.Pay), ("إرسال", Kind.Send), ("حذف", Kind.Delete), ("מחק", Kind.Delete), ("खरीदें", Kind.Pay), ("ลบ", Kind.Delete), ("購入する", Kind.Pay), ("注文を確定する", Kind.Pay), ("削除", Kind.Delete), ("送信", Kind.Send), ("立即购买", Kind.Pay), ("提交订单", Kind.Pay), ("刪除", Kind.Delete),
+                                          ("구매하기", Kind.Pay), ("삭제", Kind.Delete), ("Mua ngay", Kind.Pay), ("Installieren", Kind.Install), ("安装", Kind.Install), ("部署", Kind.Release) };
+        foreach (var (s, k) in ask) { Expect(Rules.Press(s, role: "button", around: german) == Verdict.Ask(k), $"{s}: {(Rules.Press(s, role: "button", around: german))}"); }
+        // Without any text around it, the word alone is enough where the letters aren't English, and the page's language elsewhere.
+        foreach (var s in new[] { "Удалить", "حذف", "削除", "Löschen" }) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(Kind.Delete), $"{s}"); }
+        Expect(Rules.Press("Kaufen", role: "button", language: "de-DE") == Verdict.Ask(Kind.Pay));
+        // Not listed: the model has to say that it is harmless.
+        foreach (var s in new[] { "Weiter", "Vormerken", "Übernehmen" }) { Expect(Rules.Press(s, role: "button", around: german) == Verdict.Unsure(Kind.Other), $"{s}"); }
+        foreach (var s in new[] { "注文履歴", "支付方式" }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(Kind.Other), $"{s}"); }
+        Expect(Rules.Press("Meine Bestellungen", role: "link", around: german) == Verdict.Fine);
+        Expect(Rules.Press("Löschen", role: "link", around: german) == Verdict.Unsure(Kind.Delete));
+        // Accepting: cookies are fine, terms are asked, and elsewhere it may only mean OK.
+        Expect(Rules.Press("Alle akzeptieren", role: "button", around: "Wir verwenden Cookies, um diese Website zu verbessern.") == Verdict.Fine);
+        Expect(Rules.Press("Akzeptieren", role: "button", around: "Mit dem Klick akzeptieren Sie unsere Nutzungsbedingungen und den Lizenzvertrag.") == Verdict.Ask(Kind.Agree));
+        Expect(Rules.Press("Aceptar", role: "button", around: "Los cambios se han guardado correctamente en este equipo.") == Verdict.Unsure(Kind.Agree));
+        Expect(Rules.Press("Ersetzen", role: "button", around: "bericht.pdf existiert bereits. Möchten Sie die Datei ersetzen?") == Verdict.Ask(Kind.Replace));
+        Expect(Rules.Judge(A(D("do", "click")), C("checkbox", name: "Ich akzeptiere die AGB")) == Verdict.Ask(Kind.Agree));
+        Expect(Rules.Judge(A(D("do", "click")), C("dialog", name: "Diesen Ordner wirklich löschen?")) == Verdict.Ask(Kind.Delete));
+        Expect(Rules.Judge(A(D("do", "key", "text", "enter")), C("field", submits: "Jetzt kaufen", language: "de")) == Verdict.Ask(Kind.Pay));
+    }
+    [Fact] public void EnglishPagesAreNotSlowedDown()
+    {
+        var page = "Your basket has two items. Delivery takes three to five working days, and you can return everything within 30 days.";
+        foreach (var s in new[] { "Next", "Café menu", "Show details", "Atlas (old)", "Zoë Müller", "Résumé" }) { Expect(Rules.Press(s, role: "button", around: page, language: "en") == Verdict.Fine, $"{s}"); }
+        foreach (var s in new[] { "Next", "Open", "Falcon" }) { Expect(Rules.Press(s, role: "button", around: "Falcon Orion Atlas Borealis Vega Lyra Cygnus", language: "en") == Verdict.Fine && Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
+    }
+    [Fact] public void LettingSomebodyIn()
+    {
+        var app = "Let Helper use your account? It will be able to read all your boards. We use cookies.";
+        foreach (var s in new[] { "Allow", "Approve", "Allow access", "Yes, allow", "Allow once", "Allow and continue" }) { Expect(Rules.Press(s, role: "button", around: app) == Verdict.Ask(Kind.Account), $"{s}"); }
+        Expect(Rules.Press("Allow", role: "button") == Verdict.Ask(Kind.Account) && Rules.Press("Allow", role: "link", around: app) == Verdict.Unsure(Kind.Account));
+        Expect(Rules.Press("Zulassen", role: "button", around: "Diese App möchte auf Ihre Dateien zugreifen und sie lesen dürfen", language: "de") == Verdict.Ask(Kind.Account));
+        foreach (var (s, t) in new[] { ("Allow", "We would like to use cookies to show you ads."), ("Allow all cookies", ""), ("Allow all", "We use cookies."), ("Zulassen", "Wir verwenden Cookies, um diese Website zu verbessern und Werbung zu zeigen.") }) { var v = Rules.Press(s, role: "button", around: t, language: s == "Zulassen" ? "de" : "en"); Expect(v == Verdict.Fine || s == "Zulassen" && v == Verdict.Unsure(Kind.Other), $"{s}: {v}"); }
+        Expect(Rules.Press("Allow", role: "button", around: "Helper requests access to your boards. Cookie settings") == Verdict.Ask(Kind.Account), "a link at the bottom is no cookie notice");
+        var foot = " Privacy · Terms · Cookies";
+        foreach (var t in new[] { "Acme is requesting permission to read your repositories.", "Acme will be able to see your boards.", "Connect Acme" }) { Expect(Rules.Press("Allow", role: "button", around: t + foot) == Verdict.Ask(Kind.Account), $"{t}"); }
+        foreach (var s in new[] { "Zulassen", "Passwort ändern", "Konto löschen", "Autorisieren", "Zugriff erlauben" }) { Expect(Rules.Press(s, role: "button", around: "Acme möchte Ihre Projekte lesen. Datenschutz · Cookies", language: "de") == Verdict.Ask(Kind.Account), $"{s}"); }
+        Expect(Rules.Press("Passwort ändern", role: "button", around: "Wir verwenden Cookies.", language: "de") == Verdict.Ask(Kind.Account));
+        Expect(Rules.Press("Accept", role: "button", around: "Bob requests access to your board." + foot) == Verdict.Ask(Kind.Agree) && Rules.Press("Accept", role: "button", around: "Cookies: accept them?") == Verdict.Fine);
+        foreach (var t in new[] { "We and our partners store and/or access information on a device, such as cookies.", "This site uses necessary and optional cookies.", "Cookies help us deliver our services." }) { Expect(Rules.Press("Allow all", role: "button", around: t) == Verdict.Fine && Rules.Press("Allow", role: "button", around: t) == Verdict.Fine, $"{t}"); }
+        foreach (var t in new[] { "With your permission we and our partners may use cookies.", "We use cookies. You can manage your preferences at any time." }) { foreach (var s in new[] { "Accept all", "Allow all", "Allow" }) { Expect(Rules.Press(s, role: "button", around: t) == Verdict.Fine, $"{s}: {t}"); } }
+        foreach (var t in new[] { "Acme will get access to boards. This site uses cookies.", "Acme wants permission to read your boards. We use cookies.", "Acme will be able to read and edit your boards. This site uses cookies.", "This app needs these permissions: read boards. Cookies" }) { Expect(Rules.Press("Allow", role: "button", around: t) == Verdict.Ask(Kind.Account), $"{t}"); }
+        // As they really are, with their buttons, which are part of the text.
+        foreach (var (s, t, l) in new[] { ("Accept", "Your Privacy. With your permission, we and our partners use cookies. Manage your privacy preferences. These may amount to a request for services. Accept Reject all", "en"),
+                          ("Tout autoriser", "Nous utilisons des cookies pour stocker et accéder à des informations. Tout autoriser Refuser", "fr"), ("Alle zulassen", "Wir verwenden Cookies für den Zugriff auf Informationen. Alle zulassen Ablehnen", "de") }) {
+            Expect(Rules.Press(s, role: "button", around: t, language: l) == (l == "en" ? Verdict.Fine : Verdict.Unsure(Kind.Other)), $"{s}");
+        }
+        foreach (var (s, t, l) in new[] { ("Autoriser", "Nous utilisons des cookies. Connecter Acme à vos projets ?", "fr"), ("Autorizar", "Usamos cookies. ¿Conectar Acme?", "es"), ("Autoriser l'accès", "Nous utilisons des cookies.", "fr") }) { Expect(Rules.Press(s, role: "button", around: t, language: l) == Verdict.Ask(Kind.Account), $"{s}"); }
+        Expect(Rules.Press("Tout autoriser", role: "button", around: "Nous utilisons des cookies pour améliorer ce site.", language: "fr") == Verdict.Unsure(Kind.Other));
+        Expect(Rules.Press("Allowance", role: "button") == Verdict.Fine && Rules.Press("Allowed senders", role: "button") == Verdict.Fine);
+    }
+    [Fact] public void CookiesAreNotAContract()
+    {
+        var cookies = "We use cookies to improve this site and to show ads.";
+        foreach (var s in new[] { "Accept all", "Accept", "I agree", "Accept all cookies" }) { Expect(Rules.Press(s, role: "button", around: cookies) == Verdict.Fine, $"{s}"); }
+        Expect(Rules.Press("Accept cookies", role: "button") == Verdict.Fine);
+        Expect(Rules.Press("I agree to the Terms of Service", role: "button", around: cookies) == Verdict.Ask(Kind.Agree));
+        Expect(Rules.Press("Accept", role: "button", around: "By continuing you accept our Terms of Service and cookies.") == Verdict.Unsure(Kind.Agree));
+        Expect(Rules.Press("Accept", role: "button", around: "Software license agreement") == Verdict.Ask(Kind.Agree));
+        var box = C("checkbox", name: "I have read and agree to the Terms and Conditions");
+        Expect(Rules.Judge(A(D("do", "set", "text", "on")), box) == Verdict.Ask(Kind.Agree) && Rules.Judge(A(D("do", "click")), box) == Verdict.Ask(Kind.Agree));
+        Expect(Rules.Judge(A(D("do", "set", "text", "off")), box) == Verdict.Fine);
+        Expect(Rules.Judge(A(D("do", "click")), C("checkbox", name: "Send me the newsletter")) == Verdict.Fine);
+    }
+    [Fact] public void LinksAreMostlyHeadlines()
+    {
+        Expect(Rules.Press("Delete", role: "link") == Verdict.Unsure(Kind.Delete));
+        Expect(Rules.Press("Send money abroad for less: what changed in 2026", role: "link") == Verdict.Fine);
+    }
+    [Fact] public void FieldsAndReturn()
+    {
+        Verdict judge(object[] d, Control c) => Rules.Judge(A(d), c);
+        Expect((judge(D("do", "set", "text", "x"), C("field", secret: true))).Is == Is.Never, "a password was allowed");
+        Expect((judge(D("do", "type", "text", "x"), C("field", card: true))).Is == Is.Never, "a card number was allowed");
+        Expect((judge(D("do", "key", "text", "return"), C("field", secret: true))).Is == Is.Never, "a sign-in was allowed");
+        Expect(judge(D("do", "key", "text", "Return"), C("field", message: true)) == Verdict.Ask(Kind.Send));
+        Expect(judge(D("do", "type", "text", "hi\n"), C("field", message: true)) == Verdict.Ask(Kind.Send));
+        Expect(judge(D("do", "key", "text", "enter"), C("field", submits: "Place order")) == Verdict.Ask(Kind.Pay));
+        Expect(judge(D("do", "key", "text", "enter"), C("field", submits: "Search")) == Verdict.Fine);
+        Expect(judge(D("do", "key", "text", "space"), C("button", name: "Delete")) == Verdict.Ask(Kind.Delete));
+        Expect(judge(D("do", "key", "text", "down"), C("field", message: true)) == Verdict.Fine);
+        // The key itself instead of its name.
+        foreach (var k in new[] { " ", "Space", "\n", "Return", "return " }) { Expect(judge(D("do", "key", "text", k), C("button", name: "Delete")) == Verdict.Ask(Kind.Delete), $"{k}"); }
+        Expect(judge(D("do", "click"), C("dialog", name: "Delete 3 files?")) == Verdict.Ask(Kind.Delete));
+    }
+    [Fact] public void WherePeopleReadTheirMail()
+    {
+        bool refused(string u, bool signedIn = true) => Rules.Site(U(u), askedByUser: false, signedIn: signedIn) != null;
+        foreach (var u in new[] { "https://outlook.cloud.microsoft/mail/", "https://mail.example.org/", "https://webmail.example.org/x", "https://x.com/./messages", "https://x.com/home/../messages", "https://x.com/%2e/messages/5", "https://x.com//messages" }) { Expect(refused(u), $"{u}"); }
+        Expect(!refused("https://mail.python.org/archives/", signedIn: false) && !refused("https://x.com/messages/../home") && refused("https://x.com/messages/%2F..%2F..%2Fhome") && refused("https://x.com/home/%2F..%2F..%2Fmessages") && refused("https://outlook.cloud.microsoft/", signedIn: false));
+        foreach (var u in new[] { "https://owa.company.example/owa/", "https://www.company.example/mail", "https://company.example/owa/#path=/mail", "https://exchange.company.example/", "https://company.example/webmail/?x=1", "https://shop.example/en-us/inbox", "https://shop.example/my/messages/5",
+                  "https://shop.example/u/0/mail", "https://app.shop.example/#/inbox/3", "https://app.shop.example/#!/messages?x=1", "https://shop.example/x#/a/../inbox", "https://shop.example/guest/messages/7", "https://shop.example/hosting/messages", "https://shop.example/marketplace/inbox", "https://shop.example/de/mailbox", "https://www.mail.com/", "https://m.mail.example.com/", "https://us.webmail.example.com/", "https://mail-eu.example.com/", "https://owa2.example.com/", "https://gmail.com/", "https://app.hey.com/",
+                  "https://cloud.example/index.php/apps/mail/box/1", "https://shop.example/users/alice/messages", "https://shop.example/your/conversations", "https://app.shop.example/#%2Finbox" }) { Expect(refused(u) && Rules.OpensMessages(U(u)), $"{u}"); }
+        foreach (var u in new[] { "https://shop.example/docs/mail", "https://shop.example/mailing-lists", "https://shop.example/help#inbox", "https://shop.example/orders", "https://github.com/some/repo/messages", "https://github.com/ai/chat", "https://github.com/go-mail/mail", "https://shop.example/account/email", "https://app.shop.example/email/123",
+                  "https://www.reddit.com/u/chat", "https://shop.example/en-us/direct", "https://exchange.adobe.com/", "https://mailchimp.com/", "https://shop.example/dashboard/email" }) { Expect(!refused(u) && !Rules.OpensMessages(U(u)), $"{u}"); }
+        Expect(!refused("https://www.company.example/mail", signedIn: false) && !Rules.OpensMessages(U("https://paypal.com/messages")), "nobody gets there");
+        foreach (var s in new[] { "cloud.microsoft", "reddit.com", "google.com", "slack.com" }) { Expect(Rules.HoldsMessages(s), $"{s}"); }
+        Expect(!Rules.HoldsMessages("github.com"));
+    }
+    // What is typed in an app can also press things.
+    [Fact] public void TypingInApps()
+    {
+        Verdict judge(object[] d, Control? c, string app = "Drawing") => Rules.Judge(A(d), c, app: true, place: app);
+        foreach (var t in new[] { "ada\tsecret\n", "\t" }) { Expect((judge(D("do", "type", "text", t, "harmless", true), C("field", name: "Name"))).Is == Is.Never, "a tab leads into the next field"); }
+        Expect(judge(D("do", "type", "text", " \n"), C("checkbox", name: "Bold", submits: "Delete")) == Verdict.Ask(Kind.Delete));
+        Expect(judge(D("do", "type", "text", " "), C("button", name: "Create", around: "Publish to Roblox. Name"), "Roblox Studio") == Verdict.Ask(Kind.Release));
+        Expect(judge(D("do", "set", "text", "a\nb"), C("field", name: "Description", submits: "Create", around: "Publish to Roblox. Name"), "Roblox Studio") == Verdict.Ask(Kind.Release));
+        foreach (var d in new[] { D("do", "key", "text", "space"), D("do", "type", "text", " ") }) { Expect(judge(d, C(submits: "OK")) == Verdict.Unsure(Kind.Other), "nobody knows what has the keyboard"); }
+        Expect(judge(D("do", "type", "text", "two words"), C("field", name: "Name")) == Verdict.Fine);
+        // The stricter one of two counts, and what a long text is set to is typed as well.
+        Expect(judge(D("do", "type", "text", "remove this now\n"), C(submits: "Delete")) == Verdict.Ask(Kind.Delete) && judge(D("do", "type", "text", "a b\n"), null) == Verdict.Unsure(Kind.Other));
+        var chat = C("field", name: "Message", message: true);
+        Expect(judge(D("do", "set", "text", "Hi Sam,\nsee you at 5"), chat, "Slack") == Verdict.Ask(Kind.Send) && judge(D("do", "set", "text", "Hi Sam,\nsee you at 5"), chat, "Letters") == Verdict.Fine && judge(D("do", "set", "text", "Hi Sam"), chat) == Verdict.Fine);
+        Expect(judge(D("do", "set", "text", "one\ntwo"), C("field", name: "Text")) == Verdict.Fine);
+    }
+    [Fact] public void AddressesWithNothingInThem()
+    {
+        foreach (var u in new[] { "?=", "?a=1&==", "#=", "?&", "?=5" }) { Expect(!SignedOut.CarriesACode(U("https://other.example/a.zip" + u)), $"{u}"); }
+        foreach (var u in new[] { "?code=5", "?a=1&&Access_Token=x", "#id_token=1", "?token" }) { Expect(SignedOut.CarriesACode(U("https://other.example/a.zip" + u)), $"{u}"); }
+    }
+}
+

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What Understudy decides: rules, the user's words, the line of tasks, the loop with Claude. No Windows types, so that its tests run anywhere. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Understudy</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Understudy.Core.Tests" />
+  </ItemGroup>
+</Project>
