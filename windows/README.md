@@ -49,7 +49,7 @@ And on Windows as such:
 - Programs that tell screen readers nothing, such as most games. It then has only pictures of the window and the cursor to go by, and is much worse at it.
 - Firefox doesn't say what a list on a page offers. Claude then has to say that a wrong choice would be harmless; Understudy chooses by name and looks whether it worked.
 - Some apps only answer to a real click, not to what screen readers use. A press then does nothing, and the next look shows that. In front of you it can then click with the cursor instead.
-- Edge and Chrome don't say which button belongs to a field. So Return on a page asks when a button near the field needs a yes, and a click on the right button asks less. It can still miss a button far away from the field. So have an eye on the screen when a task orders, posts or sends something.
+- Edge and Chrome don't say which button belongs to a field. So Return on a page asks when a button near the field needs a yes, and a click on the right button asks less. It can still miss a button far away from the field, or outside of a dialog a button that belongs to a form when the form has another button of its own. So have an eye on the screen when a task orders, posts or sends something.
 - Tasks leave private windows alone: they aren't read, and nothing is done in them. What you say yourself about tabs counts for them too: "close this tab", "close the other tabs", "next tab", "close all tabs" and "close all tabs except …".
 
 ## What keeps you safe, and what doesn't

@@ -148,6 +148,33 @@ public sealed class ReadingTests : Checks
                 Expect(c?.Submits == "Publish" && Rules.Judge(new("key", "return", 1), c) == Verdict.Ask(Kind.Send), $"{aria} ({inside.Length}, {inDialog}): {c}");
                 Expect(Rules.Judge(new("type", "hi\n", 1, true), c) == Verdict.Ask(Kind.Send), $"{aria} type ({inDialog}): {c}");
             }
+        // In a dialog, a form with its own harmless button (like "Add a photo" or "Save draft") still counts a risky button in the footer.
+        foreach (var inside in new string[][] { ["Add a photo"], ["Add a photo", "Cancel"], ["Save draft"] })
+        {
+            var field = edit("Headline");
+            var form = Part("form", [field, .. inside.Select(btn)]);
+            var footer = Part("generic", btn("Publish"));
+            var dialog = new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(form, footer);
+            var (r, _) = Read(Doc(dialog));
+            var c = r.About(new("key", "return", r.IdOf(field)), "", null);
+            Expect(c?.Submits == "Publish" && Rules.Judge(new("key", "return", 1), c) == Verdict.Ask(Kind.Send), $"{string.Join(", ", inside)}: {c}");
+            Expect(Rules.Judge(new("type", "hi\n", 1, true), c) == Verdict.Ask(Kind.Send), $"{string.Join(", ", inside)} type: {c}");
+        }
+        // Everyday dialogs don't ask more than before: Save with Cancel/Close in the footer, a search field with Find on its line, or a risky button in another form.
+        var saveField = edit("Title");
+        var (rSave, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", saveField, btn("Save")), Part("generic", btn("Cancel"), btn("Close")))));
+        var saveControl = rSave.About(new("key", "return", rSave.IdOf(saveField)), "", null);
+        Expect(saveControl?.Submits == "Save" && Rules.Judge(new("key", "return", 1), saveControl) == Verdict.Fine, $"{saveControl}");
+        var searchField = new Node { Key = $"k{++count}", Type = Node.Edit, Name = "Search", Can = Can.Write, Rect = new(10, 40, 120, 18) };
+        var findBtn = new Node { Key = $"k{++count}", Type = Node.Button, Name = "Find", Can = Can.Press, Rect = new(140, 40, 60, 18) };
+        var deleteFooter = new Node { Key = $"k{++count}", Type = Node.Button, Name = "Delete", Can = Can.Press, Rect = new(10, 160, 80, 18) };
+        var (rSearch, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", searchField, findBtn), Part("generic", deleteFooter))));
+        var searchControl = rSearch.About(new("key", "return", rSearch.IdOf(searchField)), "", null);
+        Expect(searchControl?.Submits == "Find" && Rules.Judge(new("key", "return", 1), searchControl) == Verdict.Fine, $"{searchControl}");
+        var otherField = edit("Headline");
+        var (rOther, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", otherField, btn("Add a photo")), Part("form", btn("Delete")), Part("generic", btn("Close")))));
+        var otherControl = rOther.About(new("key", "return", rOther.IdOf(otherField)), "", null);
+        Expect(otherControl?.Submits == "Add a photo" && Rules.Judge(new("key", "return", 1), otherControl) == Verdict.Fine, $"{otherControl}");
         // A form with its own button (like Find) keeps it, and a form without buttons does not take one from another form.
         var city = edit("City");
         var (r2, _) = Read(Doc(Part("form", edit("Name"), btn("Delete project")), Part("form", city, btn("Find")), Part("generic", btn("Buy now"))));
