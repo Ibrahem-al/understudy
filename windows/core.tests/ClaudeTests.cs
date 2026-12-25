@@ -14,6 +14,8 @@ public sealed class PretendClaude(params PretendClaude.Answer[] answers) : HttpM
     public sealed record Breaks(string Text) : Answer;
     private readonly Queue<Answer> left = new(answers);
     public int Asked { get; private set; }
+    /// <summary>Seconds until it answers.</summary>
+    public double Takes { get; init; }
     public List<string> Sent { get; } = [];
     public List<HttpRequestMessage> Requests { get; } = [];
 
@@ -22,6 +24,7 @@ public sealed class PretendClaude(params PretendClaude.Answer[] answers) : HttpM
         Asked++;
         Requests.Add(r);
         if (r.Content != null) Sent.Add(await r.Content.ReadAsStringAsync(stop));
+        if (Takes > 0) await Task.Delay(TimeSpan.FromSeconds(Takes), stop);
         switch (left.Count > 1 ? left.Dequeue() : left.Peek())
         {
             case Fails f: throw new HttpRequestException(f.Why, "no connection");

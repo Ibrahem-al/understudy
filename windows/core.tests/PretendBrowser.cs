@@ -22,6 +22,9 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         /// <summary>Another content than its address has.</summary>
         public string? Shows { get; set; }
         public string? Keyboard { get; set; }
+        /// <summary>Everything that was written into it, and by whom.</summary>
+        public List<string> Notes { get; } = [];
+        public HashSet<string> By => [.. Notes];
     }
     public List<Page> All { get; } = [];
     public Func<Uri, double, string?> Pages { get; set; } = pages;
@@ -33,6 +36,8 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
     /// <summary>So many times a window doesn't come to the front.</summary>
     public int Misses { get; set; }
     public bool IsStuck { get; set; }
+    /// <summary>New windows don't come to the front.</summary>
+    public bool OpensBehind { get; set; }
     public List<string> Log { get; } = [];
     /// <summary>The addresses of pages that were looked into.</summary>
     public List<string> Read { get; } = [];
@@ -65,7 +70,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
         Log.Add($"open {url.AbsoluteUri}");
         var before = Windows.ToList();
         var p = Add(url.AbsoluteUri, 100 + count);
-        if (isBehind) { Windows.Remove(p.Window); Windows.Add(p.Window); }
+        if (isBehind || OpensBehind) { Windows.Remove(p.Window); Windows.Add(p.Window); }
         return Task.FromResult(new TabId(p.Window, p.Id));
     }
     public Task<List<OpenTab>> Tabs() => Task.FromResult(Windows.SelectMany(w => All.Where(p => p.Window == w)).Select(Of).ToList());
@@ -151,12 +156,13 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             if (n.Type == Node.Link) { if ((string?)e.Attribute("target") == "_blank") b.Add(n.Url!, p.Window); else b.Go(p, n.Url!); return Task.FromResult(true); }
             if (n.Type != Node.Button) return Task.FromResult(false);
             var what = (string?)e.Attribute("does") ?? n.Name;
+            if ((string?)e.Attribute("opens") is { } o) { b.Add(new Uri(new Uri(p.Address), o).AbsoluteUri, p.Window); return Task.FromResult(true); }
             if ((string?)e.Attribute("asks") is { } q) p.Asks = (q, what); else p.Done[what] = p.Done.GetValueOrDefault(what) + 1;
             return Task.FromResult(true);
         }
         public Task<bool> Select(Node n) => Task.FromResult(false);
         public Task<bool> Open(Node n, bool isOpen) => Task.FromResult(false);
-        public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write)) return Task.FromResult(false); P.Values[n.Key] = text; return Task.FromResult(true); }
+        public Task<bool> Write(Node n, string text) { if (!n.Can.HasFlag(Can.Write)) return Task.FromResult(false); P.Values[n.Key] = text; P.Notes.Add(text); return Task.FromResult(true); }
         public Task<bool> Focus(Node n) { P.Keyboard = n.Key; return Task.FromResult(true); }
         public Task<bool> Raise(Node window) => Task.FromResult(false);
         public Task<bool> Scroll(Node? n, bool isUp, bool toEnd) => Task.FromResult(true);
@@ -177,15 +183,19 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
 internal sealed class PretendDesktop : IDesktop
 {
     public List<OpenApp> Open { get; } = [];
-    public Func<string, IApp>? Makes { get; set; }
+    public Func<string, Pass, IApp>? Works { get; set; }
+    public bool IsBehind { get; private set; }
+    /// <summary>The number of the program in front, when it is another one than the list says.</summary>
+    public Func<int?>? Front { get; set; }
+    public int? IsElsewhere { get; set; }
     public List<string> Log { get; } = [];
     private int count = 500;
-    public PretendDesktop(params string[] running) { foreach (var p in running) Open.Add(new(p, Rules.Title(p), ++count)); }
+    public PretendDesktop(params string[] running) { foreach (var p in running) Open.Add(new(p, PretendApp.Name(p), ++count)); }
     public List<OpenApp> Running() => [.. Open.Select((a, i) => a with { IsInFront = i == 0 })];
-    Task IDesktop.Open(string path) { Log.Add($"open {path}"); var a = Open.FirstOrDefault(o => o.Path == path) ?? new(path, Rules.Title(path), ++count); Open.Remove(a); Open.Insert(0, a); return Task.CompletedTask; }
+    Task IDesktop.Open(string path) { Log.Add($"open {path}"); var a = Open.FirstOrDefault(o => o.Path == path) ?? new(path, PretendApp.Name(path), ++count); Open.Remove(a); Open.Insert(0, a); return Task.CompletedTask; }
     public bool Settings(SettingsPage p) { Log.Add($"settings {p.Name}"); return true; }
     public string? InFront() => Open.FirstOrDefault()?.Path;
-    public int? Who() => Open.FirstOrDefault()?.Pid;
-    public Task<IApp> Work(string path, IReadOnlyList<string> files, Pass pass, bool isBehind, CancellationToken stop) { Log.Add($"work {path}{(isBehind ? " behind" : "")}"); return Task.FromResult(Makes?.Invoke(path) ?? throw new Failure("no app here")); }
+    public int? Who() => IsElsewhere ?? (Front is { } f ? f() : Open.FirstOrDefault()?.Pid);
+    public Task<IApp> Work(string path, IReadOnlyList<string> files, Pass pass, bool isBehind, CancellationToken stop) { Log.Add($"work {path}{(isBehind ? " behind" : "")}"); IsBehind = isBehind; return Task.FromResult(Works?.Invoke(path, pass) ?? throw new Failure("no app here")); }
     public Task<bool> Quit(OpenApp a) { Log.Add($"quit {a.Title}"); return Task.FromResult(Open.RemoveAll(o => o.Pid == a.Pid) > 0); }
 }

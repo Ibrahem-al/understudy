@@ -61,5 +61,10 @@ internal sealed class SomeApps : IApps
         return All.FirstOrDefault(a => a.Path.ToLowerInvariant() == n) ?? (n.Contains('\\') ? null : All.FirstOrDefault(a => a.Names.Contains(n.EndsWith(".exe") ? n[..^4] : n)));
     }
     public bool IsFile(string path) => path.Contains('\\') && Find(path) == null && Rx.Has(path, @"\.\w{1,6}$") || Rx.Is(path, @"^/.*\.\w+$");
-    [ModuleInitializer] internal static void Use() { Rules.Apps = new SomeApps(); Session.Drawing = new Drawn(); }
+    [ModuleInitializer] internal static void Use()
+    {
+        // Never the folder or the pipe of an app that is installed here.
+        Environment.SetEnvironmentVariable("UNDERSTUDY_HOME", System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"us-home-{Environment.ProcessId}"));
+        Rules.Apps = new SomeApps(); Session.Drawing = new Drawn();
+    }
 }

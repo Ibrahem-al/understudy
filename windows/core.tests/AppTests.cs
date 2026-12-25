@@ -1,0 +1,651 @@
+namespace Understudy.Tests;
+
+/// <summary>Apps of the user's own, in front of them. A stand-in takes the place of the app everywhere here.</summary>
+public sealed class AppTests : Checks
+{
+    private const string Notepad = "app:Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", Calculator = "app:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", Explorer = @"C:\Windows\explorer.exe";
+    /// <summary>One task, and the app that it opened last.</summary>
+    private sealed class Stand
+    {
+        public PretendDesktop Desktop { get; } = new();
+        public List<string> Opened { get; } = [];
+        public PretendApp App { get; private set; } = null!;
+        public Func<string, PretendApp>? Makes { get; init; }
+        public Front Front { get; }
+        /// <summary>The number of the program in front of the user, if they are somewhere else.</summary>
+        public int? Elsewhere { get => Desktop.IsElsewhere; set => Desktop.IsElsewhere = value; }
+        public Stand(string? inFront = null)
+        {
+            if (inFront != null) Desktop.Open.Add(new(inFront, Rules.Title(inFront), 5));
+            Desktop.Works = (p, pass) => { Opened.Add(p); App = Makes?.Invoke(p) ?? new(p, pass); App.Pass = pass; return App; };
+            Desktop.Front = () => App?.Pid;
+            Front = new(new PretendBrowser((_, _) => null), Desktop, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false)) { Redraw = 0.02 };
+        }
+        public Session Session(string wish, Session.Ask? ask = null, Session.Login? login = null) =>
+            new(true, async (t, _) => await Front.Surface(t) ?? throw new Failure("only their own apps here"), ask ?? ((_, _) => Task.FromResult(false)), Front, login: login ?? ((_, _, _) => Task.FromResult(true))) { Wish = wish };
+    }
+    private static Act Do(string kind, int? id = null, string? text = null, bool harmless = false) => new(kind, text, id) { Harmless = harmless };
+    private int Find(string v, string what) { if (Rx.Make(@"\[(\d+) " + what).Match(v) is { Success: true } m) return int.Parse(m.Groups[1].Value); Fail($"no {what} in {v}"); return -1; }
+
+    [Fact] public void WorksInAnAppOfTheirs() => Loop.Run(async () =>
+    {
+        List<string> questions = [];
+        var says = false;
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()).WithMenus(); a.Behind.Add("Taxes"); return a; } };
+        var s = t.Session("write new into Notepad", (_, d) => { questions.Add(d); return Task.FromResult(says); });
+        var v = (await s.Open("Notepad")).Text;
+        Expect(t.Opened.SequenceEqual([Notepad]) && v.Contains("field \"Title\" = \"old\"]") && v.Contains("use the action menu"), v);
+        int title = Find(v, "field \"Title"), taxes = Find(v, "window \"Taxes");
+        Expect(!(await s.Do([Do("set", title, "new"), Do("click", taxes)])).Failed);
+        Expect(t.App["title"].Value == "new" && t.App.Calls[^1] == "raise Taxes");
+        // Menus: what there is, picking, and what isn't there.
+        Task<Result> menu(string way) => s.Do([Do("menu", text: way)]);
+        Expect((await menu("")).Text.Contains("The menus: File, Help"));
+        var r = await menu("File");
+        Expect(Rx.Is(r.Text, @"New.*, Delete, Rename… \(greyed out\), Export"), r.Text);
+        r = await menu("File > New");
+        Expect(!r.Failed && t.App.Calls[^1] == "press new", r.Text);
+        r = await menu("file → export → as pdf...");
+        Expect(!r.Failed && t.App.Calls[^1] == "press pdf", r.Text);
+        r = await menu("File > Rename");
+        Expect(r.Text.Contains("greyed out") && t.App.Calls[^1] is "press pdf" or "key escape", r.Text);
+        r = await menu("File > Print");
+        Expect(r.Text.Contains("there is no “Print” in “File”"), r.Text);
+        r = await menu("File > Exit");
+        Expect(r.Failed && !t.App.Calls.Contains("press exit"), r.Text);
+        Expect((await s.Do([Do("key", text: "alt+f4")])).Text.Contains("tool app"));
+        // A risky command asks, and a yes is for one time.
+        r = await menu("File > Delete");
+        Expect(r.Text.Contains("this in menu") && !t.App.Calls.Contains("press delete"), r.Text);
+        var ask = Do("menu", text: "File > Delete");
+        Expect((await s.AskUser("Delete it?", null, ask)).Yes == false && questions.SequenceEqual(["picks “File > Delete” from the menus of Notepad"]), string.Join('|', questions));
+        says = true;
+        Expect((await s.AskUser("Delete it?", null, ask)).Yes == true);
+        r = await menu("File > Delete");
+        Expect(!r.Failed && t.App.Calls[^1] == "press delete", r.Text);
+        Expect((await menu("File > Delete")).Text.Contains("NOT DONE") && t.App.Calls.Count(c => c == "press delete") == 1);
+        // Opened a second time it is the same one, and at the end it stays open.
+        Expect(!(await s.Open("Notepad")).Failed && t.Opened.Count == 1);
+        await s.Close();
+        Expect(!t.App.HasQuit && !t.Desktop.Log.Any(l => l.StartsWith("quit")));
+    });
+    [Fact] public void RiskyKeysWaitForAYes() => Loop.Run(async () =>
+    {
+        var t = new Stand();
+        var s = t.Session("write in Notepad");
+        Expect((await s.Open("Terminal")).Failed && t.Opened.Count == 0, "off limits, so it isn't even opened");
+        Expect(!(await s.Open("Notepad")).Failed);
+        // In a field it would be harmless, and right after it was judged something else gets the keyboard.
+        t.App.Keyboard = "ok";
+        var r = await s.Do([Do("key", text: "delete")]);
+        Expect(r.Text.Contains("something else has got the keyboard") && t.App.Calls.Count == 0, r.Text);
+        await Task.Delay(200);
+        r = await s.Do([Do("key", text: "delete")]);
+        Expect(r.Failed && r.Text.Contains("deletes something") && t.App.Calls.Count == 0, r.Text);
+        Expect((await s.Do([Do("key", text: "delete", harmless: true)])).Failed, "the model can't wave that through");
+        Expect((await s.Do([Do("key", text: "ctrl+k")])).Failed);
+        r = await s.Do([Do("key", text: "ctrl+k", harmless: true), Do("key", text: "ctrl+c")]);
+        Expect(t.App.Calls.SequenceEqual(["key ctrl+k", "key ctrl+c"]), r.Text);
+        await s.Close();
+    });
+    [Fact] public void NothingIsTypedWhereItWasNotMeant() => Loop.Run(async () =>
+    {
+        var a = new PretendApp(Notepad, new());
+        a.Pass.Begin();
+        a.Pass.Hands(true);
+        var w = a.Windows[0];
+        Thing title = w.Inside[0], bold = w.Inside[1], secret = new("secret", Node.Edit, "Password") { IsPassword = true, Rect = new(120, 200, 200, 20) };
+        w.Inside = [title, bold, secret];
+        var s = new AppSurface(a, a.Pass);
+        var v = (await s.Read()).Text;
+        int field = Find(v, "field \"Title"), box = Find(v, "checkbox");
+        async Task<string> act(Act x) => await s.Do(x) ?? "done";
+        a.Keyboard = "secret";
+        foreach (var x in new[] { Do("type", box, "x"), Do("key", box, "ctrl+v"), Do("key", text: "ctrl+v"), Do("type", text: "x") }) Expect((await act(x)).Contains("off limits"), $"{x}");
+        Expect(await act(Do("key", text: "tab")) == "done");
+        a.Keyboard = "title";
+        Expect((await act(Do("type", box, "x"))).Contains("doesn't take the keyboard"), "a field has it, and what was named is a checkbox");
+        Expect(a.Calls.SequenceEqual(["key tab"]), string.Join('|', a.Calls));
+        a.Keyboard = "bold";
+        await act(Do("type", field, "x"));
+        Expect(a.Keyboard == "title" && a.Calls.Contains("type x"), "one that does take it");
+        // A row with a field for messages in it: the row was judged, and the field would send.
+        w.Inside = [title, bold, secret, new("row", Node.DataItem, "Ada", new Thing("message", Node.Edit, "Message") { Value = "", Rect = new(120, 300, 200, 20) }) { Rect = new(120, 300, 200, 40) }, new("text", Node.Edit, "Text") { Value = "old", Rect = new(120, 350, 200, 20) }];
+        v = (await s.Read()).Text;
+        var row = Find(v, "row");
+        a.Keyboard = "message";
+        foreach (var x in new[] { Do("type", row, "hi\n"), Do("key", row, "return"), Do("key", row, "ctrl+return"), Do("type", row, " ") }) Expect((await act(x)).Contains("something inside of"), $"{x} {await act(x)}");
+        a.Keyboard = "window"; // the window around a control that doesn't take the keyboard
+        Expect((await act(Do("key", box, "delete"))).Contains("doesn't take the keyboard"));
+        a.Keyboard = "window";
+        Expect((await act(Do("key", row, "delete"))).Contains("isn't selected"));
+        a.Keyboard = null;
+        Expect((await act(Do("type", row, "y"))).Contains("doesn't say what has the keyboard") && !a.Calls.Any(c => c.Contains("hi") || c == "type y" || c.Contains("return")), string.Join('|', a.Calls));
+        // A password that they have copied goes nowhere.
+        (a.Keyboard, a.HasCopiedSecret) = ("title", true);
+        Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));
+        await s.Close();
+        Expect(await act(Do("type", text: "z")) == "it was stopped" && !a.Calls.Contains("type z"));
+    });
+    [Fact] public void WhatAYesGoesByInApps() => Loop.Run(async () =>
+    {
+        static Thing part(string k, string file) => new($"part {k}", Node.Group, "", new Thing($"file {k}", Node.Text, file), new($"buttons {k}", Node.Group, "", new Thing($"edit {k}", Node.Button, "Edit"), new($"delete {k}", Node.Button, "Delete")));
+        var a = new PretendApp(Notepad, new()) { Windows = [new("window", Node.Window, "Files", new Thing("list", Node.List, "", part("a", "a.txt"), part("b", "b.txt"))) { Rect = new(0, 0, 800, 600) }] };
+        a.Pass.Begin();
+        var s = new AppSurface(a, a.Pass);
+        var v = (await s.Read()).Text;
+        var all = Rx.Make(@"\[(\d+) button ""Delete").Matches(v).Select(m => int.Parse(m.Groups[1].Value)).ToList();
+        var first = Do("click", all[0]);
+        Expect(await s.Row(first) == "a.txt Edit Delete" && await s.Row(Do("click", all[1])) == "b.txt Edit Delete", await s.Row(first));
+        a.Keyboard = "delete a";
+        await s.Read();
+        Expect(await s.Row(Do("key", text: "return")) == "a.txt Edit Delete", "what has the keyboard");
+        a["file a"].Name = "c.txt";
+        await s.Read();
+        Expect(await s.Row(first) == "c.txt Edit Delete");
+        Expect((await s.Mark()).Text.Contains("b.txt"));
+        Expect((await s.About(first))?.IsOld == true);
+        a["list"].Inside.Add(new("really", Node.Button, "Really delete"));
+        v = (await s.Read()).Text;
+        Expect((await s.About(Do("click", Find(v, "button \"Really"))))?.IsOld == false);
+        // A dialog, with its buttons and a remark in a box of their own.
+        a.Windows.Insert(0, new("dialog", Node.Window, "", new Thing("what", Node.Text, "Delete prod.rbxl?"), new("box", Node.Group, "", new Thing("remark", Node.Text, "This can't be undone."), new("go", Node.Button, "Go on"))) { IsDialog = true });
+        a.Keyboard = "go";
+        await s.Read();
+        Expect(await s.Row(Do("key", text: "return")) == "Delete prod.rbxl? This can't be undone. Go on", await s.Row(Do("key", text: "return")));
+        await s.Close();
+    });
+    [Fact] public void OnlyAppsTheyMean() => Loop.Run(async () =>
+    {
+        List<string> asked = [], logins = [];
+        var says = false;
+        // A task that begins with this app in front of them.
+        (Stand, Session) begin(string? app)
+        {
+            var t = new Stand(app);
+            return (t, t.Session("read this page and tell me what to do", (q, _) => { asked.Add(q); return Task.FromResult(says); }, (site, _, place) => { logins.Add(site + place); return Task.FromResult(true); }));
+        }
+        // Nothing was read yet, so it was their words that led there.
+        var (t, s) = begin(null);
+        Expect(!(await s.Open("Notepad")).Failed && asked.Count == 0 && t.Opened.Count == 1 && logins.Count == 0, "nobody is signed in there");
+        // From one app into another that they haven't spoken of.
+        Expect((await s.Open("Calculator")).Failed && asked.SequenceEqual(["May I go on to Calculator, after reading Notepad?"]) && t.Opened.Count == 1, string.Join('|', asked));
+        says = true;
+        Expect(!(await s.Open("Calculator")).Failed && asked.Count == 2 && t.Opened.Count == 2);
+        // What comes to the front later isn't what they meant with "this".
+        t.Desktop.Open.Insert(0, new(@"C:\Users\Émile\AppData\Local\slack\slack.exe", "Slack", 9));
+        Expect(!s.IsAppInFront);
+        await s.Close();
+        // What they have in front of them needs no name.
+        (t, s) = begin(@"C:\Users\Émile\AppData\Local\slack\slack.exe");
+        t.Desktop.Open.Insert(0, new(Calculator, "Calculator", 9));
+        Expect(s.IsAppInFront);
+        Expect(!(await s.Open("", tab: "")).Failed && asked.Count == 2 && logins.SequenceEqual(["Slack"]) && t.Opened[^1].EndsWith("slack.exe"), $"{string.Join('|', asked)} {string.Join('|', logins)}");
+        Expect((await s.Open(@"C:\Tools\Nothing.exe")).Text.Contains("there is no app"));
+        var count = t.Opened.Count;
+        foreach (var a in new[] { "Settings", "Registry Editor", "Terminal", "Command Prompt", "PowerShell 7", "Task Manager", @"C:\Users\Émile\Desktop\Notes.exe" }) Expect((await s.Open(a)).Failed && t.Opened.Count == count, a);
+        Expect((await s.Open("Microsoft Edge")).Text.Contains("by their address") && t.Opened.Count == count);
+        await s.Close();
+        (t, s) = begin("app:Microsoft.WindowsTerminal_8wekyb3d8bbwe!App");
+        var before = s.Log.Count;
+        var r = await s.Open("", tab: "");
+        Expect(r.Failed && r.Text.Contains("off limits") && !(r.Text + string.Concat(s.Log.Skip(before))).Contains("Terminal") && t.Opened.Count == 0, r.Text);
+        await s.Close();
+        (_, s) = begin(@"C:\Program Files\Mozilla Firefox\firefox.exe");
+        Expect(!s.IsAppInFront);
+        await s.Close();
+    });
+    /// <summary>What is cut off in what the agent sees must not get lost.</summary>
+    [Fact] public void LongTextsStayWhole() => Loop.Run(async () =>
+    {
+        var text = string.Concat(Enumerable.Repeat("a line of theirs\n", 300));
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()).WithMenus(); a["title"].Value = text; return a; } };
+        var s = t.Session("add a line in Notepad");
+        var v = (await s.Open("Notepad")).Text;
+        Expect(v.Contains($"cut here: the first 3000 of {text.Length} characters"), v.Cut(300));
+        var title = Find(v, "field \"Title");
+        var r = await s.Do([Do("set", title, "one line")]);
+        Expect(r.Failed && r.Text.Contains("would delete the rest") && t.App["title"].Value == text, r.Text);
+        // Everything selected and typed over comes to the same.
+        t.App.Chosen = text;
+        foreach (var x in new[] { Do("type", text: "one", harmless: true), Do("key", text: "delete", harmless: true), Do("key", text: "ctrl+x", harmless: true), Do("key", text: "ctrl+z", harmless: true), Do("menu", text: "File > Cut", harmless: true) })
+        {
+            r = await s.Do([x]);
+            Expect(r.Failed && r.Text.Contains("could delete the rest") && t.App.Calls.Count == 0, $"{x}: {r.Text}");
+        }
+        foreach (var k in new[] { "ctrl+c", "right" }) Expect(!(await s.Do([Do("key", text: k)])).Failed, k);
+        t.App.Chosen = "a word";
+        Expect(!(await s.Do([Do("key", text: "ctrl+x", harmless: true)])).Failed);
+        t.App["title"].Value = "short";
+        Expect(!(await s.Do([Do("set", title, "one line")])).Failed && t.App["title"].Value == "one line");
+        await s.Close();
+    });
+    /// <summary>They have clicked or typed in between: what was in front may not be there any more.</summary>
+    [Fact] public void LooksAgainAfterTheUsersHand() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => new PretendApp(p, new()).WithMenus() };
+        var s = t.Session("copy the text in Notepad", (_, _) => { t.Front.Pressed(); return Task.FromResult(true); });
+        Task<Result> menu(string way) => s.Do([Do("menu", text: way)]);
+        var title = Find((await s.Open("Notepad")).Text, "field \"Title");
+        Expect(!(await menu("File > New")).Failed && t.App.Calls[^1] == "press new");
+        t.Front.Pressed();
+        Expect((await menu("File > Export > As PDF…")).Text.Contains("the user has used the mouse or the keyboard") && t.App.Calls[^1] == "press new");
+        Expect(!(await menu("File > Export > As PDF…")).Failed && t.App.Calls[^1] == "press pdf", "it has seen what is there now");
+        // What names its control goes on as long as the window shows the same.
+        t.Front.Pressed();
+        Expect(!(await s.Do([Do("set", title, "new")])).Failed && t.App["title"].Value == "new");
+        // They have opened another note, which the same field shows now.
+        foreach (var x in new[] { Do("set", title, "mine"), Do("type", title, "mine"), Do("click", title) })
+        {
+            t.Front.Pressed();
+            string note = $"Shopping {x.Kind}";
+            t.App["title"].Value = note;
+            var n = t.App.Calls.Count;
+            var r = await s.Do([x]);
+            Expect(r.Text.Contains("the user has used the mouse or the keyboard") && r.Text.Contains(note) && t.App["title"].Value == note && t.App.Calls.Count == n, r.Text);
+        }
+        // A shortcut is for whatever is in front, also when it names a control. Moving the mouse changes nothing.
+        t.Front.Touched();
+        Expect(!(await menu("File > New")).Failed);
+        t.Front.Pressed();
+        Expect((await s.Do([Do("key", title, "ctrl+c")])).Text.Contains("the user has used the mouse or the keyboard"));
+        Expect(!(await s.Do([Do("key", title, "ctrl+c")])).Failed);
+        // Pressing Allow is no reason to look again, and what they do after it is.
+        var ask = Do("menu", text: "File > Delete");
+        Expect((await s.AskUser("Delete it?", null, ask)).Yes == true);
+        Expect(!(await menu("File > Delete")).Failed && t.App.Calls[^1] == "press delete");
+        Expect((await s.AskUser("Delete it?", null, ask)).Yes == true);
+        t.Front.Pressed();
+        Expect((await menu("File > Delete")).Failed && t.App.Calls.Count(c => c == "press delete") == 1);
+        await s.Close();
+    });
+    /// <summary>The user opens another note while a yes is asked for or after it. "Delete" would delete that one.</summary>
+    [Fact] public void AYesIsForWhatWasOpenThen() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()); a["ok"].Name = "Delete"; return a; } };
+        Action meanwhile = () => { };
+        var s = t.Session("delete the old note in Notepad", (_, _) => { meanwhile(); t.Front.Pressed(); return Task.FromResult(true); });
+        void note(string x) => t.App["title"].Value = x;
+        void at(bool isHere) => t.Elsewhere = isHere ? null : 1;
+        // They press something in the app that was in front until then, and another one comes to the front by it.
+        void goes(bool isHere) { t.Front.Pressed(); at(isHere); t.Front.Arrived(); }
+        var button = Find((await s.Open("Notepad")).Text, "button \"Delete");
+        Task<Result> press() => s.Do([Do("click", button)]);
+        Task<Result> ask() => s.AskUser("Delete “Old”?", button);
+        async Task fresh() { meanwhile = () => { }; at(true); note("Old"); await s.Look(); }
+        bool isDone() => t.App.Calls.Contains("press ok");
+        // After Allow, whatever it does before it tries, and tries again.
+        foreach (var first in new Func<Task>[] { () => Task.CompletedTask, () => s.Look(), () => s.Do([new("scroll") { Text = "down" }]), () => s.Do([new("wait", "0.05")]) })
+            foreach (var isFromElsewhere in new[] { false, true })
+            {
+                await fresh();
+                if (isFromElsewhere) goes(false);
+                Expect((await ask()).Yes == true);
+                if (isFromElsewhere) goes(true); else t.Front.Pressed();
+                note("Shopping");
+                await first();
+                for (var k = 0; k < 3; k++) Expect((await press()).Failed && !isDone());
+                Expect((await press()).Text.Contains("has to agree first"));
+            }
+        // While the question is open. Another app can also come to the front by itself.
+        void leaves() { at(false); t.Front.Arrived(); }
+        foreach (var (isHere, way) in new (bool, Action)[] { (true, () => { t.Front.Pressed(); note("Shopping"); }), (true, () => { t.Front.Pressed(); note("Shopping"); leaves(); }), (true, () => { goes(false); goes(true); note("Shopping"); }),
+            (false, () => { goes(true); note("Shopping"); }), (false, () => { goes(true); note("Shopping"); leaves(); }), (false, () => { goes(true); note("Shopping"); goes(false); }) })
+        {
+            await fresh();
+            at(isHere);
+            meanwhile = way;
+            var r = await ask();
+            Expect(r.Yes == null && r.Failed && r.Text.Contains("counts for nothing"), r.Text);
+            for (var k = 0; k < 2; k++) Expect((await press()).Failed && !isDone());
+        }
+        // Before the question: it isn't asked.
+        await fresh();
+        t.Front.Pressed();
+        note("Shopping");
+        Expect((await ask()).Text.Contains("Not asked") && !isDone());
+        await s.Close();
+    });
+    /// <summary>They click another note, and the app shows it a moment later than the click: what is read in between isn't what is open.</summary>
+    [Fact] public void AnAppNeedsAMomentToShowWhatTheyOpened() => Loop.Run(async () =>
+    {
+        // Between other buttons, so that the text beside it doesn't tell.
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()); a.Windows[0].Inside = [a["title"], a["bold"], new("bar", Node.ToolBar, "", new Thing("new", Node.Button, "New"), new("delete", Node.Button, "Delete"), new("share", Node.Button, "Share"))]; return a; } };
+        Action meanwhile = () => { };
+        var s = t.Session("delete the old note in Notepad", (_, _) => { meanwhile(); t.Front.Pressed(); return Task.FromResult(true); });
+        t.Front.Redraw = 0.3;
+        void note(string x) => t.App["title"].Value = x;
+        void clicks() { t.Front.Pressed(); async Task later() { await Task.Delay(120); note("Shopping"); } later().Go(); }
+        var button = Find((await s.Open("Notepad")).Text, "button \"Delete");
+        Task<Result> press() => s.Do([Do("click", button)]);
+        Task<Result> ask() => s.AskUser("Delete “Old”?", button);
+        async Task fresh() { meanwhile = () => { }; note("Old"); await Task.Delay(320); await s.Look(); }
+        // Right before the question.
+        await fresh();
+        clicks();
+        Expect((await ask()).Text.Contains("Not asked") && (await press()).Failed);
+        // Right before a look: it shows the one that is open now, so the question is about that one.
+        await fresh();
+        clicks();
+        await s.Look();
+        var r = await s.Do([new("wait", "0.02")]);
+        Expect(r.Text.Contains("Nothing changed"), $"that look has read Shopping: {r.Text}");
+        Expect((await ask()).Yes == true, "and a question after it is about Shopping, which the model has read");
+        // While the question is open, and right after the yes.
+        await fresh();
+        meanwhile = clicks;
+        Expect((await ask()).Yes == null && (await press()).Failed);
+        await fresh();
+        Expect((await ask()).Yes == true);
+        clicks();
+        Expect((await press()).Failed && t.App.Calls.Count == 0);
+        // And without any of that one Allow is enough.
+        await fresh();
+        Expect((await ask()).Yes == true && !(await press()).Failed && t.App.Calls.Contains("press delete"));
+        await s.Close();
+    });
+    /// <summary>The user closes the app in the middle. The task is told so, and can open it again.</summary>
+    [Fact] public void AnAppThatWasClosedIsOpenedAnew() => Loop.Run(async () =>
+    {
+        var t = new Stand();
+        var s = t.Session("write something in Notepad");
+        Expect((await s.Open("Notepad")).Text.Contains("Delete “Layer 1”?"));
+        var old = t.App;
+        old.HasQuit = true;
+        var r = await s.Look();
+        Expect(r.Failed && r.Text.Contains("isn't open any more") && r.Text.Contains("open it again"), r.Text);
+        Expect((await s.Open("Notepad")).Text.Contains("Delete “Layer 1”?") && t.App != old);
+        await s.Close();
+    });
+    /// <summary>The model has sent two steps at once, and the app they are for is gone after the first. The second isn't for the other app that is still open, where the same number is something else.</summary>
+    [Fact] public void NoStepLandsInTheAppThatIsLeft() => Loop.Run(async () =>
+    {
+        var asked = 0;
+        List<string> calls = [];
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()) { Calls = calls }; a["ok"].Name = "Delete"; return a; } };
+        var s = t.Session("write 5 in Calculator and Notepad", (_, _) => { asked++; return Task.FromResult(true); });
+        await s.Open("Calculator");
+        var button = Find((await s.Open("Notepad", keep: true)).Text, "button \"Delete");
+        t.App.HasQuit = true;
+        var press = Do("click", button);
+        Expect((await s.Do([press])).Text.Contains("isn't open any more"));
+        var r = await s.Do([press]);
+        Expect(r.Text.Contains("NOT DONE: the window this was for has closed. Open now: window 1 (Calculator)"), r.Text);
+        Expect((await s.AskUser("Delete “Old” in Notepad?", button)).Failed && asked == 0);
+        Expect((await s.Look()).Failed && calls.Count == 0);
+        // It says which one it means, and from then on that is the one.
+        Act wait = new("wait", "0.02");
+        Expect(!(await s.Look(1)).Text.Contains("NOT DONE"));
+        Expect(!(await s.Do([wait], 1)).Failed && !(await s.Do([wait])).Failed);
+        Expect((await s.Open("Notepad", keep: true)).Text.Contains("Delete") && !(await s.Do([wait])).Failed);
+        await s.Close();
+    });
+    /// <summary>And one that is right counts, at once and after one Allow.</summary>
+    [Fact] public void ARightYesIsEnough() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()).WithMenus(); a["ok"].Name = "Delete"; return a; } };
+        var asked = 0;
+        Action meanwhile = () => { };
+        var s = t.Session("delete the old note in Notepad", (_, _) => { asked++; meanwhile(); t.Front.Pressed(); return Task.FromResult(true); });
+        void at(bool isHere) => t.Elsewhere = isHere ? null : 1;
+        void note(string x) => t.App["title"].Value = x;
+        var v = (await s.Open("Notepad")).Text;
+        int button = Find(v, "button \"Delete"), title = Find(v, "field \"Title");
+        int done() => t.App.Calls.Count(c => c == "press ok");
+        // Allow pressed while the app is in front, while another one is, in a window where the time runs, after typing elsewhere, and after "Show it first".
+        var i = 0;
+        foreach (var way in new Action[] { () => { }, () => at(false), () => note("10:01"), () => { note("10:02"); at(false); for (var k = 0; k < 5; k++) t.Front.Pressed(); },
+            () => { at(false); t.Front.Pressed(); t.Front.Now(() => { at(true); t.Front.Arrived(); return Task.CompletedTask; }).Go(); } })
+        {
+            at(true);
+            meanwhile = way;
+            await s.Look();
+            Expect((await s.AskUser("Delete “Old”?", button)).Yes == true, $"{i}");
+            var r = await s.Do([Do("click", button)]);
+            i++;
+            Expect(!r.Failed && done() == i && asked == i, $"{i} {r.Text}");
+        }
+        // They press something in the app after it, and it shows the same as before.
+        at(true);
+        meanwhile = () => { };
+        await s.Look();
+        Expect((await s.AskUser("Delete “Old”?", button)).Yes == true);
+        t.Front.Pressed();
+        Expect(!(await s.Do([Do("click", button)])).Failed && done() == 6);
+        // The yes was asked for with the menu's name alone, and the step says it in another way: Allow itself is no reason to look again.
+        Expect((await s.AskUser("Delete it?", null, Do("menu", text: "File > Delete"))).Yes == true);
+        Expect(!(await s.Do([Do("menu", text: "File > Delete")])).Failed && t.App.Calls[^1] == "press delete");
+        Expect((await s.AskUser("Send it?", title)).Yes == true);
+        Expect(!(await s.Do([Do("key", title, "Return")])).Text.Contains("the user has used the mouse"));
+        await s.Close();
+    });
+    /// <summary>A window in which the time runs, while the user types in another app.</summary>
+    [Fact] public void TypingElsewhereHoldsUpNothing() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => new PretendApp(p, new()).WithMenus() };
+        var s = t.Session("make new files in Notepad");
+        await s.Open("Notepad");
+        t.Elsewhere = 1;
+        Task<Result> make() => s.Do([Do("menu", text: "File > New")]);
+        for (var i = 0; i < 6; i++) { t.Front.Pressed(); t.App["title"].Value = $"0:0{i}"; Expect(!(await make()).Failed, $"{i}"); }
+        // The click that brings them here may have opened something.
+        t.Front.Pressed();
+        t.Elsewhere = null;
+        t.App["title"].Value = "Shopping";
+        Expect((await make()).Text.Contains("the user has used the mouse or the keyboard") && !(await make()).Failed);
+        await s.Close();
+    });
+
+    // MARK: Several tasks
+
+    /// <summary>The desk and the scene, put together as the app does it, with apps that write into one list.</summary>
+    private sealed class Several
+    {
+        public Desk Desk { get; }
+        public Scene Scene { get; }
+        public Dictionary<string, Func<Session, Task>> Does { get; } = [];
+        public Dictionary<string, bool> Behind { get; } = [];
+        public PretendApp Notepad { get; } = new(AppTests.Notepad, new());
+        public List<string> Calls { get; } = [];
+        public Several()
+        {
+            Notepad = new PretendApp(AppTests.Notepad, new()) { Calls = Calls }.WithMenus();
+            Notepad["ok"].Name = "Delete";
+            Scene scene = null!;
+            Desk = new Desk(null, async (j, ask, stop) =>
+            {
+                var d = new PretendDesktop();
+                d.Works = (p, pass) => { Behind[j.Goal] = d.IsBehind; if (p != AppTests.Notepad) return new PretendApp(p, pass) { Calls = Calls }; Notepad.Pass = pass; return Notepad; };
+                var f = new Front(new PretendBrowser((_, _) => null), d, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false), () => false, scene: scene, id: j.Id, stop: stop) { Redraw = 0.02 };
+                Desk!.CameBack[j.Id] = () => { f.CameBack(); return Task.CompletedTask; };
+                var s = new Session(true, async (t, _) => await f.Surface(t) ?? throw new Failure("only apps here"), (q, x) => ask(Asks.Approve, q, x), f, () => Desk.Gate(j.Id, stop), login: (_, _, _) => Task.FromResult(true), stop: stop) { Wish = j.Wish };
+                try { await Does[j.Goal](s); await s.Close(); await scene.Ended(j.Id); return new(JobState.Done, ""); }
+                catch (Exception e) { await s.Close(); return new(JobState.Stopped, e.ToString()); }
+                finally { scene.Left(j.Id); }
+            }) { IsFront = _ => true };
+            Scene = scene = new(Desk);
+        }
+        public int Add(string goal, int? with = null) => Desk.Add(goal, "You", true, with: with).Id;
+    }
+    /// <summary>Two tasks in two apps: what goes without the keyboard goes on at the same time, and keys wait until the newer task is over. Two in one app go one after the other.</summary>
+    [Fact] public void TwoAppsAndOneKeyboard() => Loop.Run(async () =>
+    {
+        var t = new Several();
+        bool isOpen = false, isOver = false, may = false;
+        t.Does["Notepad"] = async s =>
+        {
+            var title = Find((await s.Open("Notepad")).Text, "field \"Title");
+            isOpen = true;
+            while (!may) await Task.Delay(10);
+            // Pressing a control directly takes nobody's keyboard.
+            Expect(!(await s.Do([Do("set", title, "beside it")])).Failed);
+            Expect(!(await s.Do([Do("key", text: "ctrl+b", harmless: true)])).Failed && isOver, "the newer one was done with the keyboard");
+        };
+        t.Does["Calculator"] = async s =>
+        {
+            Expect(!(await s.Open("Calculator")).Failed && !(await s.Do([Do("key", text: "ctrl+i", harmless: true)])).Failed);
+            may = true;
+            while (t.Notepad["title"].Value != "beside it") await Task.Delay(10);
+            await Task.Delay(1300);
+            Expect(!t.Calls.Contains("key ctrl+b") && t.Desk.Job(1)?.Why == "it goes on after “Calculator”", t.Desk.Job(1)?.Why);
+            Expect(!(await s.Do([Do("key", text: "ctrl+u", harmless: true)])).Failed);
+            isOver = true;
+        };
+        var a = t.Add("Notepad");
+        await Eventually("open", () => isOpen);
+        var c = t.Add("Calculator");
+        foreach (var i in new[] { a, c }) { var j = await t.Desk.Wait(i, 10); Expect(j?.State == JobState.Done, j?.Answer); }
+        Expect(t.Calls.Where(x => x.StartsWith("key")).SequenceEqual(["key ctrl+i", "key ctrl+u", "key ctrl+b"]) && !t.Behind["Notepad"] && !t.Behind["Calculator"], string.Join('|', t.Calls));
+        // The second of one breath in the same app: it waits for the first.
+        List<string> log = [];
+        foreach (var n in new[] { "first", "second" }) t.Does[$"{n} in Notepad"] = async s => { await s.Open("Notepad"); log.Add($"{n} begins"); await Task.Delay(200); log.Add($"{n} ends"); };
+        int x = t.Add("first in Notepad"), y = t.Add("second in Notepad", x);
+        foreach (var i in new[] { x, y }) Expect((await t.Desk.Wait(i, 10))?.State == JobState.Done);
+        Expect(log.SequenceEqual(["first begins", "first ends", "second begins", "second ends"]), string.Join('|', log));
+    });
+    /// <summary>One field that shows whichever note is open. A task that has its app back works in nothing that it hasn't looked at again, and a yes from before is gone.</summary>
+    [Fact] public void WhatAnotherTaskHasOpenedIsLookedAtFirst() => Loop.Run(async () =>
+    {
+        var t = new Several();
+        string? note() => t.Notepad["title"].Value;
+        async Task meanwhile() => await t.Desk.Wait(t.Add("other in Notepad"), 10);
+        t.Does["other in Notepad"] = async s => { await s.Open("Notepad"); t.Notepad["title"].Value = "Shopping"; };
+        t.Does["first in Notepad"] = async s =>
+        {
+            var v = (await s.Open("Notepad")).Text;
+            int button = Find(v, "button \"Delete"), title = Find(v, "field \"Title");
+            foreach (var x in new[] { Do("set", title, "mine"), Do("type", title, "mine"), Do("click", button), Do("key", text: "ctrl+b"), Do("menu", text: "File > New") })
+            {
+                await meanwhile();
+                var n = t.Calls.Count;
+                var r = await s.Do([x]);
+                Expect(r.Failed && r.Text.Contains("another task of the user's") && r.Text.Contains("Shopping") && note() == "Shopping" && t.Calls.Count == n, $"{x}: {r.Text}");
+            }
+            // It has seen what is there now, so it goes on.
+            Expect(!(await s.Do([Do("set", title, "mine")])).Failed && note() == "mine");
+            // The yes was for the note that was open then. Also when it has done something else first, or only looked.
+            foreach (var first in new Func<Task>[] { () => Task.CompletedTask, () => s.Do([new("scroll") { Text = "down" }]), () => s.Do([new("wait", "0.1")]), () => s.Look() })
+            {
+                t.Notepad["title"].Value = "mine";
+                await s.Look();
+                var yes = s.AskUser("Delete “mine”?", button);
+                await Eventually("asked", () => t.Desk.Question != null);
+                await meanwhile();
+                t.Desk.Answer(t.Desk.Question!.Id, true);
+                Expect((await yes).Yes == true);
+                await first();
+                for (var k = 0; k < 2; k++) { var r = await s.Do([Do("click", button)]); Expect(r.Text.Contains("NOT DONE") && !t.Calls.Contains("press ok"), r.Text); }
+                Expect(note() == "Shopping");
+            }
+        };
+        var j = await t.Desk.Wait(t.Add("first in Notepad"), 20);
+        Expect(j?.State == JobState.Done, j?.Answer);
+    });
+
+    // MARK: Files
+
+    private static Thing Row(string key, string file, params string[] more) => new(key, Node.DataItem, "", [new($"{key} name", Node.Text, file) { Rect = new(0, 0, 200, 20) }, .. more.Select((m, i) => new Thing($"{key} {i}", Node.Text, m) { Rect = new(200, 0, 200, 20) })]) { Rect = new(0, 0, 800, 20), IsSelected = true, TakesFocus = true };
+    /// <summary>Where a drag ends, and what is opened in File Explorer.</summary>
+    [Fact] public void WhatIsUnderneath() => Loop.Run(async () =>
+    {
+        AppSurface surface(string path) => new(new PretendApp(path, new()) { Windows = [new("window", Node.Window, "Downloads", Row("row", "Setup.exe", "12 MB"), new("bin", Node.ListItem, "Recycle Bin") { Rect = new(700, 500, 50, 50) }) { Rect = new(0, 0, 800, 600) }] }, new());
+        var e = surface(Explorer);
+        var row = Find((await e.Read()).Text, "row");
+        var on = await e.Under(new("drag") { X = 10, Y = 10, ToX = 725, ToY = 525 });
+        Expect(on is { IsDrop: true } o && o.Text.Contains("Recycle Bin") && Rules.Drop(o.Text) == Verdict.Ask(Kind.Delete), $"{on}");
+        var what = await e.Under(Do("double_click", row));
+        Expect(what is { IsDrop: false } w && w.Text.Contains("Setup.exe") && Rules.Start(w.Text) == Verdict.Ask(Kind.Install), $"{what}");
+        Expect(await e.Under(Do("click", row)) == null);
+        Expect(await surface(Notepad).Under(Do("double_click", row)) == null);
+    });
+    /// <summary>A picture named "Delete" in a row, and a field with something over it.</summary>
+    [Fact] public void AClickGoesWhereItWasMeant() => Loop.Run(async () =>
+    {
+        var t = new Stand { Makes = p => { var a = new PretendApp(p, new()); a.Windows[0].Inside = [a["title"], a["bold"], new("row", Node.DataItem, "", new Thing("bin", Node.Image, "Delete") { Rect = new(480, 200, 20, 20) }) { Rect = new(100, 200, 400, 20) }]; return a; } };
+        var s = t.Session("tidy up in Notepad");
+        var v = (await s.Open("Notepad")).Text;
+        t.App.Lies = (_, _) => "bin";
+        var title = Find(v, "field \"Title");
+        var r = await s.Do([new("click") { X = 385, Y = 155, Harmless = true }]);
+        Expect(r.Text.Contains("deletes something"), r.Text);
+        // What lies in the field's place is something else.
+        foreach (var x in new[] { Do("double_click", title, harmless: true), Do("right_click", title, harmless: true), new Act("drag", id: title) { ToX = 5, ToY = 5, Harmless = true } })
+        {
+            r = await s.Do([x]);
+            Expect(r.Failed && r.Text.Contains($"something lies over [{title}]") && t.App.Calls.Count == 0, $"{x.Kind}: {r.Text}");
+        }
+        t.App.Lies = (_, _) => "title";
+        r = await s.Do([Do("double_click", title, harmless: true)]);
+        Expect(!r.Text.Contains("something lies over") && t.App.Calls.SequenceEqual(["double 220,100"]), $"{r.Text} {string.Join('|', t.App.Calls)}");
+        await s.Close();
+    });
+    /// <summary>The question and the step have to mean the same, or the yes counts for nothing and they are asked again and again.</summary>
+    [Fact] public void AYesOpensAnInstaller() => Loop.Run(async () =>
+    {
+        var asked = 0;
+        var t = new Stand(Explorer) { Makes = p => new(p, new()) { Windows = [new("window", Node.Window, "Downloads", Row("row", "Setup.exe")) { Rect = new(0, 0, 800, 600) }], Keyboard = "row" } };
+        var s = t.Session("open this", (_, _) => { asked++; return Task.FromResult(true); });
+        var row = Find((await s.Open("", tab: "")).Text, "row");
+        var open = Do("key", text: "return");
+        var r = await s.Do([Do("double_click", row)]);
+        Expect(r.Failed && t.App.Calls.Count == 0, r.Text);
+        r = await s.Do([open]);
+        Expect(r.Text.Contains("the user has to agree first") && t.App.Calls.Count == 0, r.Text);
+        Expect((await s.AskUser("Open Setup.exe?", null, open)).Yes == true && asked == 1);
+        r = await s.Do([open]);
+        Expect(!r.Failed && t.App.Calls.SequenceEqual(["key return"]), r.Text);
+        await s.Close();
+    });
+    /// <summary>A file goes into the Recycle Bin in two ways that aren't a click or a shortcut.</summary>
+    [Fact] public void WhatElseAYesCanBeFor() => Loop.Run(async () =>
+    {
+        List<string> asked = [];
+        var t = new Stand(Explorer) { Makes = p => new(p, new()) { Windows = [new("window", Node.Window, "Downloads", Row("row", "report.txt"), new("bin", Node.ListItem, "Recycle Bin") { Rect = new(700, 500, 50, 50) }) { Rect = new(0, 0, 800, 600) }], Keyboard = "row", Context = [new("open", Node.MenuItem, "Open"), new("remove", Node.MenuItem, "Delete")] } };
+        var s = t.Session("put the report in the recycle bin", (_, d) => { asked.Add(d); return Task.FromResult(true); });
+        var row = Find((await s.Open("", tab: "")).Text, "row");
+        JsonObject drag = O("do", "drag", "id", row, "to_x", 725, "to_y", 525), pick = O("do", "right_click", "id", row, "text", "Delete");
+        foreach (var (d, say) in new[] { (drag, "onto “Recycle Bin”"), (pick, "picks “Delete” in the menu of") })
+        {
+            var r = await s.Do([Agent.From(d)]);
+            Expect(r.Text.Contains("exactly this in action") && t.App.Calls.Count == 0, r.Text);
+            var a = Agent.Planned(O("question", "Delete report.txt?", "action", d))!;
+            Expect((await s.AskUser("Delete report.txt?", null, a)).Yes == true);
+            Expect(asked[^1].Contains(say) && asked[^1].Contains("report.txt"), asked[^1]);
+        }
+        var done = await s.Do([Agent.From(pick)]);
+        Expect(!done.Failed && t.App.Calls[^1] == "press remove", $"{done.Text} {string.Join('|', t.App.Calls)}");
+        // The yes was for the bin, and by now something else is there.
+        Expect((await s.AskUser("Delete report.txt?", null, Agent.From(drag))).Yes == true);
+        t.App["bin"].Name = "Projects";
+        done = await s.Do([Agent.From(drag)]);
+        Expect(done.Text.Contains("NOT DONE") && !t.App.Calls.Any(c => c.StartsWith("drag")), $"{done.Text} {string.Join('|', t.App.Calls)}");
+        t.App["bin"].Name = "Recycle Bin";
+        await Task.Delay(200);
+        Expect((await s.AskUser("Delete report.txt?", null, Agent.From(drag))).Yes == true);
+        done = await s.Do([Agent.From(drag)]);
+        Expect(!done.Failed && t.App.Calls[^1] == "drag 725,525", done.Text);
+        Expect(Agent.Planned(O("key", "return"))?.Kind == "key" && Agent.Planned(O("menu", "File > Delete", "action", drag))?.Kind == "menu" && Agent.Planned(O("id", 3)) == null && Agent.Planned(O("key", "", "action", new { })) == null);
+        await s.Close();
+    });
+    [Fact] public void OnlyWhatMayBeUsedIsListed() => Loop.Run(async () =>
+    {
+        var d = new PretendDesktop("app:Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", @"C:\Program Files\Mozilla Firefox\firefox.exe", @"C:\Program Files\1Password\1Password.exe", @"C:\Windows\System32\cmd.exe", @"C:\Program Files\PayPal\PayPal.exe", @"C:\Program Files\KeePassXC\KeePassXC.exe");
+        var f = new Front(new PretendBrowser((_, _) => null), d, _ => Task.FromResult(""), (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(false));
+        var r = (await f.App("list", "", "which apps are open")).Text;
+        Expect(r == "Open apps, the front one first: Notepad, Firefox.", r);
+    });
+    /// <summary>"do it in Notepad": no question. Mail once in a task, unless they have asked for it.</summary>
+    [Fact] public void OnlyMailTheyHaventNamed() => Loop.Run(async () =>
+    {
+        List<Asks> asked = [];
+        Session.Login login(string wish)
+        {
+            var s = new Stand().Session(wish);
+            return Front.Login(new(), s.IsMeant, (k, _, _) => { asked.Add(k); return Task.FromResult(true); });
+        }
+        var one = login("make a note of it");
+        Expect(await one("Notepad", "to write", "") && asked.Count == 0);
+        for (var k = 0; k < 2; k++) Expect(await one("Outlook", "to read", "") && asked.SequenceEqual([Asks.AppOnce]));
+        Expect(await login("find my newest email")("Outlook", "to read", "") && asked.Count == 1);
+    });
+}

@@ -1,0 +1,61 @@
+namespace Understudy.Tests;
+
+/// <summary>A page as text: what is on it, what is only ours, and what a yes goes by.</summary>
+public sealed class ReadingTests : Checks
+{
+    private static int count;
+    private static double y;
+    private static Node N(int type, string name = "", params Node[] inside) => new Node { Key = $"k{++count}", Type = type, Name = name, Rect = new(10, y += 22, 120, 18), Can = type is Node.Button or Node.Link ? Can.Press : type == Node.Edit ? Can.Write : Can.None }.Add(inside);
+    private static Node Part(string aria, params Node[] inside) => new Node { Key = $"k{++count}", Type = Node.Group, Aria = aria, Rect = new(0, y + 22, 1000, 22 * inside.Length) }.Add(inside);
+    private static Node Doc(params Node[] inside) => new Node { Key = "doc", Type = Node.Document, Value = "https://a.example/", Rect = new(0, 0, 1000, 800) }.Add(inside);
+    private static (Reading, View) Read(Node page) { var r = new Reading(true); r.Take([page]); return (r, r.Page(page, page.Rect)); }
+    public ReadingTests() => y = 0;
+
+    [Fact] public void WhatStandsThere()
+    {
+        var secret = new Node { Key = "secret", Type = Node.Edit, Name = "Password", Value = "hunter2", IsPassword = true, Rect = new(10, 400, 100, 18) };
+        var (r, v) = Read(Doc(Part("heading", N(Node.Text, "Your order")), Part("paragraph", N(Node.Text, "Three pens")), new Node { Key = "c", Type = Node.CheckBox, Name = "Gift", IsOn = true, Can = Can.Toggle, Rect = new(10, 100, 50, 18) }, secret,
+            new Node { Key = "s", Type = Node.ComboBox, Name = "Colour", Value = "Blue", Rect = new(10, 440, 100, 18) }.Add(new Node { Key = "o1", Type = Node.ListItem, Name = "Blue" }, new Node { Key = "o2", Type = Node.ListItem, Name = "Red" }),
+            new Node { Key = "b", Type = Node.Button, Can = Can.Press, Rect = new(10, 480, 20, 20) }, new Node { Key = "far", Type = Node.Text, Name = "Far away", Rect = new(10, 3000, 100, 18) }));
+        var t = v.Text;
+        foreach (var line in new[] { "# Your order", "Three pens", "checkbox \"Gift\" (on)]", "field \"Password\" = \"•••\" (password)]", "select \"Colour\" = \"Blue\" options: Blue, Red]", "button (no label, at 20,490)]", "(more below: scroll down)" }) Expect(t.Contains(line), $"{line} in {t}");
+        Expect(!t.Contains("hunter2") && !t.Contains("Far away"), t);
+        // A number stays with its control, and one that has gone finds nothing.
+        var gift = r.Of(1)!.Name;
+        r.Take([Doc(secret)]);
+        Expect(gift == "Gift" && r.Of(1) == null && r.Of(2)?.Key == "secret");
+    }
+    /// <summary>Numbers, kinds and states in brackets are ours and not the page's.</summary>
+    [Fact] public void FindsOnlyWhatThePageSays()
+    {
+        var page = Doc(Part("paragraph", N(Node.Text, "Welcome, version 2.1 (current), lamp (off)")), Part("paragraph", N(Node.Button, "Save (on)")), new Node { Key = "p", Type = Node.Edit, Name = "Secret", IsPassword = true, Rect = new(10, 200, 100, 18) },
+            new Node { Key = "a", Type = Node.CheckBox, Name = "Alerts", Can = Can.Toggle, Rect = new(10, 300, 100, 18) }, new Node { Key = "n", Type = Node.Button, Can = Can.Press, Rect = new(10, 400, 100, 18) }, new Node { Key = "far", Type = Node.Text, Name = "The end", Rect = new(10, 9000, 100, 18) });
+        var (r, _) = Read(page);
+        foreach (var no in new[] { "button", "password", "field", "no label", "[1", "checkbox", "" }) Expect(r.Find(page, page.Rect, no).Count == 0, $"{no}: {string.Join('|', r.Find(page, page.Rect, no).Lines)}");
+        foreach (var yes in new[] { "2.1 (current)", "(off)", "save (on)", "alerts", "the end" }) Expect(r.Find(page, page.Rect, yes).Count == 1, yes);
+    }
+    /// <summary>The buttons of a row often have a box of their own, and look the same in every row.</summary>
+    [Fact] public void ARowIsMoreThanItsButtons()
+    {
+        static Node row(string file) => Part("row", Part("cell", N(Node.Text, file)), Part("cell", N(Node.Text, "3 KB"), Part("generic", N(Node.Button, "Edit"), N(Node.Button, "Delete"))));
+        var page = Doc(Part("table", row("a.txt"), row("b.txt")), Part("dialog", N(Node.Text, "Delete prod-app?"), N(Node.Text, "This takes a while."), Part("generic", N(Node.Button, "Cancel"), N(Node.Button, "Go on"))));
+        var (r, v) = Read(page);
+        var all = Rx.Make(@"\[(\d+) button ""(Delete|Go on)").Matches(v.Text).Select(m => int.Parse(m.Groups[1].Value)).ToList();
+        string about(int k) => r.Row(new("click", id: all[k]));
+        Expect(all.Count == 3 && about(0).Contains("a.txt") && !about(0).Contains("b.txt") && about(1).Contains("b.txt"), $"{about(0)} | {about(1)}");
+        Expect(about(2).Contains("Delete prod-app?") && !about(2).Contains("a.txt"), about(2));
+        Expect(r.About(new("click", id: all[2]), "", null) is { IsInDialog: true, Name: "Go on" });
+    }
+    /// <summary>Only what is different is told again, as long as that is clear.</summary>
+    [Fact] public void WhatHasChanged()
+    {
+        List<string> old = [.. Enumerable.Range(1, 40).Select(i => $"Row {i}")], now = [.. old];
+        now[4] = "Row five";
+        now.Insert(20, "[7 button \"New\"]");
+        var c = Session.Changes(old, now);
+        Expect(c != null && c.Contains("- Row 5\n") && c.Contains("+ Row five") && c.Contains("+ [7 button \"New\"]") && !c.Contains("Row 30"), c);
+        Expect(Session.Changes(old, [.. Enumerable.Range(1, 40).Select(i => $"Line {i}")]) == null, "another page is told as a whole");
+        Expect(Lines.Between(["a", "b", "c"], ["a", "c", "d"], 10) is ({ } gone, { } more) && gone.SequenceEqual(["b"]) && more.SequenceEqual(["d"]));
+        Expect(Lines.Between(old, [], 5) == null, "too many");
+    }
+}

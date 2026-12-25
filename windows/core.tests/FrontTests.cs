@@ -20,7 +20,7 @@ public abstract class BrowserTests : Checks
         "/login" => "<page title='Sign in'><form><input label='Username'/><input type='password' label='Password'/></form></page>",
         "/settings/keys" => "<page title='Keys'><h1>Private things</h1><a href='/logout'>Sign out</a></page>",
         "/projects" => "<page title='Projects'><li><p>Atlas (old)</p><button asks='Delete this project?' does='delete'>Delete</button></li><li><p>Atlas (new)</p><button asks='Delete this project?' does='other'>Delete</button></li></page>",
-        "/tab" => "<page title='Tab'><h1>First</h1><a href='/note' target='_blank'>Open the note</a><button covered='1' label=''>x</button></page>",
+        "/tab" => "<page title='Tab'><h1>First</h1><a href='/note' target='_blank'>Open the note</a><button covered='1' label=''>x</button><button opens='/recipe'>Show the recipe</button></page>",
         _ => "<page title='Something'><h1>Something</h1></page>",
     };
     /// <summary>With as much to read as a real page has.</summary>
@@ -103,6 +103,41 @@ public sealed class FrontTests : BrowserTests
         Expect(await s.Here() == null);
         Expect(!await s.Go(U("https://other.example/news")) && !browser.Log.Any(l => l.StartsWith("go")));
         Expect((await s.Do(Click(2)))!.Contains("closed the tab") && browser.Last.Address.EndsWith("/note"));
+    });
+    /// <summary>A button can open a tab as well. One that the user opens at that moment is theirs.</summary>
+    [Fact] public void ATabThatTheyOpenIsTheirs() => Loop.Run(async () =>
+    {
+        async Task<(BrowserSurface, Pass)> open()
+        {
+            var pass = new Pass();
+            pass.Begin();
+            var s = await BrowserSurface.Open(U("https://shop.example/tab"), browser, pass: pass);
+            await s.Settle();
+            s.Accept("shop.example", true);
+            return (s, pass);
+        }
+        async Task press(BrowserSurface s, string name) { var a = Click(Find((await s.Read()).Text, name)); await s.About(a); Expect(await s.Do(a) == null, name); }
+        var (s, _) = await open();
+        await press(s, "Show the recipe");
+        await s.Settle();
+        Expect((await s.Here())?.AbsolutePath == "/recipe");
+        // They have pressed something just before, so it may be theirs.
+        (s, var p) = await open();
+        p.Press();
+        await press(s, "Show the recipe");
+        await s.Settle();
+        Expect((await s.Here())?.AbsolutePath == "/tab" && browser.All.Count == 4, "what was open before is on show again");
+        // A link says where it leads.
+        p.Press();
+        await press(s, "Open the note");
+        await s.Settle();
+        Expect((await s.Here())?.AbsolutePath == "/note");
+        (s, p) = await open();
+        await press(s, "Open the note");
+        p.Press();
+        browser.Add("https://own.example/diary", s.Tab.Window);
+        await s.Settle();
+        Expect((await s.Here())?.Host != "own.example" && !browser.Read.Any(a => a.Contains("own.example")));
     });
     /// <summary>A link that opens a tab of its own takes the task along.</summary>
     [Fact] public void ALinkIntoANewTab() => Loop.Run(async () =>
