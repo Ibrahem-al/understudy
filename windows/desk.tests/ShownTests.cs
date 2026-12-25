@@ -139,9 +139,9 @@ public class ShownTests : Real
             Expect(UIElementAutomationPeer.CreatePeerForElement(no).GetPattern(PatternInterface.Invoke) != null);
             // The same through another program's eyes.
             var h = Win.H(new WindowInteropHelper(p).Handle);
-            var window = new WindowInteropHelper(p).Handle;
-            bool? can(string name) => AutomationElement.FromHandle(window).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name))?.TryGetCurrentPattern(InvokePattern.Pattern, out _);
-            var (canYes, canNo) = await Task.Run(() => (can("Allow"), can("Don’t allow")));
+            var there = await Eyes.Shared.Do(() => Eyes.Node(Eyes.Shared.Whole(h), false));
+            bool? can(string name) => there.All().FirstOrDefault(n => n.Type == Node.Button && n.Name == name)?.Can.HasFlag(Can.Press);
+            var (canYes, canNo) = (can("Allow"), can("Don’t allow"));
             Expect(canYes == false && canNo == true, $"{canYes} {canNo}");
             // A message that somebody only puts into our line has no source.
             var at = yes.TranslatePoint(new(yes.ActualWidth / 2, yes.ActualHeight / 2), p);

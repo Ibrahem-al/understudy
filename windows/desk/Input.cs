@@ -119,11 +119,13 @@ internal static class Send
         finally { Do([.. up]); }
     }
     /// <summary>Types the characters themselves, whatever the keyboard has on its keys. <paramref name="check"/> is asked again and again.</summary>
-    public static async Task Type(string text, Action<int> check)
+    /// <param name="late">A field that asks only later which character it was, and then gets the last one for each of them. What is on the keyboard is typed with its key there, and after everything else it is waited until it has come.</param>
+    public static async Task Type(string text, Action<int> check, HWND late = default)
     {
         var layout = Layout;
         // Other signs that can't be seen are commands in many fields, such as the one that pastes.
         text = new([.. text.ReplaceLineEndings("\n").Where(c => !char.IsControl(c) || c is '\n' or '\t')]);
+        if (!late.IsNull) { await OneByOne(text, check, late, layout); return; }
         for (var i = 0; i < text.Length;)
         {
             List<INPUT> some = [];
@@ -136,6 +138,51 @@ internal static class Send
             await Task.Delay(8);
         }
     }
+    /// <summary>The text of the Notepad of Windows 11 is such a field: "hello there" that is sent at once becomes "hello eeeee" when the PC is slow.</summary>
+    internal static bool IsLate(string type) => type.StartsWith("RichEditD2D", StringComparison.Ordinal);
+    private static async Task OneByOne(string text, Action<int> check, HWND field, HKL layout)
+    {
+        // With Caps Lock on, a key writes something else, and where people write Chinese or Japanese the keys go to what helps them with that.
+        var hasKeys = IsLatin(layout) && (PInvoke.GetKeyState((int)Vk.VK_CAPITAL) & 1) == 0;
+        int began = 0, first = Cursor(field);
+        async Task arrived(int typed)
+        {
+            if (first < 0) { await Task.Delay(60); return; }
+            for (var end = Awake.Now + 0.4; Awake.Now < end; await Task.Delay(4)) if (Cursor(field) == first + typed - began) return;
+            // It makes something else of what is typed, so it is counted from here.
+            (began, first) = (typed, Cursor(field));
+        }
+        for (var i = 0; i < text.Length;)
+        {
+            check(i);
+            List<INPUT> some = [];
+            for (var n = 0; n < 12 && i < text.Length && Keyed(text[i], hasKeys, layout) is { } k; n++, i++) some.AddRange(k);
+            if (some.Count > 0) { Do([.. some]); await Task.Delay(8); continue; }
+            await arrived(i);
+            check(i);
+            var isPair = char.IsHighSurrogate(text[i]) && i + 1 < text.Length;
+            Do(isPair ? [Letter(text[i], false), Letter(text[i + 1], false), Letter(text[i], true), Letter(text[i + 1], true)] : [Letter(text[i], false), Letter(text[i], true)]);
+            i += isPair ? 2 : 1;
+            await arrived(i);
+        }
+    }
+    /// <summary>The key for a character, or null when it isn't sure that it writes just that.</summary>
+    private static INPUT[]? Keyed(char c, bool hasKeys, HKL layout)
+    {
+        if (c is '\n' or '\t') { var k = c == '\n' ? Vk.VK_RETURN : Vk.VK_TAB; return [Key(k, false, layout), Key(k, true, layout)]; }
+        if (!hasKeys || !(char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or ',')) return null;
+        var on = PInvoke.VkKeyScanEx(c, layout);
+        if (on == -1 || on >> 8 is not (0 or 1)) return null;
+        var key = (Vk)(on & 0xFF);
+        return on >> 8 == 0 ? [Key(key, false, layout), Key(key, true, layout)] : [Key(Vk.VK_SHIFT, false, layout), Key(key, false, layout), Key(key, true, layout), Key(Vk.VK_SHIFT, true, layout)];
+    }
+    private static unsafe bool IsLatin(HKL layout)
+    {
+        try { return System.Globalization.CultureInfo.GetCultureInfo((int)(nint)layout.Value & 0xFFFF) is var c && c.TwoLetterISOLanguageName != "vi" && c.NativeName is { Length: > 0 } n && n[0] < 0x250; }
+        catch (System.Globalization.CultureNotFoundException) { return false; }
+    }
+    /// <summary>Where the next character goes in a field, or -1 when it doesn't say.</summary>
+    private static unsafe int Cursor(HWND field) { nuint at; return PInvoke.SendMessageTimeout(field, PInvoke.EM_GETSEL, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 200, &at) != 0 && (uint)at != uint.MaxValue ? (int)((uint)at & 0xFFFF) : -1; }
 }
 
 /// <summary>Hears that the user uses their mouse or keyboard, and never which keys. What programs send is marked by Windows and doesn't count. It listens on a thread of its own, because Windows waits for it with every

@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Windows.Automation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -167,13 +166,13 @@ public class WholeTests : Real
         finally { await End(app); }
     });
     /// <summary>Where something with this name shows in the windows of the app.</summary>
-    private static Task<Box?> Place(Process app, string name) => Task.Run(() =>
+    private static async Task<Box?> Place(Process app, string name)
     {
         foreach (var h in Win.All().Where(h => Win.Pid(h) == app.Id))
-            try { if (AutomationElement.FromHandle((nint)h).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)) is { } e && e.Current.BoundingRectangle is { IsEmpty: false } r) return new Box(r.X, r.Y, r.Width, r.Height); }
-            catch (ElementNotAvailableException) { }
-        return (Box?)null;
-    });
+            try { if ((await Eyes.Shared.Do(() => Eyes.Node(Eyes.Shared.Whole(h), false))).All().FirstOrDefault(n => n.Name == name && !n.Rect.IsEmpty) is { } n) return n.Rect; }
+            catch (Exception e) when (e is Eyes.Gone or Busy) { }
+        return null;
+    }
     /// <summary>Presses it as the user would. Only a test copy takes that from a program.</summary>
     private async Task Press(Process app, string name)
     {

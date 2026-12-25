@@ -476,8 +476,8 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (was == on) return null;
             if (role == "radio" && !on) return $"[{i}] is only turned off by choosing another one";
             if (!await page.Press(n) && !await page.Select(n)) return $"[{i}] can't be changed; click it";
-            for (var k = 0; k < 10; k++) { await Look(); if (reading.Same(n) is not { } now || (now.IsOn ?? now.IsSelected) == on) return null; await Task.Delay(40); }
-            return $"[{i}] did not change";
+            for (var k = 0; k < 10; k++) { await Look(); if (reading.Same(n) is { } now && (now.IsOn ?? now.IsSelected) == on) return null; await Task.Delay(40); }
+            return reading.Same(n) == null ? null : $"[{i}] did not change";
         }
         if (role == "select")
         {

@@ -13,7 +13,7 @@ public class FactAttribute : Xunit.FactAttribute
     public FactAttribute() => Skip = No;
 }
 
-/// <summary>Tests with real windows. They take the mouse and the keyboard, one after the other.</summary>
+/// <summary>Tests with real windows. They take the mouse and the keyboard, one after the other. Windows is only asked as the app asks it: AutomationElement of .NET changes what the whole program is told about older controls from then on.</summary>
 public abstract class Real : Checks
 {
     internal static readonly Programs Programs = new();
@@ -55,8 +55,12 @@ public abstract class Real : Checks
     /// <param name="isHidden">On a page out of sight only fields, lists and boxes to tick are set, and a button is clicked.</param>
     internal async Task Switches(Web web, bool isList = true, bool isHidden = false)
     {
-        var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(false));
+        // The page itself may be read, and after that every answer is no.
+        var says = true;
+        var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(says));
         s.Add(web.Surface);
+        Expect(await s.Look() is { Failed: false });
+        says = false;
         Expect(await web.Says("Nothing yet"), await web.Text());
         async Task never(Act a, string why)
         {

@@ -39,7 +39,7 @@ public class BrowserTests : Real
         foreach (var x in new[] { "Practice page", "Press me", "Nothing yet", "First letter", "Inside the frame", "field \"Name\"", "select \"Colour\"" }) Expect(text.Contains(x), $"{x} is missing in\n{text}");
         Expect(!text.Contains("Address and search"));
         Expect(await web.Click("Press me") is var pressed && pressed == null, pressed);
-        Expect(await web.Says("pressed"), await web.Text());
+        Expect(await web.Says("1: pressed"), await web.Text());
         Expect(await web.On("set", "Name", "field", "Grüße, 你好") is var set && set == null, set);
         Expect(await web.Says("name is Grüße, 你好"), await web.Text());
         Expect(await web.On("set", "Agree", "checkbox", "on") is var agreed && agreed == null, agreed);

@@ -452,7 +452,8 @@ public sealed class Reading(bool isPage)
     }
     /// <summary>Whether it is for a text of several lines, as far as one can tell.</summary>
     internal static bool IsTall(Node n) => n.Type == Node.Document || n.Rect.Height > 100 || n.Value?.AsSpan().TrimEnd("\r\n").IndexOfAny('\n', '\r') >= 0;
-    private static bool IsWindowButton(Node n) => n.Parent?.Type == Node.TitleBar || n.Id is "Minimize" or "Maximize" or "Restore" or "Close" or "Minimize-Restore" or "Maximize-Restore";
+    /// <summary>A button of the window itself or of a scroll bar, which no key presses.</summary>
+    private static bool IsWindowButton(Node n) => n.Parent?.Type is Node.TitleBar or Node.ScrollBar || n.Id is "Minimize" or "Maximize" or "Restore" or "Close" or "Minimize-Restore" or "Maximize-Restore";
     private string Around(Node n)
     {
         var t = "";

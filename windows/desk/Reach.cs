@@ -236,7 +236,8 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
     public async Task Type(string text)
     {
         await ToFront();
-        await Send.Type(text, CheckFront);
+        var late = await Eyes.Do(() => Eyes.Focused() is { } e && Send.IsLate(Eyes.Text(e, UIA_PROPERTY_ID.UIA_ClassNamePropertyId)) ? Win.H(Eyes.Number(e, UIA_PROPERTY_ID.UIA_NativeWindowHandlePropertyId)) : default);
+        await Send.Type(text, CheckFront, late);
     }
 }
 

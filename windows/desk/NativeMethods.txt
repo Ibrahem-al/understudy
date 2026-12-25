@@ -64,6 +64,8 @@ DispatchMessage
 PostThreadMessage
 PostMessage
 SendMessageTimeout
+EM_GETSEL
+GetKeyState
 WM_CLOSE
 WM_QUIT
 WM_HOTKEY
