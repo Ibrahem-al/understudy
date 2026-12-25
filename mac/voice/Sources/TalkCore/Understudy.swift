@@ -452,6 +452,13 @@ public enum Understudy {
         return t.firstMatch(of: #/^((ok|okay|hey|please|now|then|can you|could you|would you|will you|i want you to|just),? )*(open|go( back)? to|show|play|watch|pull up|bring up|take me to|put on|switch to)\b/#) != nil
             && t.firstMatch(of: #/\?|\b(tell me|how (many|much|long|old|far|do|does|to)|what|which|when|who|whose|why|whether|summari[sz]e|compare|count|check)\b|\band (?!(then )?(open|play|show|watch|go to|pull up|bring up)\b)/#) == nil
     }
+    /// Only "go on". Understudy then goes on with the last task if it ended before it was finished (its `Words.isGoOn`).
+    public static func isGoOn(_ goal: String) -> Bool {
+        goal.lowercased().wholeMatch(of: #/(ok(ay)?,? |yes,? |please )*(go on|continue|keep (going|working)|carry on|go ahead|finish|do the rest|resume)( (it|that|this|please|with (it|that|this)|from (there|here)|(from )?where you (left off|stopped)))*[.!]*/#) != nil
+    }
+    /// Why a task wasn't taken: the one whose question they answer was too long ago, or was stopped. Or there are too many already.
+    public static func isTooLate(_ error: String) -> Bool { error.contains("no such task to answer") }
+    public static func isFull(_ error: String) -> Bool { error.contains("in line already") }
     /// Whether one task is to stay out of sight. `marked`: the model says so, which counts only if they said something like it. If it has forgotten that, their
     /// own plain words count, as long as they can only mean this one task (`alone`).
     public static func outOfSight(_ line: String, marked: Bool, alone: Bool) -> Bool {

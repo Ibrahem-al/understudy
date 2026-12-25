@@ -217,6 +217,24 @@ private struct Room {
         }
     }
 
+    @Test func theEndOfItsOwnQuestion() {
+        for (asks, own) in [("Two trains fit. Which one should I book for you?", ["for you", "book for you", "I book for you"]), ("What can I do to help you?", ["help you", "to help you"])] { for t in own { #expect(Echo.isOwn(t, spoken: asks, asking: true), "\(t)") } }
+        // There it is one of the things they can choose, or a part of one.
+        for (asks, choices) in [("Is the parcel for Sam or for you?", ["For you.", "for Sam"]), ("Which one, the new one or the one you saved?", ["one you saved", "the one you saved"]), ("There's a room for you and one for Sam. Which one should I book?", ["for you", "for Sam"])] { for t in choices { #expect(!Echo.isOwn(t, spoken: asks, asking: true), "\(t)") } }
+    }
+
+    @Test func aLongPieceIsCutBetweenTwoWords() {
+        // Words of 0.4 s with gaps of 0.12 s, in a room that isn't silent.
+        func speech(_ seconds: Double) -> [Float] { (0..<Int(seconds * 16_000)).map { i in let t = Double(i) / 16_000, speaks = t.truncatingRemainder(dividingBy: 0.52) < 0.4; return Float(sin(t * 1_400)) * (speaks ? 0.2 : 0.004) } }
+        for s in [20.2, 20.3, 17.1] {
+            let sound = speech(s), cut = QuietSpot.last(in: sound), at = (Double(cut) / 16_000).truncatingRemainder(dividingBy: 0.52)
+            #expect(cut < sound.count && cut > sound.count - 82_000, "\(s)"); #expect(at > 0.4, "\(s): \(at)")
+        }
+        // They have stopped speaking: then all of it is read.
+        let over = speech(18) + (0..<4_800).map { _ in Float(0.003) }; #expect(QuietSpot.last(in: over) == over.count)
+        #expect(QuietSpot.last(in: []) == 0); #expect(QuietSpot.last(in: [Float](repeating: 0, count: 90_000)) == 90_000)
+    }
+
     @Test func stopWords() { #expect(StopWord.matches("Stop.")); #expect(StopWord.matches("Hold on")); #expect(!StopWord.matches("Stop, what is 2+2?")) }
 
     private func pieces(_ chunks: [String]) -> [String] { var c = SpokenText(); var out = chunks.flatMap { c.add($0) }; if let l = c.finish() { out.append(l) }; return out }

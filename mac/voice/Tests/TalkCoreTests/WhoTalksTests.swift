@@ -92,4 +92,19 @@ private func who(_ judged: Int, _ s: [S]) -> WhoTalks { var w = WhoTalks(); w.up
         #expect(!room.onlyOthers(than: [0, 1], since: 2_500))
         #expect(!room.onlyOthers(than: Set<Int>(), since: 4_500))
     }
+
+    /// A short pause in the middle of an answer, wherever it leaves the first half.
+    @Test func anAnswerWithAPause() {
+        let a = [Line(person: 1, text: "Hotel Otter")], b = [Line(person: 1, text: "for Friday.")], other = [Line(person: 0, text: "How nice.")]
+        #expect(Line.answer([], a, b, several: false) == "Hotel Otter for Friday."); #expect(Line.answer(a, [], b, several: false) == "Hotel Otter for Friday."); #expect(Line.answer(a, a, b, several: false) == "Hotel Otter Hotel Otter for Friday.")
+        // Somebody else's words don't go out as a part of it, and nobody knows then whether it is complete.
+        #expect(Line.answer([], other, b, several: false) == ""); #expect(Line.answer(a, other, b, several: true) == "Hotel Otter for Friday.")
+    }
+    /// What goes to a task as an answer is only the words of the one who answers.
+    @Test func onlyOnePersonAnswers() {
+        #expect(Line.ofOne([Line(person: 1, text: "The second one,"), Line(person: 1, text: "please.")]) == "The second one, please.")
+        #expect(Line.ofOne([Line(person: 0, text: "The second one.")]) == "The second one.")
+        #expect(Line.ofOne([Line(person: 1, text: "The second one."), Line(person: 2, text: "")]) == "The second one.")
+        #expect(Line.ofOne([Line(person: 0, text: "How nice."), Line(person: 1, text: "The second one.")]) == ""); #expect(Line.ofOne([]) == "")
+    }
 }

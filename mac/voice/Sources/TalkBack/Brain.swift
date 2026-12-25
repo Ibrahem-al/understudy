@@ -25,6 +25,10 @@ struct Errands: Equatable, Sendable {
         var asks = false
         /// How often they have said something since they were told, and whether they have given another task: then the question is settled.
         var since = 0, settled = false
+        /// It has asked for their answer once more. A second time it doesn't.
+        var askedAgain = false
+        /// The question closes after what they say now.
+        var isLastTry: Bool { askedAgain || since >= 2 }
     }
     /// Those that aren't over.
     var open: [Understudy.Job] = [], results: [Result] = []
@@ -67,6 +71,8 @@ actor Brain {
         case fromTask
         /// They want to end the call. `said`: the reply has a goodbye in it already.
         case ends(said: Bool)
+        /// It couldn't tell what they answered to a task's question, so it asks for that with these words, and the question stays open.
+        case asksAgain(String)
     }
 
     /// What a person can want from Understudy. For all but `start`, nil means every task.
@@ -292,7 +298,8 @@ actor Brain {
 
     /// `errands`: nil when no tasks can be given. `owed`: something in it is known to be meant for it and hasn't had an answer. `older`: something before the last line may be.
     /// `newest`: only what was said last, without a question before it that is still open.
-    func reply(to user: String, newest: String? = nil, history: [Turn], several: Bool = false, owed: Bool = false, older: Bool = false, errands: Errands? = nil, _ emit: @escaping @Sendable (Event) -> Void) async throws {
+    /// `answer`: only the words of the one who may be answering a task's question; empty when several have spoken. Nil: they are all in `user`.
+    func reply(to user: String, newest: String? = nil, answer: String? = nil, history: [Turn], several: Bool = false, owed: Bool = false, older: Bool = false, errands: Errands? = nil, _ emit: @escaping @Sendable (Event) -> Void) async throws {
         // Apple's model can't change a task, but it might say that it did.
         // In a group only when it's called by name: "never mind" is said to others too, and then it takes a closer look.
         let last = user.components(separatedBy: Self.toYou).last!, called = Addressed.called(last.replacing(#/^(Person \d+|Someone): /#, with: "")) == true
@@ -328,7 +335,7 @@ actor Brain {
         guard let haiku else { return }
         do {
             try Task.checkCancellation()
-            try await ask(haiku, user, history, several, errands, owed: owed, older: older, emit); told = nil
+            try await ask(haiku, user, history, several, errands, owed: owed, older: older, answer: answer, emit); told = nil
         } catch is CancellationError { throw CancellationError()
         } catch let e as Haiku.Failure {
             emit(.problem(Self.explain(e)))
@@ -415,7 +422,7 @@ actor Brain {
     private static func fixed(_ e: Errands?, _ several: Bool) -> String { style + (several ? Self.several : "") + (e.map { about($0, several: several).fixed } ?? "") }
 
     /// `promised`: what it has just said it would do, without doing it.
-    private func ask(_ haiku: Haiku, _ user: String, _ history: [Turn], _ several: Bool, _ errands: Errands?, results: Bool = false, owed: Bool = false, older: Bool = false, promised: String? = nil, _ emit: @escaping @Sendable (Event) -> Void) async throws {
+    private func ask(_ haiku: Haiku, _ user: String, _ history: [Turn], _ several: Bool, _ errands: Errands?, results: Bool = false, owed: Bool = false, older: Bool = false, promised: String? = nil, answer spoken: String? = nil, _ emit: @escaping @Sendable (Event) -> Void) async throws {
         if late > 0 { try await Task.sleep(for: .seconds(late)) }
         guard allowed() else { return }
         // With the clock time in view, "if it's 3 p.m. in New York…" gets answered with the minutes from the clock.
@@ -502,13 +509,13 @@ actor Brain {
                 emit(.order(.start(try text("goal"), name: Self.name(d), after: after.flatMap { theirs.contains($0) ? $0 : nil }, previous: n > 0 && (after == 0 || inOrder && after.map(theirs.contains) != true), later: later && after.map { theirs.contains($0) || $0 == 0 && n > 0 } != true && !(inOrder && n > 0), file: Self.file(d),
                     background: errands?.front == true && Understudy.outOfSight(user.components(separatedBy: Self.toYou).last!, marked: d["background"] as? Bool == true, alone: uses.count { $0.0 == Self.useMac.name } == 1))))
             case Self.answerQuestion.name:
-                guard let t = errands?.answerable, let first = errands?.openQuestion?.goal, !uses[..<n].contains(where: { $0.0 == tool }) else { continue }
+                guard let t = errands?.answerable, let q = errands?.openQuestion, !uses[..<n].contains(where: { $0.0 == tool }) else { continue }
                 // With something else in the same breath, their words are more than the answer. A part of them counts only if they said it just like that.
-                let alone = uses.count == 1, all = Self.own(latest), part = (d["part"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let words = alone ? all : all.flatMap({ SpokenText.contains($0, part) ? part : nil }) else { emit(.text(alone ? "Please say that once more, in a few words." : "Please tell me your answer to my question once more.")); continue }
+                let alone = uses.count == 1, all = Self.own(spoken ?? latest), part = (d["part"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let words = alone ? all : all.flatMap({ SpokenText.contains($0, part) ? part : nil }) else { emit(.asksAgain(q.isLastTry ? "Sorry, I didn't get your answer. Please tell me the whole thing again." : alone ? "Could you say that once more, in a few words?" : "And what was your answer to my question?")); continue }
                 // They don't want any of it, and nothing goes on after a no. "Okay" has been said by then.
                 if KeepListening.isOnlyANo(words) { emit(.text("I'll leave it.")); continue }
-                emit(.order(.answer(t, words, whole: SpokenText.followed(first, words), later: alone && Understudy.putsOff(latest, marked: false), background: errands?.front == true && Understudy.outOfSight(latest, marked: false, alone: alone))))
+                emit(.order(.answer(t, words, whole: SpokenText.followed(q.goal, words), later: alone && Understudy.putsOff(words, marked: false), background: errands?.front == true && Understudy.outOfSight(latest, marked: false, alone: alone))))
             case Self.changeTask.name: let change = try text("change"); with { .change($0, change) }
             case Self.stopTask.name: withOrAll { .stop($0) }
             case Self.pauseTask.name: withOrAll { .pause($0) }
@@ -520,21 +527,21 @@ actor Brain {
             case Self.openPage.name:
                 let over = errands?.results.filter { $0.state == "done" }.map(\.task) ?? []
                 if let t = task.map({ over.contains($0) ? $0 : nil }) ?? (over.count == 1 ? over[0] : nil) { emit(.order(.open(t))) } else { emit(.text("Which one do you mean?")) }
-            case Self.readResults.name: try await ask(haiku, user, history, several, errands, results: true, emit)
+            case Self.readResults.name: try await ask(haiku, user, history, several, errands, results: true, answer: spoken, emit)
             default: throw Haiku.Failure.empty
             }
         }
         if broke { emit(.text("The rest of that didn't get through. Please say it again.")); return }
         if doubt, held.hasPrefix(Self.quiet) { emit(.notMeant); return }
         // The results don't say. Then it is a new thing to look up, and that is decided without having seen them.
-        if results, held.hasPrefix(Self.notThere), var e = errands { e.results = []; try await ask(haiku, user, history, several, e, emit); return }
+        if results, held.hasPrefix(Self.notThere), var e = errands { e.results = []; try await ask(haiku, user, history, several, e, answer: spoken, emit); return }
         if !results, held.hasPrefix(Self.asHidden), let e = errands {
-            if uses.isEmpty { if e.results.isEmpty { emit(.order(.status)) } else { try await ask(haiku, user, history, several, e, results: true, emit) } }
+            if uses.isEmpty { if e.results.isEmpty { emit(.order(.status)) } else { try await ask(haiku, user, history, several, e, results: true, answer: spoken, emit) } }
             return
         }
         if !held.isEmpty { if results { emit(.fromTask) }; emit(.text(held)) }
         if !results, uses.isEmpty, promised == nil, Goodbye.promises(all) { emit(.ends(said: true)); return }
-        if errands != nil, !results, uses.isEmpty, promised == nil, Understudy.promises(all), Understudy.promisesATask(all) || errands?.open.isEmpty == false { try await ask(haiku, user, history, several, errands, promised: all, emit) }
+        if errands != nil, !results, uses.isEmpty, promised == nil, Understudy.promises(all), Understudy.promisesATask(all) || errands?.open.isEmpty == false { try await ask(haiku, user, history, several, errands, promised: all, answer: spoken, emit) }
     }
 
     /// A long result the way one would tell it. Nil: it has to be read out as it is. This request has no tools, so nothing in the result can set anything off.

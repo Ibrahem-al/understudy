@@ -11,7 +11,13 @@ public struct Line: Equatable, Sendable, Codable {
     public static func render(_ lines: [Line], labels: Bool) -> String {
         labels ? lines.map { ($0.person == 0 ? "Someone" : "Person \($0.person)") + ": " + $0.text }.joined(separator: "\n") : lines.map(\.text).joined(separator: " ")
     }
-    /// One line per change of speaker.
+    /// All of it in one piece, if one person said it. Otherwise nothing: nobody can tell then whose words count.
+    public static func ofOne(_ lines: [Line]) -> String {
+        let all = lines.filter { !$0.text.isEmpty }
+        return Set(all.map(\.person)).count == 1 ? all.map(\.text).joined(separator: " ") : ""
+    }
+    /// What they answered: `carried` was meant for it and has had no answer yet, and `undecided` is what they said before a short pause, or somebody else. Among several people that stays out.
+    public static func answer(_ carried: [Line], _ undecided: [Line], _ new: [Line], several: Bool) -> String { ofOne(carried + (several ? [] : undecided) + new) }
     /// What it says, without the numbers people are known by. They are only for the models, but now and then one says "Person 2" out loud.
     public static func withoutLabels(_ said: String) -> String {
         guard said.contains("Person ") else { return said }
@@ -19,6 +25,7 @@ public struct Line: Equatable, Sendable, Codable {
         if let a = said.first(where: { !$0.isWhitespace }), a.isUppercase, let b = t.first { t = b.uppercased() + t.dropFirst() }
         return t
     }
+    /// One line per change of speaker.
     public static func joined(_ lines: [Line]) -> [Line] {
         lines.reduce(into: []) { r, l in
             if l.text.isEmpty { return }

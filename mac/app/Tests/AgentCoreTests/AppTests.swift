@@ -25,19 +25,36 @@ private final class PretendBackstage: @unchecked Sendable {
     var front: Int?, menuBar: Int?
     /// What has the keyboard, and what can get it.
     var focus = 2, takesFocus: Set<Int> = [2], tabTo: Int?, hasWindow = false
+    /// The button that Return presses in the window.
+    var preset: Int?
+    /// Where Return goes on to, and how long the app takes to say that the keyboard has moved. `keeps`: what is typed shows up in the field.
+    var returnTo: Int?, slow = 0.0, keeps = false
+    /// How long after Return it says nothing about the keyboard, how late what is typed shows, the text that its paragraphs are a part of, and whether Return makes a field one for a password.
+    /// `shows`: what the field shows in place of what is typed. `start`: what has the keyboard before each step.
+    var shows: String?, start = 2
+    /// Return makes a new control right after the one with the keyboard, which goes there. It can take a moment until it is in its place.
+    var makes: [String: Any]?, until = 0.0
+    private var places: (at: Date, () -> Void)?
+    var silent = 0.0, late = 0.0, area: Int?, locks = false
+    private var moves: (to: Int, at: Date)?, coming: [(at: Date, to: Int, text: String)] = [], quiet = Date.distantPast
+    func settle(_ at: Int) { (focus, moves, coming, quiet) = (at, nil, [], .distantPast) }
+    private func show(_ to: Int, _ t: String) { let was = controls[to]?["value"] as? String ?? ""; controls[to]?["value"] = was + t }
     /// What lies at any place, and what is selected in the field.
     var lies = 6, selected = ""
     /// The same for one place alone.
     var liesAt: (Double, Double) -> Int? = { _, _ in nil }
     private func ax(_ a: [String: Any]) -> [String: Any] {
         let e = a["element"] as? Int ?? 0, name = a["name"] as? String ?? ""
+        if let m = moves, m.at < Date() { (focus, moves) = (m.to, nil) }
+        if let p = places, p.at < Date() { places = nil; p.1() }
+        while let c = coming.first, c.at < Date() { coming.removeFirst(); show(c.to, c.text) }
         func node(_ i: Int) -> [String: Any] { controls[i, default: [:]].merging(["id": i]) { x, _ in x } }
         switch a["op"] as? String {
         case "tree": return ["nodes": controls.keys.sorted().map(node), "windows": alsoOpen() ? [1, 7] : [1]]
         case "read": return controls[e] == nil ? [:] : ["node": node(e)]
         case "get" where name == "AXSelectedText": return ["value": selected]
-        case "get": return name == "AXFocusedUIElement" ? focus == 0 ? [:] : ["element": focus] : name == "AXFocusedWindow" ? front.map { ["element": $0] } ?? [:] : name == "AXMenuBar" ? menuBar.map { ["element": $0] } ?? [:] : name == "AXWindows" ? ["elements": [1]] : name == "AXParent" ? controls.first { ($0.value["children"] as? [Int])?.contains(e) == true }.map { ["element": $0.key] } ?? [:] : [:]
-        case "set": if name != "AXFocused" { controls[e]?["value"] = a["value"] } else if takesFocus.contains(e) { focus = e }; return ["ok": true]
+        case "get": return name == "AXFocusedUIElement" ? focus == 0 || quiet > Date() ? [:] : ["element": focus] : name == "AXFocusedWindow" ? front.map { ["element": $0] } ?? [:] : name == "AXMenuBar" ? menuBar.map { ["element": $0] } ?? [:] : name == "AXWindows" ? ["elements": [1]] : name == "AXTopLevelUIElement" ? preset == nil ? [:] : ["element": 1] : name == "AXDefaultButton" ? preset.map { ["element": $0] } ?? [:] : name == "AXParent" ? controls.first { ($0.value["children"] as? [Int])?.contains(e) == true }.map { ["element": $0.key] } ?? [:] : [:]
+        case "set": if name == "AXValue" { controls[e]?["value"] = a["value"] } else if name != "AXFocused" { return ["ok": true] } else if takesFocus.contains(e) { focus = e }; return ["ok": true]
         case "do": lock.withLock { said.append("\(a["action"]!) \(e)") }; return ["ok": true]
         case "actions": return ["actions": ["AXPress"]]
         default: return ["element": (a["x"] as? NSNumber).flatMap { x in (a["y"] as? NSNumber).flatMap { liesAt(x.doubleValue, $0.doubleValue) } } ?? lies]
@@ -85,7 +102,17 @@ private final class PretendBackstage: @unchecked Sendable {
             lock.withLock { children.append(p) }
             return ["result": ["pid": Int(p.processIdentifier), "app": a["target"]!, "windows": []]]
         case "type":
-            if a["text"] as? String == "\t", let tabTo { focus = tabTo }
+            let t = a["text"] as? String ?? "", isReturn = t.last?.isNewline == true, to = t == "\t" ? tabTo : isReturn ? returnTo : nil, at = focus
+            if let to { if slow > 0 { moves = (to, Date() + slow) } else { focus = to } }
+            if let shows { show(at, shows) }
+            if keeps, to == nil || area != nil, !(isReturn && makes != nil) { if late > 0 { coming.append((Date() + late, area ?? at, t)) } else { show(area ?? at, t) } }
+            if isReturn, let makes {
+                let i = 200 + controls.count
+                (controls[i], focus) = (makes, i)
+                places = (Date() + until, { [self] in let up = controls.first { ($0.value["children"] as? [Int])?.contains(at) == true }!.key, all = controls[up]!["children"] as! [Int]; controls[up]!["children"] = all.flatMap { $0 == at ? [at, i] : [$0] } })
+            }
+            if isReturn, silent > 0 { quiet = Date() + silent }
+            if isReturn, locks { controls[at]?["subrole"] = "AXSecureTextField" }
             return ["result": [:]]
         case "key":
             if a["key"] as? String == "cmd+s", let saves { try? "saved \(calls.count)".write(toFile: saves, atomically: true, encoding: .utf8) }
@@ -98,6 +125,232 @@ private final class PretendBackstage: @unchecked Sendable {
             return ["result": ["windows": p.map { [["pid": $0, "window": 7, "visible": true, "width": 800, "height": 600]] } ?? []]]
         default: return ["result": [:]]
         }
+    }
+}
+
+/// A line break or a tab in a text that is typed in an app is a key, and is judged as one.
+@MainActor @Suite(.serialized) struct KeysInAppsTests {
+    /// A window with a page in it, as apps built with Electron have it, or one that names the button for Return itself.
+    private func shop(_ b: PretendBackstage, _ stage: Stage, isTheirs: Bool, preset: Int? = nil) async throws -> AppSurface {
+        func button(_ s: String) -> [String: Any] { ["role": "AXButton", "title": s, "enabled": true, "frame": [120, 400, 100, 20]] }
+        func field(_ s: String, _ role: String = "AXTextField", _ sub: String = "") -> [String: Any] { ["role": role, "subrole": sub, "description": s, "value": "", "frame": [120, 90, 200, 20]] }
+        b.controls = [1: ["role": "AXWindow", "title": "Shop", "frame": [100, 50, 800, 600], "children": [2]], 2: ["role": "AXWebArea", "title": "Shop", "children": [10, 20, 30, 40, 50, 60]],
+                      10: ["role": "AXGroup", "children": [11, 12, 13, 14, 15, 16]], 11: field("Coupon"), 12: button("Apply"), 13: button("Place order"), 14: button("OK"), 15: field("Notes", "AXTextArea"), 16: field("Password", "AXTextField", "AXSecureTextField"),
+                      // Everyday ones: a search with a button of the chat after it, one that names itself a search, a box to jump somewhere, a title, and an address.
+                      20: ["role": "AXGroup", "subrole": "AXLandmarkBanner", "children": [21, 22]], 21: field("Search"), 22: button("Send a gift"),
+                      30: ["role": "AXGroup", "subrole": "AXLandmarkSearch", "children": [31, 32]], 31: field("What do you want to play?"), 32: button("Delete history"),
+                      40: ["role": "AXGroup", "subrole": "AXApplicationDialog", "children": [41, 42]], 41: field("Go to file"), 42: button("Close"),
+                      50: ["role": "AXGroup", "subrole": "AXLandmarkMain", "children": [51, 52, 53, 54, 55, 56]], 51: field("Title"), 52: button("Share"), 53: button("Star"), 54: button("Comments"), 55: button("Delete page"), 56: field("Address"),
+                      60: ["role": "AXGroup", "subrole": "AXLandmarkForm", "children": [61, 62, 63, 64, 65, 66]], 61: field("Project name"), 62: button("Copy"), 63: button("Help"), 64: button("More"), 65: button("Delete project"), 66: ["role": "AXCheckBox", "title": "I am sure", "value": 0, "frame": [120, 120, 60, 20]]]
+        (b.takesFocus, b.focus, b.hasWindow, b.front, b.preset) = (Set(b.controls.keys).subtracting([1, 2, 16]), 2, true, 1, preset)
+        if isTheirs { let p = b.stand(); return AppSurface(theirs: p, path: "Shop", pass: Pass(), eyes: BackstageEyes(stage, p), hand: nil, reach: stage) }
+        return try await Task.detached { try AppSurface(stage: stage, target: "Shop") }.value
+    }
+    /// What became of a step, and what the app got.
+    private func steps(_ list: [(kind: String, text: String, at: String)], isTheirs: Bool, preset: Int? = nil, harmless: Bool = false, then: (PretendBackstage) -> Void = { _ in }, _ change: (PretendBackstage) -> Void = { _ in }) async throws -> [(r: Session.Result, keys: [String])] {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: isTheirs, preset: preset)
+        change(b)
+        let s = Session(askedByUser: isTheirs, opener: { _ in w }, ask: { _, _ in false }, login: { _, _, _ in true })
+        let t = try await s.open("Shop").text
+        var all: [(Session.Result, [String])] = []
+        for a in list {
+            // Every step from the same start. "@Name" is what has the keyboard already, for what the window doesn't list.
+            let name = a.at.hasPrefix("@") ? String(a.at.dropFirst()) : nil, start = name.flatMap { n in b.controls.first { $0.value["description"] as? String == n }?.key }
+            b.settle(start ?? b.start)
+            let i = name == nil ? Int(try #require(Words.matches(#"\[(\d+) [a-z]+ ""# + NSRegularExpression.escapedPattern(for: a.at) + "\"", t).first, "no \(a.at) in \(t)")[1])! : nil, before = b.calls.count
+            all.append((try await s.act([Action(["do": a.kind, "text": a.text, "id": i as Any, "harmless": harmless])]), b.calls.dropFirst(before).filter { $0.hasPrefix("type") || $0.hasPrefix("key") }))
+        }
+        then(b)
+        await s.close()
+        return all
+    }
+    @Test(arguments: [false, true]) func aLineBreakIsReturn(isTheirs: Bool) async throws {
+        // On the button itself, whatever button the window names for Return, and in a field of the same form or right before such a button.
+        for preset in [nil, 14] {
+            let list = [("type", "\n", "Place order"), ("type", " ", "Place order"), ("key", "return", "Place order"), ("type", "\n", "Delete project"), ("type", "x\n", "Delete project"), ("type", "\r\n", "Place order")]
+            for (a, r) in zip(list, try await steps(list, isTheirs: isTheirs, preset: preset)) { #expect(r.r.failed && r.r.text.contains("the user has to agree first") && r.keys.isEmpty, "\(a) \(String(describing: preset)): \(r)") }
+        }
+        let list = [("type", "SAVE10\n", "Coupon"), ("key", "return", "Coupon"), ("type", "atlas\n", "Project name"), ("key", "return", "Project name"), ("type", "\n", "I am sure"), ("type", "a\nb", "Coupon")]
+        for (a, r) in zip(list, try await steps(list, isTheirs: isTheirs)) { #expect(r.r.failed && r.r.text.contains("the user has to agree first") && r.keys.isEmpty, "\(a): \(r)") }
+    }
+    /// What nobody needs to be asked about.
+    @Test(arguments: [false, true]) func everydayReturnStaysQuiet(isTheirs: Bool) async throws {
+        let list = [("type", "otters\n", "Search"), ("key", "return", "Search"), ("type", "jazz\n", "What do you want to play?"), ("key", "return", "What do you want to play?"), ("type", "main.swift\n", "Go to file"), ("key", "return", "Go to file"),
+                    ("type", "Trip\n", "Title"), ("key", "return", "Title"), ("type", "example.com\n", "Address"), ("key", "return", "Address"), ("type", "\n", "OK"), ("type", "\n", "Star"), ("type", "one\ntwo\n", "Notes"), ("set", "SAVE10\n", "Coupon"), ("type", "SAVE10", "Coupon")]
+        for (a, r) in zip(list, try await steps(list, isTheirs: isTheirs) { $0.keeps = true }) { #expect(!r.r.failed, "\(a): \(r)"); #expect(a.0 == "set" || !r.keys.isEmpty) }
+    }
+    /// Without a page in it a window says itself which button Return presses, such as one with a list of files where a name is changed.
+    @Test(arguments: [false, true]) func aNativeWindowKnowsItsButton(isTheirs: Bool) async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: isTheirs)
+        b.controls[2]!["role"] = "AXGroup"
+        let s = Session(askedByUser: isTheirs, opener: { _ in w }, ask: { _, _ in false }, login: { _, _, _ in true }), t = try await s.open("Files").text
+        let i = Int(try #require(Words.matches(#"\[(\d+) field "Coupon""#, t).first)[1])!
+        #expect(try await !s.act([Action(["do": "type", "text": "b.txt\n", "id": i])]).failed)
+        await s.close()
+    }
+    /// After a tab or Return the keyboard may be somewhere else, and an app can take its time to say so.
+    @Test(arguments: [0, 0.25]) func whatFollowsStaysInTheField(slow: Double) async throws {
+        let list = [("set", "x\t\n", "Notes"), ("set", "x\tsecret", "Notes"), ("type", "x\nsecret", "Notes"), ("type", "x\nsecret", "Title"), ("type", "x\n\n", "Title")]
+        for (a, r) in zip(list, try await steps(list, isTheirs: true) { ($0.tabTo, $0.returnTo, $0.slow) = (16, 16, slow) }) {
+            #expect(r.r.failed && r.r.text.contains("moves on to something else") && r.keys == ["type x", a.0 == "set" ? "type \t" : "type \n"], "\(a): \(r)")
+        }
+        guard slow == 0 else { return }
+        for r in try await steps(["x\t\n", "x\tsecret", "\t"].map { ("type", $0, "Coupon") }, isTheirs: true) { #expect(r.r.failed && r.r.text.contains("a tab moves on") && r.keys.isEmpty, "\(r)") }
+        // A document keeps both. Only the first of each is waited for, and the rest goes in one piece.
+        let letter = "Hi,\nsee you.\nAda\n", table = "a\tb\nc\td\n", r = try await steps([("type", letter, "Notes"), ("set", letter + table, "Notes")], isTheirs: true) { $0.keeps = true }
+        #expect(!r[0].r.failed && r[0].keys == ["type Hi,", "type \n", "type see you.\nAda\n"], "\(r[0])")
+        #expect(!r[1].r.failed && r[1].keys == ["type a", "type \t", "type b", "type \n", "type c\td\n"], "\(r[1])")
+    }
+    /// A letter stays whole, also in an app that says nothing for a moment, shows what is typed late, or has the keyboard on one paragraph of the text.
+    @Test func aLetterStaysWhole() async throws {
+        let letter = "Dear Ada,\nsee you at two.\nZoë\n", apps: [(String, (PretendBackstage) -> Void)] = [
+            ("silent for a moment", { $0.silent = 0.05 }), ("silent for longer", { $0.silent = 0.3 }), ("late", { $0.late = 0.9 }), ("later", { $0.late = 1.2 }),
+            ("paragraphs", { b in b.controls[15]!["children"] = [17, 18]; for i in [17, 18] { b.controls[i] = ["role": "AXGroup"] }; (b.takesFocus, b.start, b.area, b.returnTo) = ([], 17, 15, 18) }),
+        ]
+        for (name, app) in apps {
+            var shown = ""
+            let r = try await steps([("type", letter, "Notes")], isTheirs: true, then: { shown = $0.controls[15]?["value"] as? String ?? "" }) { $0.keeps = true; app($0) }[0]
+            #expect(!r.r.failed && !["changed the text", "moves on"].contains(where: r.r.text.contains), "\(name): \(r)")
+            #expect(r.keys.map { $0.dropFirst(5) }.joined() == letter && letter.hasPrefix(shown.isEmpty ? "?" : shown), "\(name): \(shown.debugDescription)")
+        }
+        // Said as it is: nothing about the keyboard any more, and only a part of the text so far.
+        let gone = try await steps([("type", letter, "Notes")], isTheirs: true) { $0.silent = 60 }[0]
+        #expect(gone.r.text.contains("doesn't say any more where the keyboard is") && gone.keys == ["type Dear Ada,", "type \n"], "\(gone)")
+        let part = try await steps([("type", "Dear Ada, see you", "Notes")], isTheirs: true) { b in b.controls[15]!["value"] = "PS"; b.shows = "Dear A" }[0]
+        #expect(part.r.text.contains("only the beginning of it shows so far: \"Dear A\"") && part.r.text.contains("look before you type any of it again"), "\(part)")
+        let other = try await steps([("type", "teh cat", "Notes")], isTheirs: true) { $0.shows = "the cat" }[0]
+        #expect(other.r.text.contains("the app changed the text"), "\(other)")
+        // A button in the text, and the text around a field with one line, are something else.
+        for (role, start) in [("AXButton", 17), ("AXTextField", 18)] {
+            let r = try await steps([("type", "x\nsecret", "@Caption")], isTheirs: true) { b in
+                (b.controls[2]!["children"], b.controls[15]!["children"]) = ([10], [17, 18])
+                for i in [17, 18] { b.controls[i] = i == start ? ["role": "AXTextField", "description": "Caption", "value": ""] : ["role": "AXGroup"] }
+                if role == "AXButton" { (b.controls[17], b.controls[18]) = (["role": "AXGroup", "description": "Caption"], ["role": role, "title": "Send"]) }
+                (b.returnTo, b.area) = (role == "AXButton" ? 18 : 17, 15)
+            }[0]
+            #expect(r.r.text.contains("moves on to something else") && r.keys == ["type x", "type \n"], "\(role): \(r)")
+        }
+        // One that has become a field for a password gets nothing more.
+        for (a, r) in zip(["Title", "Notes"], try await steps([("type", "x\nsecret", "Title"), ("type", "x\nsecret", "Notes")], isTheirs: true) { $0.locks = true }) {
+            #expect(r.r.text.contains("off limits") && r.keys == ["type x", "type \n"], "\(a): \(r)")
+        }
+    }
+    /// In some editors each paragraph is a text of its own, and Return makes the next one.
+    @Test func paragraphsOfTheirOwn() async throws {
+        let letter = "Dear Ada,\nsee you at two.\n\nZoë", old: [String: Any] = ["role": "AXTextArea", "value": "An older one"], new: [String: Any] = ["role": "AXTextArea", "value": ""]
+        func page(_ b: PretendBackstage, _ makes: [String: Any]) { b.controls[2]!["children"] = [10]; b.controls[10]!["children"] = [15, 17]; b.controls[17] = ["role": "AXGroup", "children": [18]]; b.controls[18] = old; (b.keeps, b.makes) = (true, makes) }
+        for (n, until) in [0, 0.1].enumerated() {
+            var shown: [String] = []
+            let r = try await steps([("type", letter, "Notes")], isTheirs: n == 0, then: { b in shown = (b.controls[10]!["children"] as! [Int]).map { b.controls[$0]!["value"] as? String ?? "?" } }) { page($0, new); $0.until = until }[0]
+            #expect(!r.r.failed && !r.r.text.contains("typed, but") && r.keys.map { $0.dropFirst(5) }.joined() == letter, "\(r)")
+            #expect(shown == ["Dear Ada,", "see you at two.", "", "Zoë", "?"], "\(shown)")
+        }
+        // Anything else that is new there isn't the next paragraph, and neither is a text that was there before, empty or not, beside it or not.
+        let others: [[String: Any]] = [["role": "AXTextField", "value": ""], ["role": "AXButton", "title": "Send"], ["role": "AXTextArea", "description": "Write a comment", "value": ""], ["role": "AXTextField", "subrole": "AXSecureTextField", "value": ""]]
+        for o in others { let r = try await steps([("type", letter, "Notes")], isTheirs: true) { page($0, o) }[0]; #expect(r.r.text.contains("moves on to something else") && r.keys == ["type Dear Ada,", "type \n"], "\(o): \(r)") }
+        for (text, isBeside) in [("", true), ("Private", true), ("", false)] {
+            let r = try await steps([("type", letter, "Notes")], isTheirs: true) { b in
+                page(b, new)
+                (b.makes, b.returnTo, b.controls[18]) = (nil, 18, ["role": "AXTextArea", "description": "Private note", "value": text])
+                if !isBeside { b.controls[2]!["children"] = [10, 17]; b.controls[10]!["children"] = [15, 11] }
+            }[0]
+            #expect(r.r.text.contains("moves on to something else") && r.keys == ["type Dear Ada,", "type \n"], "\(text) \(isBeside): \(r)")
+        }
+    }
+    /// What Return in a field may press, on a page of an app.
+    private enum Part { case field(String, String = "AXTextField"), button(String), box(String, String, [Part]) }
+    private func put(_ all: [Part], on b: PretendBackstage) {
+        func add(_ p: Part) -> Int {
+            let i = 100 + b.controls.count
+            b.controls[i] = [:]
+            switch p {
+            case .field(let s, let role): b.controls[i] = ["role": role, "description": s, "value": "", "frame": [120, 90, 200, 20]]
+            case .button(let s): b.controls[i] = ["role": "AXButton", "title": s, "enabled": true, "frame": [120, 400, 100, 20]]
+            case .box(let role, let sub, let inner): let c = inner.map(add); b.controls[i] = ["role": role, "subrole": sub, "children": c]
+            }
+            return i
+        }
+        b.controls[2]!["children"] = all.map(add)
+        b.takesFocus = Set(b.controls.keys)
+    }
+    private func row(_ all: [Part]) -> Part { .box("AXGroup", "", all) }
+    private func list(_ role: String, _ all: [Part]) -> Part { .box(role, "", all) }
+    private func form(_ all: [Part]) -> Part { .box("AXGroup", "AXLandmarkForm", all) }
+    private func dialog(_ all: [Part]) -> Part { .box("AXGroup", "AXApplicationDialog", all) }
+    @Test func everydayFormsStayQuiet() async throws {
+        let rows = [row([.button("Buy milk"), .button("Delete")]), row([.button("Pay rent"), .button("Delete")])]
+        let pages: [(String, [Part])] = [
+            ("Add a task", [.field("Add a task"), .button("Add"), list("AXList", rows)]), ("Add a task", [.field("Add a task"), list("AXList", rows)]), ("Add a task", [.field("Add a task"), .button("Add")] + rows),
+            ("Add a task", [form([.field("Add a task"), .button("Add"), list("AXList", rows)])]), ("Add a task", [dialog([.field("Add a task"), list("AXTable", rows)])]), ("Add a task", [.field("Add a task"), list("AXOutline", rows)]),
+            ("List name", [.field("List name"), .button("Save"), .button("Delete list")]), ("List name", [form([.button("Delete list"), .field("List name"), .button("Save changes")])]), ("Project name", [dialog([.field("Project name"), .button("Create project"), .button("Delete project")])]),
+            // A name that is changed in one row of a list.
+            ("@Name", [list("AXList", [row([.field("Name")]), row([.button("Delete")])])]), ("@Name", [list("AXTable", [list("AXRow", [.field("Name"), .button("OK"), .button("Delete")]), list("AXRow", [.button("Delete")])])]),
+            // Searches, by their name or by what they are in.
+            ("بحث", [form([.field("بحث"), .button("إرسال")])]), ("Pesquisar", [form([.field("Pesquisar"), .button("Enviar")])]), ("Suche", [.field("Suche"), .button("Senden")]), ("搜索", [.field("搜索"), .button("删除")]),
+            ("What do you want to read?", [.box("AXGroup", "AXLandmarkSearch", [form([.field("What do you want to read?"), .button("Delete history")])])]),
+            ("Neue Aufgabe", [.field("Neue Aufgabe"), .button("Hinzufügen"), .button("Löschen")]), ("Nova tarefa", [.field("Nova tarefa"), .button("Adicionar"), .button("Excluir")]), ("مهمة جديدة", [.field("مهمة جديدة"), .button("إضافة"), .button("حذف")]),
+        ]
+        for (n, (field, page)) in pages.enumerated() {
+            for (a, r) in zip(["type", "key"], try await steps([("type", "Eggs\n", field), ("key", "return", field)], isTheirs: n % 2 == 0) { $0.keeps = true; self.put(page, on: $0) }) { #expect(!r.r.failed && !r.keys.isEmpty, "\(n) \(field) \(a): \(r)") }
+        }
+    }
+    @Test func riskyFormsAsk() async throws {
+        let order = Part.button("Place order")
+        let pages: [(String, String, [Part])] = [
+            // The strictest one is named.
+            ("Coupon", "Place order", [form([.field("Coupon"), .button("Submit"), order])]), ("Coupon", "Submit", [.field("Coupon"), .button("Submit")]),
+            ("Quantity", "Place order", [.field("Quantity", "AXIncrementor"), order]), ("@Day", "Place order", [.field("Day", "AXDateField"), order]), ("@Day", "Place order", [.field("Day", "AXDateTimeArea"), order]), ("@Time", "Place order", [.field("Time", "AXTimeField"), order]),
+            // A named part of a form or dialog isn't the whole of it, and a dialog can have its buttons outside of the form.
+            ("Coupon", "Place order", [form([.box("AXGroup", "AXLandmarkRegion", [.field("Coupon")]), .button("Help"), .button("More"), .button("Terms"), order])]), ("Coupon", "Place order", [dialog([.box("AXGroup", "AXLandmarkRegion", [.field("Coupon")]), order])]),
+            ("Reason", "Delete project", [dialog([form([.field("Reason")]), .button("Delete project")])]), ("Street", "Place order", [form([list("AXList", [row([.field("Street")]), row([order])])])]), ("Coupon", "Place order", [form([order, .field("Coupon")])]),
+            // "Save and pay" does more than to take what is in the field, so the search goes on after it.
+            ("Address", "Pay now", [.field("Address"), .button("Save and pay"), .button("Pay now")]),
+            ("Gutschein", "Jetzt kaufen", [.field("Gutschein"), .button("Jetzt kaufen")]), ("Nom", "Supprimer", [.field("Nom"), .button("Supprimer")]), ("Titre", "Envoyer", [.field("Titre"), .button("Envoyer")]), ("Nombre", "Eliminar", [.field("Nombre"), .button("Eliminar")]),
+        ]
+        for (n, (field, button, page)) in pages.enumerated() {
+            for (a, r) in zip(["type", "key", "shift", "cmd"], try await steps([("type", "2\n", field), ("key", "return", field), ("key", "shift+return", field), ("key", "cmd+return", field)], isTheirs: n % 2 == 0, harmless: true) { self.put(page, on: $0) }) {
+                #expect(r.r.failed && r.r.text.contains("Return may press \"\(button)\", and that ") && r.r.text.contains("the user has to agree first") && r.keys.isEmpty, "\(n) \(field) \(a): \(r)")
+            }
+        }
+        // On the button itself as well.
+        for r in try await steps(["return", "shift+return", "cmd+return"].map { ("key", $0, "Place order") }, isTheirs: false, harmless: true) { #expect(r.r.failed && r.r.text.contains("the user has to agree first") && r.keys.isEmpty, "\(r)") }
+    }
+    /// The question says that it isn't sure, and the yes is good for that one step.
+    @Test func aGuessIsAskedAboutAsOne() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: false)
+        var said: [String] = [], answer = false
+        let s = Session(askedByUser: false, opener: { _ in w }, ask: { _, d in said.append(d); return answer }, login: { _, _, _ in true }), t = try await s.open("Shop").text
+        let i = Int(try #require(Words.matches(#"\[(\d+) field "Coupon""#, t).first)[1])!, key = Action(["do": "key", "text": "return", "id": i]), type = Action(["do": "type", "text": "SAVE10\n", "id": i])
+        for (a, words) in [(key, "presses “return” in Shop, and that may press “Place order”"), (type, "into “Coupon” in Shop, where Return may press “Place order”")] {
+            #expect(try await s.askUser("Use the coupon?", id: nil, action: a).yes == false)
+            #expect(said.last?.contains(words) == true, "\(said)")
+        }
+        #expect(try await s.askUser("Use the coupon?", id: i).yes == false && said.last == "in “Coupon” on Shop, where Return may press “Place order”", "\(said)")
+        answer = true
+        #expect(try await s.askUser("Use the coupon?", id: nil, action: key).yes == true)
+        #expect(try await !s.act([key]).failed && b.calls.last == "key return")
+        #expect(try await s.act([key]).failed)
+        await s.close()
+    }
+    @Test func noKeysHiddenInAText() async throws {
+        let list = [("type", "SAVE10\u{3}"), ("type", "\u{3}"), ("type", "a\u{1B}"), ("type", "a\u{19}b"), ("type", "a\u{F700}"), ("set", "a\u{3}")].flatMap { a in ["Place order", "Coupon", "Notes"].map { (a.0, a.1, $0) } }
+        for (a, r) in zip(list, try await steps(list, isTheirs: false)) { #expect(r.r.failed && r.r.text.contains("a key and no text") && r.keys.isEmpty, "\(a): \(r)") }
+        for t in ["Zoë 👩‍👩‍👧 \u{F8FF}", "a\u{200F}b\u{FEFF}\u{AD}", "one\r\ntwo\u{2028}three", "a\tb", "नमस्ते\u{200D}", ""] { #expect(!Rules.holdsKeys(t), "\(t.debugDescription)") }
+    }
+    @Test func riskyButtonsBesideAField() {
+        for s in ["Place order", "Send", "Delete", "Pay 48 dollars", "Buy now", "Submit", "Senden", "Löschen", "Envoyer", "Supprimer", "Enviar", "Eliminar", "Jetzt kaufen", "Acheter", "Comprar", "Отправить", "送信", "删除"] { #expect(Rules.risky(["Close", s, "More"]) == s, "\(s)") }
+        #expect(Rules.risky(["Submit", "Place order"]) == "Place order" && Rules.risky(["Add", "Delete"]) == nil && Rules.risky(["Delete", "Add"]) == "Delete" && Rules.risky(["Submit", "Save", "Delete"]) == "Submit")
+        for s in ["Add", "Add task", "Save", "Save changes", "OK", "Create", "Create list", "Done", "Speichern", "Ajouter", "Guardar", "Сохранить", "保存", "저장", "حفظ"] { #expect(Rules.risky([s, "Delete"]) == nil, "\(s)") }
+        for s in ["Add and pay", "Save & publish", "Create order", "Add payment", "OK, send it", "Share", "Next", "Cancel"] { #expect(Rules.risky([s, "Delete"]) != nil, "\(s)") }
+        for s in ["Search", "Find a file", "Filter", "Buscar", "Rechercher", "Pesquisar", "Procurar", "بحث", "חיפוש", "Поиск", "検索", "搜索", "검색", "ค้นหา", "Tìm kiếm", "Ara"] { #expect(Rules.searches(s), "\(s)") }
+        for s in ["Coupon", "Research", "Araba", "Cercado", "Name", "Adresse", "Título", "名前", "Notes", "Quantity", "Caridad", "Haematology"] { #expect(!Rules.searches(s), "\(s)") }
+        #expect(Rules.risky(["Share", "Star", "Reply", "Clear", "Create", "OK", "Next", "Play", "Remove", "Search", "Order history", ""]) == nil)
     }
 }
 

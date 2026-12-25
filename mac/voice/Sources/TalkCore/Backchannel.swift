@@ -38,12 +38,14 @@ public enum Echo {
         let runs = (0...(s.count - h.count)).filter { Array(s[$0..<($0 + h.count)]) == h }
         // Four or five words are its own, too, unless they name one thing: "the one from work".
         if h.count > 3, runs.isEmpty || !["the", "a", "an", "my"].contains(h[0]) || h.contains(where: links.contains) { return matches(heard, spoken: spoken) }
+        // "…should I book for you?" Not where that is one of the things to choose: "Is it for me or for you?"
+        let choice = SpokenText.sentences(spoken).last.map { SpokenText.words($0).contains("or") } ?? false
         func asks(_ i: Int) -> Bool {
             let before = i > 0 ? s[i - 1] : "", after = i + 1 < s.count ? s[i + 1] : ""
             switch s[i] {
             case "should", "shall", "does", "did", "would", "could", "want", "mean": return true
             case "can", "do": return people.contains(before) || people.contains(after)
-            case "i", "you": return verbs.contains(before) || verbs.contains(after)
+            case "i", "you": return verbs.contains(before) || verbs.contains(after) || i == s.count - 1 && !choice && ["for", "help", "to", "with"].contains(before)
             case "which", "what", "who", "whose", "when", "where", "how": return !["", "or", "and"].contains(after) && !["the", "a", "an"].contains(before)
             default: return false
             }

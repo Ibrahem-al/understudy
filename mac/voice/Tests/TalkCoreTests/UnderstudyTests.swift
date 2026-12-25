@@ -328,4 +328,15 @@ import Testing
             #expect(!Understudy.isAboutWhatComes(second, after: first), "\(first) / \(second)")
         }
     }
+
+    @Test func onlyGoOn() {
+        for g in ["Go on.", "Okay, continue please", "Please carry on with it.", "Do the rest", "Go on from where you stopped"] { #expect(Understudy.isGoOn(g), "\(g)") }
+        for g in ["Go on YouTube", "Continue the crossword", "Go on with the garden plan", ""] { #expect(!Understudy.isGoOn(g), "\(g)") }
+    }
+
+    @Test func whyATaskWasNotTaken() {
+        let late = "there is no such task to answer. Send the whole wish instead", full = "20 tasks are in line already"
+        #expect(Understudy.isTooLate(late)); #expect(!Understudy.isFull(late)); #expect(Understudy.isFull(full)); #expect(!Understudy.isTooLate(full))
+        for e in ["there is no such task to wait for", "goal is missing or longer than 2000 characters", ""] { #expect(!Understudy.isTooLate(e)); #expect(!Understudy.isFull(e)) }
+    }
 }

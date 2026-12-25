@@ -75,12 +75,19 @@ import Testing
 
     @Test func aPlaceAloneSaysNothingLater() {
         for s in ["The second one.", "Yes, that one.", "Um, the first", "Number 2, please.", "The other one, please.", "I mean the last one."] { #expect(KeepListening.isOnlyAPlace(s), "\(s)") }
-        for s in ["Sam Bell.", "The one from work.", "The cheaper one.", "The second one, at 9 o'clock.", "The neighbour.", ""] { #expect(!KeepListening.isOnlyAPlace(s), "\(s)") }
+        // A yes says that they want it, and nothing about a place.
+        for s in ["Yes.", "Yes, please.", "Okay.", "Um, yeah, go", "Sam Bell.", "The one from work.", "The cheaper one.", "The second one, at 9 o'clock.", "The neighbour.", ""] { #expect(!KeepListening.isOnlyAPlace(s), "\(s)") }
     }
 
     @Test func aBareNo() {
         for s in ["No.", "No thanks.", "Nope, thank you.", "None of them, thanks.", "Oh no, it's fine."] { #expect(KeepListening.isOnlyANo(s), "\(s)") }
         for s in ["No, the black one.", "Not that one, the other.", "Yes.", "No, take the second.", "Okay.", "Nobody Else"] { #expect(!KeepListening.isOnlyANo(s), "\(s)") }
+    }
+
+    @Test func whoeverForgetsItStartsNothing() {
+        for s in ["Forget it.", "Never mind.", "No thanks, forget it.", "No, forget about it, please.", "Never mind, thank you.", "No, never mind.", "Hmm, no.", "No, sorry."] { #expect(KeepListening.isOnlyANo(s), "\(s)") }
+        // Those are answers, or may be.
+        for s in ["No, all of them.", "No, just those.", "No, I do.", "Don't remove it.", "No, don't send it.", "Leave it.", "No, that's all.", "Forget it, take the black one.", "The second one, never mind the price.", "Never mind the gap.", "Yes, please.", "Hmm, the second one.", "Not now.", "No, not yet."] { #expect(!KeepListening.isOnlyANo(s), "\(s)") }
     }
 
     @Test func theLimitIsKnown() {

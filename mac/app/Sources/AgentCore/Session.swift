@@ -1233,9 +1233,9 @@ package final class Session {
             || a.kind == "key" && !Rules.onlyMoves(a.text ?? "")
             || ["click", "double_click"].contains(a.kind) && c.map { ["checkbox", "radio", "switch", "option", "select", "combobox", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio"].contains($0.role) } == true
         if w.isApp, c == nil, let i = a.id { return "[\(i)] is no longer in the window" }
-        let button = c.flatMap { $0.role == "field" || $0.message ? $0.submits : nil }
+        let button = c.flatMap { ($0.role == "field" || $0.message) && !$0.isGuess ? $0.submits : nil }
         // For a shortcut its own name: the control that has the keyboard says nothing about it.
-        let what = (button ?? (w.isApp && (a.kind == "menu" || a.kind == "key" && c?.role != "button" || a.kind == "right_click" || a.kind == "set" && c?.role == "menu button") ? a.text : c?.name)).map { "\"\($0.prefix(60))\"" } ?? "this"
+        let named = (button ?? (w.isApp && (a.kind == "menu" || a.kind == "key" && c?.role != "button" || a.kind == "right_click" || a.kind == "set" && c?.role == "menu button") ? a.text : c?.name)).map { "\"\($0.prefix(60))\"" } ?? "this", what = c.flatMap { $0.isGuess && ["key", "type"].contains(a.kind) ? $0.submits : nil }.map { "Return may press \"\($0.prefix(60))\", and that" } ?? named
         let place = await w.place
         var verdict = Rules.judge(a, c, app: w.isApp, theirs: w.isTheirApp, place: place)
         let on = w.isTheirApp ? try await w.under(a) : nil
@@ -1390,7 +1390,7 @@ package final class Session {
         switch verdict {
         case .ask(let k), .unsure(let k): kind = k
         // A message or a form that Return sends off.
-        default: if c.message { kind = .send } else if let s = c.submits, case .ask(let k) = Rules.press(s, role: "button", around: c.around, language: c.language) { kind = k }
+        default: if c.message { kind = .send } else if case .ask(let k) = Rules.submits(c) { kind = k }
         }
         // Said by us and not by the model, so the user knows what the yes is for.
         guard let step = Words.typed(press.text ?? "") else { return Result(text: "That text is too long for the user to see whole (400 characters at most), so they can't agree to it. Do it in smaller steps, or without the part that needs their yes.", failed: true) }
@@ -1405,7 +1405,9 @@ package final class Session {
             detail = "drags \(thing.isEmpty ? "something " : thing)in \(place) \(there.isEmpty ? "to another place" : "onto \(Words.quote(there))")"
         }
         else if action != nil, press.kind == "set" || press.kind == "type" { detail = "enters \(step) \(thing.isEmpty ? "" : "into \(thing)")in \(place)" }
-        else if !c.name.isEmpty { detail = c.role == "field" || c.role == "textbox" ? (c.submits.map { "presses \(Words.quote($0)) with Return, " } ?? "") + "in \(Words.quote(c.name)) on \(place)" : "presses \(Words.quote(c.name)) on \(place)" }
+        else if !c.name.isEmpty { detail = c.role == "field" || c.role == "textbox" ? (c.isGuess ? "" : c.submits.map { "presses \(Words.quote($0)) with Return, " } ?? "") + "in \(Words.quote(c.name)) on \(place)" : "presses \(Words.quote(c.name)) on \(place)" }
+        // Nobody knows it for sure, and it is said like that.
+        if c.isGuess, let s = c.submits { detail += (press.kind == "key" ? ", and that may press " : ", where Return may press ") + Words.quote(s) }
         // The question has to be about what is there now, and the yes about what was there when they read it. So it only comes up once a slow app has shown what they
         // opened there last: later, a yes would be for something they haven't seen.
         let isTheirs = w.isTheirApp
