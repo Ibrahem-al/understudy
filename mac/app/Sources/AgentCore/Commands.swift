@@ -20,6 +20,8 @@ package struct Settings: Codable, Equatable {
     package var logins = false
     /// Tasks spoken to Talk Back. Off by default.
     package var voice = false
+    /// What the user calls sites of their own: {"example.edu": ["schoolweb"]}. Only read, there is no window for it.
+    package var names: [String: [String]] = [:]
     package init() {}
 
     /// Missing or misspelled settings keep their usual value.
@@ -38,6 +40,7 @@ package struct Settings: Codable, Equatable {
         tabs = (try? c.decode(Bool.self, forKey: .tabs)) ?? tabs
         logins = (try? c.decode(Bool.self, forKey: .logins)) ?? logins
         voice = (try? c.decode(Bool.self, forKey: .voice)) ?? voice
+        names = (try? c.decode([String: [String]].self, forKey: .names)) ?? names
     }
     package static func load() -> Settings { (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: Home.file("settings.json")))) ?? Settings() }
     package func save() {
@@ -86,6 +89,8 @@ package final class Commands {
     package var isUserBusy: () -> Bool = { false }
     /// Whether the user is in a call. The installer asks, so that it doesn't end one.
     package var isCalling: () -> Bool = { false }
+    /// Checks that the bundled voice and this app accept each other, without opening the microphone.
+    package var checkVoice: () async -> String = { "not installed" }
     /// An agent that needs the user's cursor while macOS doesn't allow it yet, and what for. Shown until the user has seen it.
     package private(set) var blocked: (who: String, reason: String)?
     package func forgetBlocked() { blocked = nil; changed() }
@@ -174,7 +179,11 @@ package final class Commands {
     }
 
     package func run(_ command: String, _ a: [String: Any], _ name: String) async throws -> [String: Any] {
-        if command == "ping" { return ["accessibility": Access.isAllowed, "busy": desk.jobs.filter { !$0.state.over }.count + held.count + calls.values.filter { $0.ended == nil }.count + (desk.turn == nil ? 0 : 1) + (isCalling() ? 1 : 0)] }
+        if command == "ping" {
+            var r: [String: Any] = ["accessibility": Access.isAllowed, "busy": desk.jobs.filter { !$0.state.over }.count + held.count + calls.values.filter { $0.ended == nil }.count + (desk.turn == nil ? 0 : 1) + (isCalling() ? 1 : 0)]
+            if a["voice"] as? Bool == true { r["voice"] = await checkVoice() }
+            return r
+        }
         let who = Self.name(name)
         guard allowed() else { throw Failure("The user has switched this off for agents.") }
         let wait = min(max(number(a, "wait") ?? 45, 0), 600)

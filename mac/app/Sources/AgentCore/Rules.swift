@@ -80,7 +80,7 @@ package enum Rules {
     }
 
     private static let closedApps = ["passwords", "keychain access", "1password", "bitwarden", "lastpass", "dashlane", "wallet", "system settings", "system preferences", "terminal", "iterm", "iterm2", "warp", "ghostty", "alacritty", "kitty", "wezterm", "hyper", "rio", "tabby", "script editor", "automator", "shortcuts", "python", "com.apple.python3", "org.python.python",
-                                     "understudy", "backstage", "talk back", "talkback", "dev.understudy.app", "dev.understudy.backstage", "dev.understudy.voice"]
+                                     "understudy", "backstage", "talk back", "talkback", "dev.understudy.app", "dev.understudy.backstage", "dev.understudy.voice", Ids.app.lowercased(), Ids.voice.lowercased()]
     private static let personalApps = ["messages", "mail", "whatsapp", "telegram", "signal", "messenger", "discord", "microsoft outlook", "outlook", "spark", "facetime"]
 
     private static func title(_ app: String) -> String { ((app as NSString).lastPathComponent as NSString).deletingPathExtension }

@@ -9,7 +9,7 @@ What the user says to Talk Back counts as the user's own task. That allows more 
 
 Understudy looks at the program at the other end (`Peer` in `Voice.swift`):
 
-1. signed as `dev.understudy.voice` by the same team as Understudy, with the hardened runtime and without the rights that let other programs change it (`get-task-allow`, `allow-dyld-environment-variables`, `disable-library-validation`);
+1. signed as `dev.understudy.voice` by the same Apple team as Understudy, or, on a Mac without an Apple certificate, with the very certificate that `mac/setup.sh` made there (`Ids.swift`: both are compiled in), with the hardened runtime and without the rights that let other programs change it (`get-task-allow`, `allow-dyld-environment-variables`, `disable-library-validation`);
 2. started with no arguments at all. So `--simulate`, `--call`, `--start`, `--engine` and the rest are refused. So is a copy that was started with `UNDERSTUDY_HOME`.
 
 The connection has to be made by the app itself, not by its `--engine` helper. Talk Back must also keep its side: no test mode ever connects to the
@@ -89,7 +89,7 @@ In a private copy the box is replaced by lines on standard input: `listen`, `hus
 
 The voice is a program inside Understudy, without a window, Dock icon or menu bar item. The messages are those above; what is different is how the two find each other.
 
-**Place.** `Understudy.app/Contents/Helpers/Voice.app`, copied by our `scripts/build.sh` from `../voice/build/Voice.app` with its signature. Bundle id `dev.understudy.voice` and the
+**Place.** `Understudy.app/Contents/Helpers/Voice.app`, copied by `mac/app/scripts/build.sh` from `mac/voice/build/Voice.app` with its signature. Its bundle id (`dev.understudy.voice`, or `VOICE_ID` in `mac/local.env`) and the
 signature stay. `CFBundleName` and `CFBundleDisplayName` are `Understudy`, because macOS shows that name next to the microphone. `UnderstudyVoice` is 4.
 
 **Start.** Understudy starts `Voice.app/Contents/MacOS/TalkBack --voice` itself (`posix_spawn`), only for a press of the key or a click by the user's own finger.

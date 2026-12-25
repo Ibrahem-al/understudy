@@ -1,11 +1,12 @@
 import Foundation
 import Security
+import TalkCore
 
 /// Whether the other end of the line is Understudy. It may switch the microphone on for the user's key, so nothing else may answer in its place.
 /// Understudy checks this app the same way (`Peer` in mac/app/Sources/AgentCore/Voice.swift).
 ///
 /// It keeps out every program that only claims to be Understudy. It can't keep out one of the user's own programs that is built to break in: that one
-/// could sign itself with the user's key, or open the line itself and then turn into the real Understudy while another half of it keeps talking. See "Known limit" in the README.
+/// could sign itself with the user's key, or open the line itself and then turn into the real Understudy while another half of it keeps talking.
 enum Peer {
     static let understudy = "/Applications/Understudy.app"
 
@@ -14,12 +15,12 @@ enum Peer {
     static func refusal(_ fd: Int32, privateCopy: Bool, starter: Bool = false) -> String? {
         var token = audit_token_t(), size = socklen_t(MemoryLayout<audit_token_t>.size)
         guard getsockopt(fd, 0 /* SOL_LOCAL */, 6 /* LOCAL_PEERTOKEN */, &token, &size) == 0, size == socklen_t(MemoryLayout<audit_token_t>.size) else { return "it can't be identified" }
-        guard let team = ownTeam else { return "Talk Back has no signature of its own to compare with" }
+        guard let wanted = Ids.requirement(Ids.app, team: ownTeam) else { return "Talk Back has no signature of its own to compare with" }
         let id = withUnsafeBytes(of: &token) { Data($0) }, (pid, version) = id.withUnsafeBytes { ($0.load(fromByteOffset: 20, as: pid_t.self), $0.load(fromByteOffset: 28, as: Int32.self)) }
         if starter, pid != getppid() || version != starterVersion { return "it isn't the program that started this one" }
         var code: SecCode?, rule: SecRequirement?, fixed: SecStaticCode?, info: CFDictionary?, place: CFURL?
         guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: id] as CFDictionary, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString("anchor apple generic and identifier \"dev.understudy.app\" and certificate leaf[subject.OU] = \"\(team)\"" as CFString, [], &rule) == errSecSuccess,
+              SecRequirementCreateWithString(wanted as CFString, [], &rule) == errSecSuccess,
               SecCodeCheckValidity(code, [], rule) == errSecSuccess else { return "it isn't Understudy" }
         guard SecCodeCopyStaticCode(code, [], &fixed) == errSecSuccess, let fixed, SecCodeCopySigningInformation(fixed, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess, let d = info as? [CFString: Any],
               let flags = d[kSecCodeInfoFlags] as? UInt32, flags & 0x10000 != 0, !open.contains(where: { (d[kSecCodeInfoEntitlementsDict] as? [String: Any])?[$0] as? Bool == true }) else { return "other programs could change it while it runs" }

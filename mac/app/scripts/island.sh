@@ -4,7 +4,7 @@
 #   scripts/island.sh                              builds the app with the island (scripts/build.sh --island)
 #   scripts/island.sh <app> <identity> <module>    what build.sh and Trial/build.sh call; <module> is the app's Swift module
 set -euo pipefail
-cd "$(dirname "$0")/.."
+CDPATH= cd "$(dirname "$0")/.."
 [[ $# -eq 0 ]] && exec scripts/build.sh --island
 APP="$1" IDENTITY="$2" MODULE="$3"
 

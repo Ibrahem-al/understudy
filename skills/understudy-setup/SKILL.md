@@ -5,7 +5,7 @@ description: Install, update, check, repair or remove Understudy (the app that d
 
 # Set up Understudy
 
-Work from a clone of https://github.com/Ibrahem-al/understudy that will stay where it is, for example `~/understudy`. If there is one already, use it.
+Work from a clone of https://github.com/Ibrahem-al/understudy that will stay where it is, for example `~/understudy`. If there is one already, use it. The Windows version is still being built: until `windows\setup.ps1` is in the clone, tell the user so and stop.
 
 | | Mac | Windows (PowerShell) |
 |---|---|---|
@@ -16,15 +16,16 @@ Work from a clone of https://github.com/Ibrahem-al/understudy that will stay whe
 | Update | `git pull`, then build and install again | the same |
 | Remove | `mac/setup.sh uninstall` | `windows\setup.ps1 -Uninstall` |
 
-1. Run the check. Tell the user briefly what will be installed and what they will have to do themselves.
-2. Run the setup. The first build takes minutes, so give the command a long time limit or run it in the background and read its output.
-3. Connect the agents. A running agent only sees the new tools after a restart; say so.
-4. Run the check again. Report what works, what doesn't, and what is left for the user.
+1. Run the check. If Xcode is missing on a Mac, ask the user whether they want Understudy with or without talking: talking needs Xcode from the App Store, typing only needs the Command Line Tools (`mac/setup.sh --no-voice`). Tell the user briefly what will be installed and what they will have to do themselves, and that without an Apple developer certificate one is made that is only for this Mac (`docs/SETUP.md`, "Ids and certificate").
+2. Run the setup. The first build takes several minutes (and downloads about 1 GB of speech models with talking), so give the command a long time limit or run it in the background and read its output.
+3. Connect the agents (`mac/setup.sh agents` or `windows\setup.ps1 -Agents`). It keeps a copy of every settings file it changes and links the skills into `~/.claude/skills` and `~/.agents/skills`. A running agent only sees the new tools after a restart; say so.
+4. Run the check again (without talking: `mac/setup.sh check --no-voice`). Report what works, what doesn't, and what is left for the user.
 
 ## The user's part
 
 Never do these for them, never ask for the values in the chat, and never read the key back:
 
+- **The Mac's password, Apple's licence and the App Store.** Entering the password for `sudo` (such as `sudo xcode-select -s`), agreeing to Apple's licence, and installing Xcode from the App Store.
 - **The Anthropic API key.** It goes into the field in the app: open Understudy, then Settings. They make one at https://platform.claude.com. Without it, only opening sites and apps by name works.
 - **Permissions.** The system asks for them, and the user presses Allow. On a Mac: "Device Control and Data Access" (called Accessibility before macOS 27) for apps, the microphone and speech for talking, and control of Safari for tasks in their browser. `check` says which are still missing.
 - **Signing in** to sites, in the window that Understudy shows for it.

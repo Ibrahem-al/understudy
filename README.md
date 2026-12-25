@@ -4,12 +4,12 @@
 
 Press a key and say "play the newest NASA video", "close all my tabs" or "look up what the museum costs and when it opens". Understudy does it in your own browser and apps, in front of you, or out of sight if you ask for that. Claude Code, Codex and other agents can put work in the same line, for the few things they can't do in the background. They reach you through a small pill at the top of the screen only when they need you: a login, a risky step, or your real cursor.
 
-> **Status: early.** This is the first public version, and it changes daily. **The one-command setup and the Windows version are being built right now**, so some links below don't lead anywhere yet. Watch the repo if you want to know when it's ready to install.
+> **Status: early.** It changes daily. **On a Mac you can set it up now; the Windows version is still being built.** The whole setup is tested on a clean Mac at GitHub, but few people have gone through it yet. If something goes wrong, please open an issue with what it printed.
 >
-> | | Mac (Apple silicon, macOS 27) | Windows 11 |
+> | | Mac (Apple silicon; macOS 26, for talking 27) | Windows 11 |
 > |---|---|---|
-> | Setup for anybody | being built | being built |
-> | Tasks you type | works | being built, see [windows/](windows/) |
+> | Setup for anybody | works | being built |
+> | Tasks you type | works | being built, see the [branch](https://github.com/Ibrahem-al/understudy/tree/windows) |
 > | Talking with it | works | planned |
 > | Agents' work in line (MCP) | works | being built |
 > | Mac apps out of sight (Backstage) | not in this repo yet | does not apply |
@@ -49,7 +49,6 @@ Your voice never leaves your computer. What a task needs to know does go to Anth
 | [skills/](skills/) | the same as skills for Claude Code and others |
 | [mac/app](mac/app) | the Mac app: tasks, safety rules, the pill, the window, the command and the MCP server |
 | [mac/voice](mac/voice) | the voice that runs inside it |
-| [windows/](windows/) | the Windows version |
 | [docs/](docs/) | setup, how it works, safety, privacy |
 
 ## Help build it

@@ -24,6 +24,7 @@ final class Engine {
     private(set) lazy var signIns = SignIns { [unowned self] in desk }
 
     init() {
+        Meant.add(settings.names)
         purse = Purse(file: Home.file("spending.json"), month: settings.monthLimit, day: settings.dayLimit)
         desk = Desk(file: Home.file("tasks.json"), away: { Hand.away() },
                     locked: { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }) { [weak self] j, ask in
@@ -37,6 +38,13 @@ final class Engine {
         } }
         commands.isUserBusy = { Hand.away() < 2 }
         commands.isCalling = { [weak self] in self?.voice?.call != nil }
+        commands.checkVoice = { [weak self] in
+            guard let self else { return "not running" }
+            if let v = voice { return await v.probe() }
+            let probe = VoiceLine(desk: desk) {}
+            probe.start = { [weak self] in try self?.startVoice() }
+            return await probe.probe()
+        }
         desk.isWatched = { [watch] in watch.isOn }
         desk.mayWhileAway = { [weak self] in self?.settings.whileAway ?? false }
         desk.isPlaying = Playing.isOn
@@ -108,7 +116,7 @@ final class Engine {
     }
     var canTalk: Bool { settings.voice && voice != nil && Self.voiceApp != nil }
     /// What the voice reads at the start of each call. It has settings of its own, from the time when it was an app of its own.
-    static let voiceSettings = UserDefaults(suiteName: Home.test == nil ? "dev.understudy.voice" : Home.file("voice").path)
+    static let voiceSettings = UserDefaults(suiteName: Home.test == nil ? Ids.voice : Home.file("voice").path)
 
     /// Agents: asks for each site's login once, and remembers a yes until the user takes it back. The user's own tasks go by what the user said (`isMeant`).
     private func login(_ byUser: Bool, grant: Accounts.Grant? = nil, isMeant: (@MainActor (String, String) -> Bool)? = nil, _ asking: @escaping Desk.Asking) -> Session.Login {
@@ -167,6 +175,9 @@ final class Engine {
     }
     private var ready: Stage?
 
+    func forgetKey() { (claude, keyWorks, keyProblem) = (nil, nil, "") }
+    /// Nil: not looked at yet, or it couldn't be found out, and why.
+    var keyWorks: Bool?, keyProblem = ""
     /// The key is read from the Keychain once, when the first task comes.
     func connect() async throws -> Claude {
         if let claude { return claude }
@@ -692,6 +703,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             copy(a == "Codex" ? "codex mcp add understudy -- \"\(me)\" mcp" : "claude mcp add --scope user understudy -- \"\(me)\" mcp")
         case .shortcut(let k): shortcutWorks = hotkey.set(k); e.settings.shortcut = k
         case .atLogin(let on): do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { NSLog("opening at login: \(error)") }
+        case .key: if let w = window.window { e.askForKey(in: w) { [weak self] in self?.window.refresh() } }
+        case .checkKey: e.checkKey { [weak self] in self?.window.refresh() }
+        case .monthLimit(let n): e.limit(month: n)
+        case .dayLimit(let n): e.limit(day: n)
         case .delete(let n): conversations.delete(n); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.window.refresh() }
         }
         window.refresh()

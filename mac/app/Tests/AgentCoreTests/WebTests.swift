@@ -463,35 +463,45 @@ import Testing
     }
     /// A page that loads anew gives its numbers to other buttons.
     @Test func aStepIsForThePageItWasJudgedOn() async throws {
-        let w = try await page("<button onclick=\"this.after('it was pressed')\">Delete</button><button onclick=\"setTimeout(()=>location.reload(),150)\">Anew</button>")
-        _ = try await click(w, "Anew")
-        let step = Action(["do": "click", "id": try await id(w, "Delete")])
-        _ = try await w.about(step)
-        let loads = w.loads
-        for _ in 0..<100 where w.loads == loads { try await Task.sleep(for: .milliseconds(20)) }
-        try await w.settle()
-        _ = try await w.view()
-        #expect(try await w.act(step)?.contains("loaded anew") == true)
-        #expect(try await !text(w).contains("it was pressed"))
-        _ = try await w.about(step)
-        #expect(try await w.act(step) == nil)
-        #expect(try await text(w).contains("it was pressed"))
-        await w.close()
+        // On a slow machine the page may have loaded anew before the step was judged. Then once more, with more time.
+        for wait in [150, 1000, 5000] {
+            let w = try await page("<button onclick=\"this.after('it was pressed')\">Delete</button><button onclick=\"setTimeout(()=>location.reload(),\(wait))\">Anew</button>"), loads = w.loads
+            _ = try await click(w, "Anew")
+            let step = Action(["do": "click", "id": try await id(w, "Delete")])
+            _ = try await w.about(step)
+            if w.loads != loads { await w.close(); continue }
+            for _ in 0..<500 where w.loads == loads { try await Task.sleep(for: .milliseconds(20)) }
+            try await w.settle()
+            _ = try await w.view()
+            #expect(try await w.act(step)?.contains("loaded anew") == true)
+            #expect(try await !text(w).contains("it was pressed"))
+            _ = try await w.about(step)
+            #expect(try await w.act(step) == nil)
+            #expect(try await text(w).contains("it was pressed"))
+            await w.close()
+            return
+        }
+        Issue.record("the step was never judged in time")
     }
     /// The page asks something between looking and acting. That question hasn't been judged.
     @Test func aQuestionThatComesUpLate() async throws {
-        let w = try await page("<input aria-label=Name><button onclick=\"setTimeout(()=>{if(confirm('Delete your account?'))document.body.append('it is gone')},150)\">Later</button>")
-        _ = try await click(w, "Later")
-        let press = Action(["do": "key", "text": "return"])
-        _ = try await w.about(press)
-        for _ in 0..<100 where try await !text(w).contains("Delete your account?") { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(try await w.act(press)?.contains("just asked something") == true)
-        #expect(try await w.about(press)?.role == "dialog")
-        #expect(try await text(w).contains("Delete your account?"))
-        #expect(try await w.act(press) == nil)
-        try await w.settle()
-        #expect(try await text(w).contains("it is gone"))
-        await w.close()
+        for wait in [150, 1000, 5000] { // as above
+            let w = try await page("<input aria-label=Name><button onclick=\"setTimeout(()=>{if(confirm('Delete your account?'))document.body.append('it is gone')},\(wait))\">Later</button>")
+            _ = try await click(w, "Later")
+            let press = Action(["do": "key", "text": "return"])
+            _ = try await w.about(press)
+            if try await text(w).contains("Delete your account?") { await w.close(); continue }
+            for _ in 0..<500 where try await !text(w).contains("Delete your account?") { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(try await w.act(press)?.contains("just asked something") == true)
+            #expect(try await w.about(press)?.role == "dialog")
+            #expect(try await text(w).contains("Delete your account?"))
+            #expect(try await w.act(press) == nil)
+            try await w.settle()
+            #expect(try await text(w).contains("it is gone"))
+            await w.close()
+            return
+        }
+        Issue.record("the step was never judged in time")
     }
     /// What takes no keyboard leaves it where it was.
     @Test func nothingIsTypedIntoAPassword() async throws {

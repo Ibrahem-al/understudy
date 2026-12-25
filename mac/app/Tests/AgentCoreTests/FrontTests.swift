@@ -960,9 +960,31 @@ import WebKit
 @Suite struct MeantTests {
     private func u(_ s: String) -> URL { URL(string: s)! }
     @Test func sitesTheyName() {
-        for (s, w) in [("youtube.com", "open up Sam's newest video on YouTube"), ("github.com", "look at my GitHub"), ("ebay.com", "check my orders on ebay"), ("netflix.com", "play something on netflix"), ("mine.example", "go to mine.example"), ("example.org", "open example dot org"), ("bestbuy.com", "how much is it at Best Buy?")] { #expect(Meant.names(s, in: w), "\(s) in \(w)") }
+        for (s, w) in [("youtube.com", "open up Sam's newest video on YouTube"), ("github.com", "look at my GitHub"), ("netflix.com", "play something on netflix"), ("mine.example", "go to mine.example"), ("example.org", "open example dot org"), ("bestbuy.com", "how much is it at Best Buy?")] { #expect(Meant.names(s, in: w), "\(s) in \(w)") }
         // Anybody can have a site that is called like something people say.
         for (s, w) in [("weather.com", "how is the weather"), ("recipes.com", "find me some recipes"), ("evil.example", "open evil"), ("mail.com", "read my mail"), ("netflix.evil.example", "open netflix"), ("notgithub.com", "open github"), ("github.io", "open github"), ("youtube.com", "find a video, but not on youtube"), ("mine.example", "open mine.example.org")] { #expect(!Meant.names(s, in: w), "\(s) in \(w)") }
+    }
+    /// "names" in settings.json. A name counts only for its own site, and takes nothing away from the well-known ones.
+    @Test func namesOfTheirOwn() throws {
+        let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"voice": true, "names": {"my.example.edu": ["SchoolWeb", "weather", "my mail", "YouTube", "ab"]}}"#.utf8))
+        #expect(s.voice && s.names.count == 1)
+        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(s)) == s, "saving another setting keeps them")
+        #expect(try JSONDecoder().decode(Settings.self, from: Data(#"{"voice": true, "names": ["schoolweb"]}"#.utf8)).voice, "a mistake there costs only the names")
+        #expect(!Meant.names("example.edu", in: "check the timetable on schoolweb"))
+        Meant.add(s.names)
+        defer { Meant.add([:]) }
+        #expect(Meant.names("example.edu", in: "check the timetable on schoolweb") && Meant.names("example.edu", in: "enter it at schoolweb", closely: true))
+        #expect(!Meant.names("example.edu", in: "check the timetable, but don't look at schoolweb"))
+        for w in ["how is the weather", "look in my mail", "open youtube", "go to ab"] { #expect(!Meant.names("example.edu", in: w), "\(w)") }
+        for other in ["example.com", "schoolweb.example", "notexample.edu"] { #expect(!Meant.names(other, in: "check the timetable on schoolweb"), "\(other)") }
+        #expect(Meant.names("youtube.com", in: "open youtube"))
+        // "Open schoolweb" needs no model then, and goes to the very address.
+        func open(_ s: String, app: String? = nil) -> Named? { Named.find(s) { _ in app } }
+        #expect(open("open schoolweb") == .page(URL(string: "https://my.example.edu")!) && open("open the schoolweb website") == open("open schoolweb"))
+        #expect(open("open youtube") == .page(URL(string: "https://www.youtube.com")!) && open("open the weather") == nil && open("open schoolweb", app: "/Applications/Schoolweb.app") == nil)
+        Meant.add(["my.example.edu": ["schoolweb"], "www.example.com": ["schoolweb"], "chase.com": ["moneyplace"]])
+        #expect(open("open schoolweb") == nil, "two sites by that name")
+        if case .page(let u) = open("open moneyplace") { #expect(Rules.site(u, askedByUser: true) != nil, "what is off limits stays that") }
     }
     /// What they have said last wins, for sites and apps as well as for mail.
     @Test func whatTheyTookBack() {

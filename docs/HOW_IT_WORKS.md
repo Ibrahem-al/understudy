@@ -1,6 +1,6 @@
 # How it works
 
-This describes the Mac app. The Windows version follows the same parts, words and rules; see [windows/](../windows/).
+This describes the Mac app. The Windows version follows the same parts, words and rules; it is still being built on [its own branch](https://github.com/Ibrahem-al/understudy/tree/windows).
 
 ```mermaid
 flowchart TD

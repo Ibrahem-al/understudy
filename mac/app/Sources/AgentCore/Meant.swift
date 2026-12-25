@@ -1,8 +1,9 @@
 import Foundation
+import os
 
 /// What the user's own words already say about where a task of theirs may go and what it may tell there, so that nobody asks them again.
 /// `wish` is only ever what they have said themselves, never what a page or a model wrote.
-enum Meant {
+package enum Meant {
     private static func has(_ t: String, _ p: String) -> Bool { t.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
     /// Without what they don't want: "don't look at my mail" is no yes to it.
     private static func wanted(_ line: String) -> String {
@@ -56,6 +57,7 @@ enum Meant {
         let at = site.lowercased()
         if has(w.replacingOccurrences(of: " dot ", with: "."), #"(?<![\w-])"# + NSRegularExpression.escapedPattern(for: at) + #"(?![\w-]|\.\w)"#) { return true }
         if let other = calls[at], other.contains(where: { Front.has(w, $0) }) { return true }
+        if let other = own.withLock({ $0.sites[at] }), other.contains(where: { Front.has(w, $0) }) { return true }
         guard Logins.shared(at) == nil else { return false }
         let p = at.split(separator: ".").map(String.init)
         guard p.count > 1, let name = p.first, name.count > 2, case let end = p.dropFirst().joined(separator: "."), closely ? ["com", "edu", "gov"].contains(end) : ends.contains(end), !everyday.contains(name), !usual.contains(name) else { return false }
@@ -68,8 +70,29 @@ enum Meant {
     private static let calls: [String: [String]] = [
         "youtube.com": ["youtube"], "x.com": ["twitter", "on x"], "twitter.com": ["twitter"], "facebook.com": ["facebook"], "github.com": ["github"], "linkedin.com": ["linkedin"], "stackoverflow.com": ["stack overflow"], "bestbuy.com": ["best buy"], "homedepot.com": ["home depot"],
         "google.com": ["google"], "apple.com": ["apple"], "microsoft.com": ["microsoft"], "openai.com": ["openai"], "chatgpt.com": ["chatgpt"], "claude.ai": ["claude"], "anthropic.com": ["anthropic"], "twitch.tv": ["twitch"], "notion.so": ["notion"], "zoom.us": ["zoom"], "linear.app": ["linear"], "figma.com": ["figma"],
-        "huggingface.co": ["hugging face"], "wikipedia.org": ["wikipedia"], "nytimes.com": ["new york times", "ny times"], "washingtonpost.com": ["washington post"], "spotify.com": ["spotify"], "soundcloud.com": ["soundcloud"], "primevideo.com": ["prime video"], "disneyplus.com": ["disney plus", "disney"], "max.com": ["hbo max"], "target.com": ["target"], "example.edu": ["schoolweb"], "docs.google.com/forms": ["google form"], "sites.google.com": ["google site"], "script.google.com": ["apps script"], "forms.office.com": ["microsoft form", "office form"], "forms.cloud.microsoft": ["microsoft form", "office form"], "forms.microsoft.com": ["microsoft form", "office form"], "customervoice.microsoft.com": ["microsoft form", "customer voice"],
+        "huggingface.co": ["hugging face"], "wikipedia.org": ["wikipedia"], "nytimes.com": ["new york times", "ny times"], "washingtonpost.com": ["washington post"], "spotify.com": ["spotify"], "soundcloud.com": ["soundcloud"], "primevideo.com": ["prime video"], "disneyplus.com": ["disney plus", "disney"], "max.com": ["hbo max"], "target.com": ["target"], "docs.google.com/forms": ["google form"], "sites.google.com": ["google site"], "script.google.com": ["apps script"], "forms.office.com": ["microsoft form", "office form"], "forms.cloud.microsoft": ["microsoft form", "office form"], "forms.microsoft.com": ["microsoft form", "office form"], "customervoice.microsoft.com": ["microsoft form", "customer voice"],
     ]
+    /// The user's own names for sites, from "names" in settings.json: what their school or company calls its page. Set once, when the app starts.
+    /// A name only counts for the site it stands beside. One that is said about all kinds of things, or that a well-known site has, doesn't count.
+    package static func add(_ names: [String: [String]]) {
+        let taken = Set(calls.values.joined().map { $0.lowercased() })
+        var sites: [String: [String]] = [:], places: [String: Set<String>] = [:]
+        for (place, all) in names {
+            guard let host = URL(string: place.contains("://") ? place : "https://" + place)?.host()?.lowercased() else { continue }
+            for n in all.map({ $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }) {
+                let words = Words.parts(n), key = Named.plain(n)
+                guard n.count > 2, !taken.contains(n), Named.sites[key] == nil, !words.isEmpty, !words.allSatisfy({ everyday.contains($0) || usual.contains($0) }) else { continue }
+                sites[Logins.site(host), default: []].append(n)
+                places[key, default: []].insert(host)
+            }
+        }
+        let new = Own(sites: sites, places: places)
+        own.withLock { $0 = new }
+    }
+    /// Where "open schoolweb" goes. Nil when two sites go by that name.
+    static func place(of key: String) -> String? { own.withLock { $0.places[key].flatMap { $0.count == 1 ? $0.first : nil } } }
+    private struct Own { var sites: [String: [String]] = [:], places: [String: Set<String>] = [:] }
+    private static let own = OSAllocatedUnfairLock(initialState: Own())
     /// Where anybody can put a page of their own under Google's or Microsoft's name, and gets what is entered there. So it isn't the site that has the user's mail. nil elsewhere.
     static func published(_ u: URL) -> String? {
         switch (u.host()?.lowercased() ?? "").trimmingCharacters(in: .init(charactersIn: ".")) {

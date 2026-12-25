@@ -14,7 +14,8 @@ package struct Reply {
 
 /// All spending goes through here, so the limits hold for everything together.
 package actor Purse {
-    private let month: Double, day: Double, total: Double, file: URL?
+    private var month: Double, day: Double
+    private let total: Double, file: URL?
     package private(set) var spent = 0.0
     /// Dollars per month ("2026-01") and per day ("2026-01-05").
     private var book: [String: Double] = [:]
@@ -30,6 +31,7 @@ package actor Purse {
         let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
+    package func limit(month: Double, day: Double) { (self.month, self.day) = (month, day) }
     package var thisMonth: Double { book[String(Self.today().prefix(7))] ?? 0 }
 
     package func check() throws {
@@ -51,15 +53,19 @@ package final class Claude: @unchecked Sendable {
     private let key: String, session: URLSession, pace: Double
     package let purse: Purse
 
-    package init(purse: Purse) throws {
+    /// `key`: one that isn't saved yet, to try it.
+    package init(purse: Purse, key new: String? = nil) throws {
         self.purse = purse
-        let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        p.arguments = ["find-generic-password", "-s", "understudy-anthropic", "-w"]
-        (p.standardOutput, p.standardError) = (out, FileHandle.nullDevice)
-        try p.run()
-        key = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw Failure("no API key in the Keychain (service \"understudy-anthropic\")") }
+        if let k = try new ?? ApiKey.load() { key = k } else {
+            // One that was put there by hand: security add-generic-password -s understudy-anthropic -a me -w
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+            p.arguments = ["find-generic-password", "-s", Ids.key, "-w"]
+            (p.standardOutput, p.standardError) = (out, FileHandle.nullDevice)
+            try p.run()
+            key = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !key.isEmpty else { throw Failure("there is no Anthropic API key yet. Open \(Home.name), then Settings, and paste one there") }
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 60
         c.httpMaximumConnectionsPerHost = 20
@@ -72,6 +78,16 @@ package final class Claude: @unchecked Sendable {
         let c = URLSessionConfiguration.ephemeral
         c.protocolClasses = [answers]
         session = URLSession(configuration: c)
+    }
+
+    /// Whether Anthropic takes the key. Asks for the list of models, which costs nothing. Throws when that can't be found out now.
+    package func isAccepted() async throws -> Bool {
+        var r = URLRequest(url: URL(string: "https://api.anthropic.com/v1/models?limit=1")!, timeoutInterval: 15)
+        for (k, v) in ["x-api-key": key, "anthropic-version": "2026-10-21"] { r.setValue(v, forHTTPHeaderField: k) }
+        let code = (try await session.data(for: r).1 as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 { return false }
+        guard code == 200 else { throw Failure("Anthropic can’t say right now whether it takes the key (\(code)). Try it again later") }
+        return true
     }
 
     /// Why nothing comes back for now. It passes by itself.

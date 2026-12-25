@@ -105,6 +105,18 @@ import Testing
         try FileManager.default.createSymbolicLink(at: f.appending(path: "2026-01-23 12.00.00.txt"), withDestinationURL: URL(fileURLWithPath: "/dev/zero"))
         #expect(c.page().parts[0].rows.count == 1)
     }
+    /// Saving a key clears the clipboard only while it still holds that key.
+    @Test func clipboardClearedOnlyWhenHoldingSavedKey() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let key = "sk-" + "ant-" + String(repeating: "x", count: 24)
+        pb.clearContents(); pb.setString("  \(key)\n", forType: .string)
+        Engine.clearClipboard(holding: key, on: pb)
+        #expect(pb.string(forType: .string) == nil)
+        pb.clearContents(); pb.setString("something else", forType: .string)
+        Engine.clearClipboard(holding: key, on: pb)
+        #expect(pb.string(forType: .string) == "something else")
+    }
     /// With a folder of its own, because the engine would otherwise be the user's.
     @Test(.enabled(if: Home.test != nil)) func takingEverythingBack() throws {
         let e = Engine()

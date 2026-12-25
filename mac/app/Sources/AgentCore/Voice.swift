@@ -11,11 +11,11 @@ package enum Peer {
     static func refusal(_ fd: Int32, identifier: String, testModes: Bool = false, child: pid_t? = nil, version: Int32? = nil) -> String? {
         var token = audit_token_t(), size = socklen_t(MemoryLayout<audit_token_t>.size)
         guard getsockopt(fd, 0 /* SOL_LOCAL */, 6 /* LOCAL_PEERTOKEN */, &token, &size) == 0, size == socklen_t(MemoryLayout<audit_token_t>.size) else { return "it can't be identified" }
-        guard let team = ownTeam else { return "\(Home.name) has no signature of its own to compare with" }
+        guard let wanted = Ids.requirement(identifier, team: ownTeam) else { return "\(Home.name) has no signature of its own to compare with" }
         let id = withUnsafeBytes(of: &token) { Data($0) }
         var code: SecCode?, rule: SecRequirement?, fixed: SecStaticCode?, info: CFDictionary?
         guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: id] as CFDictionary, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString("anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\"" as CFString, [], &rule) == errSecSuccess,
+              SecRequirementCreateWithString(wanted as CFString, [], &rule) == errSecSuccess,
               SecCodeCheckValidity(code, [], rule) == errSecSuccess else { return "it isn't Talk Back" }
         guard SecCodeCopyStaticCode(code, [], &fixed) == errSecSuccess, let fixed, SecCodeCopySigningInformation(fixed, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess, let d = info as? [CFString: Any],
               let flags = d[kSecCodeInfoFlags] as? UInt32, flags & 0x10000 != 0 else { return "other programs could change it" }
@@ -32,7 +32,7 @@ package enum Peer {
     /// has written something. So the permissions of its helper can't be borrowed by a program that starts that helper on its own.
     package static func isStarter(_ fd: Int32) -> Bool {
         let p = getppid()
-        return isStillStarter && refusal(fd, identifier: "dev.understudy.app", child: p, version: starterVersion) == nil && arguments(p) == 1 && !hasTestFolder(p)
+        return isStillStarter && refusal(fd, identifier: Ids.app, child: p, version: starterVersion) == nil && arguments(p) == 1 && !hasTestFolder(p)
     }
     /// Whether the process that started this one still runs the same program. macOS counts every program that a process turns into, and keeps the number that the parent had
     /// at that moment. So one that starts this helper and then turns into the real Understudy, while another half of it keeps the line, is found out.
@@ -44,7 +44,7 @@ package enum Peer {
     }
 
     /// Whether this program has a signature that stays the same from build to build.
-    package static var isSigned: Bool { ownTeam != nil }
+    package static var isSigned: Bool { ownTeam != nil || Ids.certificate != nil }
     private static let ownTeam: String? = {
         var me: SecCode?, fixed: SecStaticCode?, info: CFDictionary?
         guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &fixed) == errSecSuccess, let fixed,
@@ -145,11 +145,49 @@ package final class VoiceLine {
 
     package convenience init(desk: Desk, warm: @escaping () -> Void) {
         // A private test copy lets Talk Back's own tests in. The real one never does.
-        self.init(desk: desk, path: Home.file("voice.sock").path, warm: warm, checks: { Peer.refusal($0.line, identifier: "dev.understudy.voice", child: $0.pid) }) { Peer.refusal($0, identifier: "dev.understudy.voice", testModes: Home.test != nil) }
+        self.init(desk: desk, path: Home.file("voice.sock").path, warm: warm, checks: { Peer.refusal($0.line, identifier: Ids.voice, child: $0.pid) }) { Peer.refusal($0, identifier: Ids.voice, testModes: Home.test != nil) }
     }
     init(desk: Desk, path: String, patience: Double = 6, warm: @escaping () -> Void = {}, checks: @escaping @Sendable (Helper) -> String? = { _ in nil }, refusal: @escaping @Sendable (Int32) -> String?) { (self.desk, self.path, self.patience, self.warm, self.checks, self.refusal) = (desk, path, patience, warm, checks, refusal) }
 
     // MARK: A call
+
+    /// Starts the voice without a call, checks that both sides accept each other's signature and exchange `hello`, then closes the line.
+    /// Never sends `listen` and never opens the microphone. Returns "ok" or why it failed.
+    package func probe() async -> String {
+        if link?.isKnown == true { return "ok" }
+        let h: Helper
+        do {
+            guard let started = try start() else { return "not installed" }
+            h = started
+        } catch { return "couldn't start: \(error)" }
+        let checks = self.checks
+        return await withCheckedContinuation { done in
+            Thread.detachNewThread {
+                var limit = timeval(tv_sec: 10, tv_usec: 0)
+                setsockopt(h.line, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+                var buf = [UInt8](repeating: 0, count: 4096), data = Data()
+                while data.count < 16_384, !data.contains(10) {
+                    let n = Darwin.read(h.line, &buf, buf.count)
+                    if n < 0, errno == EINTR { continue }
+                    guard n > 0 else { break }
+                    data.append(contentsOf: buf[0..<n])
+                }
+                let result: String
+                if let end = data.firstIndex(of: 10) {
+                    if let why = checks(h) { result = "refused by app: \(why)" }
+                    else if let d = try? JSONSerialization.jsonObject(with: data[..<end]) as? [String: Any], d["do"] as? String == "hello" {
+                        let reply: [String: Any] = ["id": d["id"] ?? 1, "version": 5, "name": Home.name, "tasks": [], "can": []]
+                        if let line = try? JSONSerialization.data(withJSONObject: reply) { Wire.write(h.line, line + [10]) }
+                        result = "ok"
+                    } else { result = "unexpected message from voice" }
+                } else { result = "the voice closed the line before hello" }
+                Darwin.close(h.line)
+                for _ in 0..<20 where h.isRunning { usleep(100_000) }
+                h.kill()
+                done.resume(returning: result)
+            }
+        }
+    }
 
     /// Switches the microphone on, so this is only for the user's own press of the key or click. Nothing on the agents' connection, no task and no
     /// message from Talk Back leads here.
