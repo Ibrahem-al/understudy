@@ -166,3 +166,5 @@ SendNotifyMessage
 HWND_BROADCAST
 SYSTEM_POWER_CAPABILITIES
 IUIAutomationSelectionPattern
+CreateWindowEx
+DestroyWindow

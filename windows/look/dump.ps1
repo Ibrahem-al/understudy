@@ -6,6 +6,11 @@ $page = 'file:///' + ((Join-Path (Split-Path $Practice) 'page.html') -replace '\
 foreach ($p in 'Microsoft\Edge', 'Google\Chrome') { New-Item -Force "HKLM:\SOFTWARE\Policies\$p" | Out-Null }
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' HideFirstRunExperience 1 -Type DWord
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' BrowserSignin 0 -Type DWord
+$firefox = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox'
+New-Item -Force "$firefox\UserMessaging" | Out-Null
+foreach ($n in 'SkipTermsOfUse', 'DontCheckDefaultBrowser', 'DisableTelemetry', 'DisableProfileImport') { Set-ItemProperty $firefox $n 1 -Type DWord }
+foreach ($n in 'OverrideFirstRunPage', 'OverridePostUpdatePage') { Set-ItemProperty $firefox $n '' }
+Set-ItemProperty "$firefox\UserMessaging" SkipOnboarding 1 -Type DWord
 
 # A machine that has just been set up shows a page about privacy over everything.
 Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -26,6 +31,20 @@ Picture 'desktop'
 Start-Process $Practice; Start-Sleep 4
 Look 'practice' @('Practice')
 Get-Process Practice -ErrorAction SilentlyContinue | Stop-Process
+# A page that takes its time: the first half is there at once, and the rest after a while.
+$slow = Start-ThreadJob {
+    $l = [System.Net.HttpListener]::new(); $l.Prefixes.Add('http://localhost:8123/'); $l.Start()
+    while ($true) {
+        $c = $l.GetContext()
+        if ($c.Request.Url.AbsolutePath -ne '/slow') { $c.Response.StatusCode = 404; $c.Response.Close(); continue }
+        $c.Response.ContentType = 'text/html'; $c.Response.SendChunked = $true
+        $b = [Text.Encoding]::UTF8.GetBytes('<!DOCTYPE html><html lang="en"><title>Slow page</title><h1>First half</h1>' + (' ' * 2000))
+        $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.OutputStream.Flush()
+        Start-Sleep 9
+        $b = [Text.Encoding]::UTF8.GetBytes('<p>Second half</p></html>'); $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
+    }
+}
+$private = @{ msedge = '--inprivate'; chrome = '--incognito'; firefox = '-private-window' }
 $browsers = @{
     msedge  = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", @('--no-first-run', '--new-window'))
     chrome  = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", @('--no-first-run', '--no-default-browser-check', '--new-window'))
@@ -41,6 +60,18 @@ foreach ($n in $browsers.Keys) {
     Start-Process $exe ($page + '?confirm'); Start-Sleep 5
     Look "$n-confirm" @('--file', "$n.exe", '--page')
     Picture "$n-confirm"
+    Get-Process $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 2
+    # Two tabs, of which the second is still loading, and then no more.
+    Start-Process $exe ($first + $page); Start-Sleep 6
+    Start-Process $exe 'http://localhost:8123/slow'; Start-Sleep 3
+    Look "$n-slow" @('--file', "$n.exe", '--page')
+    Picture "$n-slow"
+    Start-Sleep 9
+    Look "$n-done" @('--file', "$n.exe", '--page')
+    Start-Process $exe @($private[$n], $page); Start-Sleep 7
+    Look "$n-private" @('--file', "$n.exe", '--page')
+    Picture "$n-private"
     Get-Process $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep 2
 }

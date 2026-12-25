@@ -45,11 +45,12 @@ internal sealed class Practice : IAsyncDisposable
     public async Task<string> Said() => (await Real.Look()).SelectMany(n => n.All()).FirstOrDefault(n => n.Id == "said")?.Name ?? "";
     public async Task<bool> Says(string what, double limit = 5) { for (var end = Awake.Now + limit; Awake.Now < end; await Task.Delay(40)) if ((await Said()).EndsWith(": " + what, StringComparison.Ordinal)) return true; return false; }
     /// <summary>The number of the control with this name, as the model would find it.</summary>
-    public async Task<int> Id(string name, string? role = null)
+    public async Task<int> Id(string name, string role = "[a-z ]+")
     {
-        var text = await Text();
-        var line = text.Split('\n').FirstOrDefault(l => l.Contains(name) && l.Contains('[') && (role == null || l.Contains(role))) ?? throw new Failure($"no {role} {name} in\n{text}");
-        return int.Parse(Rx.Make(@"\[(\d+)\]").Match(line[..(line.IndexOf(name, StringComparison.Ordinal) + name.Length)] is var before && before.Contains('[') ? before : line).Groups[1].Value);
+        var (text, n) = (await Text(), System.Text.RegularExpressions.Regex.Escape(name));
+        var m = Rx.Make($@"\[(\d+) {role} ""{n}").Match(text);
+        if (!m.Success) m = Rx.Make($@"\[(\d+) row\][^\n]*{n}\b").Match(text);
+        return m.Success ? int.Parse(m.Groups[1].Value) : throw new Failure($"no {role} {name} in\n{text}");
     }
     public async Task<string?> Do(params object[] act)
     {

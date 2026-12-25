@@ -32,7 +32,8 @@ public static class Door
     {
         using var me = WindowsIdentity.GetCurrent();
         var s = new PipeSecurity();
-        s.SetOwner(me.User!);
+        // The one that Windows names as the owner of everything this program makes, and that the other side looks for.
+        s.SetOwner(me.Owner!);
         s.SetAccessRuleProtection(true, false);
         s.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         s.AddAccessRule(new(me.User!, PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));

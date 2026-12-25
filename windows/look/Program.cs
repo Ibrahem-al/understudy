@@ -1,11 +1,14 @@
 using System.Text;
 using Understudy;
 using Understudy.Windows;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.UI.Accessibility;
 
 // look                      the windows on the screen, the top one first
 // look "part of a title"    everything in the first window with that title
 // look --file x.exe         everything in all windows of that program
-// ... --page                a page is told from a window by where its address is
+// ... --page                a page is told from a window by where its address is, and what the browser says of its state comes along
 // look --apps               the programs in the Start menu, and what the rules say about each
 Console.OutputEncoding = new UTF8Encoding(false);
 static string line(Node n) => string.Join(' ', new[]
@@ -38,4 +41,15 @@ foreach (var h in some)
     await Eyes.Shared.Do(() => Eyes.Shared.Whole(h));
     await Task.Delay(1500);
     print(await Eyes.Shared.Do(() => Eyes.Node(Eyes.Shared.Whole(h), isPage)), 0);
+    if (!isPage) continue;
+    // The page has a window of its own in some browsers.
+    List<HWND> inner = [];
+    PInvoke.EnumChildWindows(h, (c, _) => { inner.Add(c); return true; }, 0);
+    foreach (var c in inner)
+    {
+        var n = await Eyes.Shared.Do(() => { try { return Eyes.Node(Eyes.Shared.Few(c), true); } catch (Eyes.Gone) { return null; } });
+        Console.WriteLine($"--- {Win.N(c):X} {Win.Class(c)} {(PInvoke.IsWindowVisible(c) ? "" : "hidden ")}{Win.Frame(c)} {(n == null ? "" : line(n))}");
+    }
+    foreach (var n in (await Eyes.Shared.Do(() => Eyes.Node(Eyes.Shared.Whole(h), true))).All().Where(n => n.Type is Node.Document or Node.Tab || n.Class is "ReloadButton" || n.Id is "reload-button" or "stop-button" or "tabbrowser-tabs"))
+        Console.WriteLine($"+++ {line(n)}\n    " + await Eyes.Shared.Do(() => string.Join(" | ", new[] { UIA_PROPERTY_ID.UIA_AriaPropertiesPropertyId, UIA_PROPERTY_ID.UIA_LegacyIAccessibleStatePropertyId, UIA_PROPERTY_ID.UIA_ItemStatusPropertyId, UIA_PROPERTY_ID.UIA_FullDescriptionPropertyId, UIA_PROPERTY_ID.UIA_FrameworkIdPropertyId, UIA_PROPERTY_ID.UIA_ProviderDescriptionPropertyId }.Select(p => { try { return $"{((IUIAutomationElement)n.Handle!).GetCurrentPropertyValue(p)}"; } catch (System.Runtime.InteropServices.COMException e) { return $"0x{e.HResult:X}"; } }))));
 }

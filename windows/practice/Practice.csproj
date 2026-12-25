@@ -6,7 +6,8 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Practice</AssemblyName>
     <RootNamespace>Practice</RootNamespace>
-    <AssemblyTitle>Understudy Practice</AssemblyTitle>
+    <AssemblyTitle>Practice</AssemblyTitle>
+    <Product>Practice</Product>
     <ApplicationManifest>../app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
