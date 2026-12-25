@@ -115,8 +115,9 @@ public class PracticeTests : Real
         {
             Expect(await Win.ComeForward(main));
             Expect(await p.Do("do", "click", "id", name) is null);
-            var intoFirst = p.Real.Type(string.Concat(Enumerable.Repeat("b ", 1500)));
-            Expect(await Until(async () => { try { return (await p.Said()).Contains("name is b"); } catch (Busy) { return false; } }), p.Why());
+            var intoFirst = p.Real.Type(string.Concat(Enumerable.Repeat("b ", 8000)));
+            Expect(await Until(async () => { try { return (await p.Real.Focused())?.Value?.Contains("b") == true; } catch (Busy) { return false; } }), p.Why());
+            Expect(!intoFirst.IsCompleted, "typing finished before the second window came forward");
             Expect(await Win.ComeForward(second));
             try { await intoFirst; Fail("typing did not stop when another window of the same app came forward"); }
             catch (Failure e) { Expect(e.Message.Contains("another window came to the front"), e.Message); }
