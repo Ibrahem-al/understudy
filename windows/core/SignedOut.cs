@@ -1,7 +1,7 @@
 namespace Understudy;
 
-/// <summary>What a page in the user's own browser is. <c>Unclear</c> stands for everything where somebody may be signed in all the same.</summary>
-public enum PageKind { SignIn, SignedOut, SignedIn, Unclear }
+/// <summary>What a page in the user's own browser is. <c>Check</c> asks whether somebody is a human. <c>Unclear</c> stands for everything where somebody may be signed in all the same.</summary>
+public enum PageKind { SignIn, SignedOut, SignedIn, Check, Unclear }
 
 /// <summary>How to tell that a login has ended. When in doubt it says so: the user is asked once too often, instead of a model working on a sign-in page.</summary>
 public static class SignedOut

@@ -10,7 +10,7 @@ public static class Meant
     /// <summary>Without what they don't want: "don't look at my mail" is no yes to it.</summary>
     private static string Wanted(string line) => Rx.Replace(Plain(line), against, " ");
     /// <summary>"Don't forget to look in my mail" is no "no".</summary>
-    private static string Plain(string line) => Rx.Replace(Words.Clean(line).Replace('’', '\''), @"(n't|\b(dont|do not|not|never)) forget (to |about )?", " ");
+    private static string Plain(string line) => Rx.Replace(Rx.Replace(Words.Clean(line).Replace('’', '\''), @"\bnever-?mind\b", "never mind"), @"(n't|\b(dont|do not|not|never)) forget (to |about )?", " ");
     private const string no = @"(?:n't|\b(?:dont|do not|not|never|without|except|besides|ignore|skip|forget|leave out|stay out|keep out|stay away|keep away|nvm+(?= [\p{L}\p{N}])))\b";
     /// <summary>How far a "no" goes: to the end of the sentence, or to ", just …".</summary>
     private const string rest = @"(?:(?!, ?(?:just|only|but|instead)\b)[^.;!?])*";
@@ -69,12 +69,12 @@ public static class Meant
         ["homedepot.com"] = ["home depot"], ["google.com"] = ["google"], ["apple.com"] = ["apple"], ["microsoft.com"] = ["microsoft"], ["openai.com"] = ["openai"], ["chatgpt.com"] = ["chatgpt"], ["claude.ai"] = ["claude"], ["anthropic.com"] = ["anthropic"],
         ["twitch.tv"] = ["twitch"], ["notion.so"] = ["notion"], ["zoom.us"] = ["zoom"], ["linear.app"] = ["linear"], ["figma.com"] = ["figma"], ["huggingface.co"] = ["hugging face"], ["wikipedia.org"] = ["wikipedia"], ["nytimes.com"] = ["new york times", "ny times"],
         ["washingtonpost.com"] = ["washington post"], ["spotify.com"] = ["spotify"], ["soundcloud.com"] = ["soundcloud"], ["primevideo.com"] = ["prime video"], ["disneyplus.com"] = ["disney plus", "disney"], ["max.com"] = ["hbo max"], ["target.com"] = ["target"], ["docs.google.com/forms"] = ["google form"],
-        ["sites.google.com"] = ["google site"], ["script.google.com"] = ["apps script"], ["forms.office.com"] = ["microsoft form", "office form"], ["forms.cloud.microsoft"] = ["microsoft form", "office form"],
+        ["sites.google.com"] = ["google site"], ["script.google.com"] = ["apps script"], ["forms.office.com"] = ["microsoft form", "office form"], ["forms.cloud.microsoft"] = ["microsoft form", "office form"], ["forms.microsoft.com"] = ["microsoft form", "office form"], ["customervoice.microsoft.com"] = ["microsoft form", "customer voice"],
     };
     /// <summary>Where anybody can put a page of their own under Google's or Microsoft's name, and gets what is entered there. So it isn't the site that has the user's mail. Null elsewhere.</summary>
     public static string? Published(Uri u) => Links.Host(u) switch
     {
-        var h and ("script.google.com" or "script.googleusercontent.com" or "sites.google.com" or "forms.office.com" or "forms.cloud.microsoft") => h,
+        var h and ("script.google.com" or "script.googleusercontent.com" or "sites.google.com" or "forms.office.com" or "forms.cloud.microsoft" or "forms.microsoft.com" or "customervoice.microsoft.com") => h,
         "docs.google.com" when Has(Links.PlainPath(u) + "/", "^/(a/[^/]+/)?forms/") => "docs.google.com/forms",
         _ => null,
     };
@@ -117,7 +117,7 @@ public static class Meant
 
     /// <summary>Whether they have asked for this app, by its name or by what it is there for.</summary>
     public static bool App(string title, string wish) => IsNamed(wish, w =>
-        Named.App(title, w) || uses.TryGetValue(Rx.Replace(title.ToLowerInvariant(), "^(google|microsoft|adobe|apple|windows) ", ""), out var u) && Has(w, $@"\b({u})\b"));
+        Named.App(title, w) || Named.Names(title).Append(Rx.Replace(title, "^Windows ", "")).Any(n => uses.TryGetValue(n.ToLowerInvariant(), out var u) && Has(w, $@"\b({u})\b")));
     private static readonly Dictionary<string, string> uses = new()
     {
         ["notes"] = "notes?|write (it |this |that )?down|jot", ["calendar"] = "calendar|appointments?|events?|meetings?|schedule", ["music"] = "songs?|music|playlists?|albums?", ["photos"] = "photos?|pictures?", ["maps"] = "maps?|directions|route",

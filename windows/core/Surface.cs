@@ -80,7 +80,9 @@ public readonly record struct Box(double X, double Y, double Width, double Heigh
     public bool IsEmpty => Width <= 0 || Height <= 0;
 }
 public readonly record struct Item(int Id, Box Rect, bool Named);
-public sealed record View(List<string> Lines, List<Item> Items) { public View() : this([], []) { } public string Text => string.Join('\n', Lines); }
+public sealed record View(List<string> Lines, List<Item> Items) { public View() : this([], []) { } public string Text => string.Join('\n', Lines);
+    /// <summary>How much there is to read, besides the address.</summary>
+    public int Letters => Lines.Skip(1).Sum(l => l.Length); }
 
 /// <summary>What became of the field that had the keyboard: there was none to leave, it was left, or that brought up a question of the page.</summary>
 public enum Left { Nothing, Field, Question }

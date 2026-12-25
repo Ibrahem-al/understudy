@@ -4,6 +4,8 @@ namespace Understudy;
 public static class Links
 {
     public static Uri? Parse(string? s) => s != null && Uri.TryCreate(s, UriKind.Absolute, out var u) ? u : null;
+    /// <summary>A page that may be opened for the user without another look: an ordinary secure address on the web that no rule is against.</summary>
+    public static Uri? Shown(string? s) => Parse(s) is { Scheme: "https", UserInfo: "" } u && Host(u) is var h && h.Contains('.') && !h.Contains('%') && Rules.Site(u, true) == null ? u : null;
     /// <summary>In small letters, with foreign letters as the network writes them, and without the dot some put at the end.</summary>
     public static string Host(Uri u)
     {

@@ -47,6 +47,14 @@ public static partial class Rules
     private static readonly string[] chatting = [.. Understudy.Words.Set("slack.com discord.com teams.microsoft.com teams.live.com instagram.com facebook.com x.com twitter.com linkedin.com snapchat.com signal.org proton.me")];
     private static readonly string[] openInfo = ["docs.stripe.com", "newsroom.paypal-corp.com", "exchange.adobe.com"];
 
+    /// <summary>A page of those that somebody only passes through to sign in elsewhere, such as login.gov. That is up to the user, and nothing is read there.</summary>
+    public static bool IsSignInOnTheWay(Uri u)
+    {
+        var h = Links.Host(u);
+        // The front page of login.gov is only called like a place to sign in.
+        return u.Scheme == "https" && h is not ("login.gov" or "www.login.gov") && (h is "secure.login.gov" or "api.id.me" || secrets.Any(s => h == s || h.EndsWith("." + s)) && SignedOut.LooksLikeSignIn(u, true));
+    }
+
     /// <summary>Whether a login for this site also opens the user's mail or messages somewhere on it: "google.com" does, because of Gmail.</summary>
     public static bool HoldsMessages(string site) => !openInfo.Contains(site) && Has(site, mailHosts) || personal.Concat(chatting).Concat(chatHosts).Any(h => h == site || h.EndsWith("." + site) || site.EndsWith("." + h));
 
@@ -141,11 +149,12 @@ public static partial class Rules
     /// PC, and windows that show another device with all that is open there.</summary>
     public static string? TheirApp(string app)
     {
-        if (App(app, true) is { } no) return no;
         var known = Names(app);
         var title = Apps.Find(app)?.Title ?? Title(app);
-        if (IsMoney(app)) return $"{title} is a banking or payment app, and those are off limits";
+        // First, because some of these open web addresses as well, and would be called a browser.
         if (known.Any(n => Has(n, commanding))) return $"{title} can give commands to the whole PC, so it is off limits";
+        if (App(app, true) is { } no) return no;
+        if (IsMoney(app)) return $"{title} is a banking or payment app, and those are off limits";
         if (known.Any(n => Has(n, guarding))) return $"{title} is for passwords or security, or controls other computers, so it is off limits";
         if (known.Any(n => Has(n, @"\b(terminal|command prompt|powershell|console host|registry|management console)\b")) || known.Overlaps(["disk cleanup", "bitlocker", "manage bitlocker", "windows defender firewall with advanced security", "windows sandbox", "hyper-v manager", "backup and restore (windows 7)", "file history", "system restore", "rstrui", "microsoft store", "winstore.app"])) return $"{title} can change passwords, security or the whole PC, so it is off limits";
         if (known.Any(n => Has(n, @"^(phone link|link to windows|phoneexperiencehost|your phone|remote desktop( connection)?|mstsc|windows app|virtual machine connection|vmconnect|quick assist|quickassist|vmware|virtualbox|oracle (vm )?virtualbox)( |$)"))) return $"{title} shows another device, with everything that is open there, so it is off limits";

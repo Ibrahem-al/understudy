@@ -16,3 +16,19 @@ public interface IApps
     bool IsFile(string path);
 }
 internal sealed class NoApps : IApps { public AppFacts? Find(string name) => null; public bool IsFile(string path) => false; }
+
+/// <summary>The programs on this PC by the names people use, because the file may be called something else: "Word" is WINWORD.EXE. Only a name that fits a single program counts.</summary>
+public sealed class AppList(IEnumerable<AppFacts> all)
+{
+    private readonly (AppFacts App, HashSet<string> Titles, HashSet<string> Others)[] apps = [.. all.GroupBy(a => a.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).Select(a => (a, Known(Named.Names(a.Title)), Known(a.Names.SelectMany(Named.Names))))];
+    private static string Bare(string s) => string.Concat(Letters.Runs(Letters.WithoutAccents(s.ToLowerInvariant())));
+    private static HashSet<string> Known(IEnumerable<string> names) => [.. names.Select(Bare).Where(n => n != "")];
+    public AppFacts? Find(string name)
+    {
+        var n = Bare(Rules.Title(name));
+        if (n.Length < 2) return null;
+        AppFacts? only(Func<(AppFacts App, HashSet<string> Titles, HashSet<string> Others), bool> fits) => apps.Where(fits).Take(2).ToArray() is [var one] ? one.App : null;
+        // "Paint" is Paint also where there is a Paint 3D, and the whole name goes before a part of it.
+        return only(a => Bare(a.App.Title) == n) ?? only(a => a.Titles.Contains(n)) ?? only(a => a.Titles.Contains(n) || a.Others.Contains(n));
+    }
+}
