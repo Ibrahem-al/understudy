@@ -40,6 +40,12 @@ public class PracticeTests : Real
         var rGeo = await sess.Do([new("set", "Georgia", action)]);
         Expect(!rGeo.Failed, rGeo.Text);
         Expect(await p.Says("action text Georgia"), p.Why());
+        // Typing with an editable dropdown's id needs harmless outside a dialog, and works when its inner edit has focus.
+        var rTypeNo = await sess.Do([new("type", "notes", action)]);
+        Expect(rTypeNo.Failed && rTypeNo.Text.Contains("NOT DONE"), rTypeNo.Text);
+        var rTypeYes = await sess.Do([new("type", "notes", action, true)]);
+        Expect(!rTypeYes.Failed, rTypeYes.Text);
+        Expect(await Until(async () => (await p.Said()).Contains("notes")), p.Why());
         Expect(await p.Real.Open((await p.Real.Look()).SelectMany(n => n.All()).First(n => n.Name == "Action" && n.Type == Node.ComboBox), true));
         var rOpen = await sess.Do([new("set", "Delete everything", action, true)]);
         Expect(rOpen.Failed && rOpen.Text.Contains("NOT DONE"), rOpen.Text);

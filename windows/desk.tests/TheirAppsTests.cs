@@ -55,10 +55,8 @@ public class TheirAppsTests : Real
                     fileMatch = Rx.Make(@"\[(\d+) select ""File name:"" = ""[^""]*"" \(takes any text\)\]").Match(dialogText);
                 }
                 var fileId = int.Parse(fileMatch.Groups[1].Value);
-                r = await s.Do([new("type", "notes", fileId)]);
-                Expect(r.Failed && r.Text.Contains("NOT DONE"), r.Text);
                 r = await s.Do([new("type", "notes", fileId, true)]);
-                Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("notes")), $"{r.Text}\n{(await app.Read()).Text}");
+                Expect(r.Failed && r.Text.Contains("NOT DONE"), r.Text);
                 var shown = Rx.Make(@"row ""(already-here(?:\.txt)?)").Match(dialogText) is { Success: true } m ? m.Groups[1].Value : "already-here.txt";
                 r = await s.Do([new("set", shown, fileId)]);
                 Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains($"select \"File name:\" = \"{shown}\" (takes any text)")), $"{shown} | {r.Text}\n{(await app.Read()).Text}");
