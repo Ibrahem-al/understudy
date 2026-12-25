@@ -4,10 +4,11 @@
 
 Press a key and say "play the newest NASA video", "close all my tabs" or "look up what the museum costs and when it opens". Understudy does it in your own browser and apps, in front of you, or out of sight if you ask for that. Claude Code, Codex and other agents can put work in the same line, for the few things they can't do in the background. They reach you through a small pill at the top of the screen only when they need you: a login, a risky step, or your real cursor.
 
-> **Status: early.** This is the first public version, and it changes daily. Expect rough edges.
+> **Status: early.** This is the first public version, and it changes daily. **The one-command setup and the Windows version are being built right now**, so some links below don't lead anywhere yet. Watch the repo if you want to know when it's ready to install.
 >
 > | | Mac (Apple silicon, macOS 27) | Windows 11 |
 > |---|---|---|
+> | Setup for anybody | being built | being built |
 > | Tasks you type | works | being built, see [windows/](windows/) |
 > | Talking with it | works | planned |
 > | Agents' work in line (MCP) | works | being built |
