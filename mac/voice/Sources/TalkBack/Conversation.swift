@@ -456,13 +456,20 @@ actor Conversation {
         guard QuickWords.wish(goal) == nil, let d = SoundsAlike.doubt(goal, recent: requests) else { return nil }
         return refused.contains { $0.heard.lowercased() == d.heard.lowercased() } || confirmed.contains(d) && d.fits(goal, requests) ? nil : d
     }
+    /// With the names in it that they have confirmed before, where it is about the same thing. `name`: the one that was put right.
+    private func putRight(_ o: Brain.Errand) -> (order: Brain.Errand, name: String?) {
+        guard case .start(let goal, _, _, _, _, _, _) = o else { return (o, nil) }
+        var order = o, name: String?
+        for c in confirmed where c.fits(goal, requests) { let new = Self.edited(order, c.corrected); if new != order { order = new; name = c.name } }
+        return (order, name)
+    }
     /// A name in one of these tasks may have been misheard. What they have confirmed before is put right without asking where it is about the same thing, and it says so.
     /// `held`: those that wait for their answer. The others needn't.
     private func aboutNames(_ orders: inout [Brain.Errand]) -> (put: String?, doubt: SoundsAlike?, held: Set<Int>) {
         var put: String?, found: SoundsAlike?, held: Set<Int> = []; let heard = reply?.words ?? ""
         for i in orders.indices {
             guard case .start(let goal, _, _, _, _, _, _) = orders[i] else { continue }
-            for c in confirmed where c.fits(goal, requests) { let new = Self.edited(orders[i], c.corrected); if new != orders[i] { orders[i] = new; put = c.name } }
+            let right = putRight(orders[i]); orders[i] = right.order; put = right.name ?? put
             // Claude knows the conversation and may have put it right by itself. They should hear that too.
             for c in confirmed where c.corrected(heard) != heard && c.corrected(goal) == goal && SpokenText.words(goal).contains(c.name.lowercased()) { put = c.name }
             if case .start(let now, _, _, _, _, _, _) = orders[i], let d = doubt(now) { found = found ?? d; held.insert(i) }
@@ -704,9 +711,9 @@ actor Conversation {
         guard case .start(let goal, _, nil, false, false, nil, false) = o, errands.full, errands.front, !who.several, reply?.name == nil, reply?.asksForName == false else { return false }
         return doubt(goal) == nil
     }
-    /// While it isn't certain yet that they are done, Understudy can already get ready for what it will probably be.
+    /// While it isn't certain yet that they are done, Understudy can already get ready for what it will probably be. It has to be the same text as in the task, letter for letter.
     private func getReady(_ o: Brain.Errand) {
-        guard let desk, errands.can.contains(.maybe), let r = reply, r.committed == nil, r.maybe == nil, r.orders.isEmpty, maybes < 3, goesAhead(o), case .start(let goal, _, _, _, _, _, _) = o else { return }
+        guard let desk, errands.can.contains(.maybe), let r = reply, r.committed == nil, r.maybe == nil, r.orders.isEmpty, maybes < 3, goesAhead(o), case .start(let goal, _, _, _, _, _, _) = putRight(o).order else { return }
         reply!.maybe = goal; maybes += 1; clock("GETS READY"); Task { _ = try? await desk.ask(.maybe(goal)) }
     }
 

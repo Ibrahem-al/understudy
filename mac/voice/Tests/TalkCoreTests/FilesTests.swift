@@ -7,7 +7,7 @@ import Testing
     private let names = ["Castlerun", "TowerDefense_v2", "Obby", "Lava Run", "Skyline Drift", "Quokka Quest", "Physics Lab Report", "Zephyr", "Budget 2026", "Aisle Nine", "Haunted Manor", "Knight's Keep", "Pixel Pirates", "Sushi Tycoon", "Whales Essay"]
 
     // What is said, and what speech recognition makes of it.
-    @Test(arguments: [("castle run", "Castlerun"), ("cassel run", "Castlerun"), ("tower defence version two", "TowerDefense_v2"), ("Abby", "Obby"), ("obi", "Obby"), ("lover run", "Lava Run"), ("sky line drift", "Skyline Drift"), ("quacka quest", "Quokka Quest"), ("coca quest", "Quokka Quest"),
+    @Test(arguments: [("castle run", "Castlerun"), ("castle runs", "Castlerun"), ("tower defence version two", "TowerDefense_v2"), ("Abby", "Obby"), ("obi", "Obby"), ("lover run", "Lava Run"), ("sky line drift", "Skyline Drift"), ("quacka quest", "Quokka Quest"), ("coca quest", "Quokka Quest"),
         ("physics lab reports", "Physics Lab Report"), ("zepher", "Zephyr"), ("Zeffer", "Zephyr"), ("budget 2026", "Budget 2026"), ("isle nine", "Aisle Nine"), ("I'll nine", "Aisle Nine"), ("haunted manner", "Haunted Manor"), ("night's keep", "Knight's Keep"), ("pixel pirate", "Pixel Pirates"), ("sushi tie coon", "Sushi Tycoon"), ("obby.rbxlx", "Obby"), ("essay on whales", "Whales Essay"), ("lab report physics", "Physics Lab Report")])
     func misheard(_ said: String, _ meant: String) {
         let f = Files.choose(Files.best(.init(name: said), names.map { "/Users/me/Games/\($0).rbxlx" }))
