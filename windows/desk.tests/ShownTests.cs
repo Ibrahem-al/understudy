@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using Understudy.Shown;
 using Understudy.Windows;
 using Windows.Win32;
+using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Understudy.Tests;
@@ -140,9 +141,13 @@ public class ShownTests : Real
             // The same through another program's eyes.
             var h = Win.H(new WindowInteropHelper(p).Handle);
             var there = await Eyes.Shared.Do(() => Eyes.Node(Eyes.Shared.Whole(h), false));
-            bool? can(string name) => there.All().FirstOrDefault(n => n.Type == Node.Button && n.Name == name)?.Can.HasFlag(Can.Press);
-            var (canYes, canNo) = (can("Allow"), can("Don’t allow"));
-            Expect(canYes == false && canNo == true, $"{canYes} {canNo}");
+            IUIAutomationElement its(string name) => (IUIAutomationElement)there.All().First(n => n.Type == Node.Button && n.Name == name).Handle!;
+            var (canYes, canNo) = await Eyes.Shared.Do(() => (Understudy.Windows.Reach.Has<IUIAutomationInvokePattern>(its("Allow"), UIA_PATTERN_ID.UIA_InvokePatternId) != null, Understudy.Windows.Reach.Has<IUIAutomationInvokePattern>(its("Don’t allow"), UIA_PATTERN_ID.UIA_InvokePatternId) != null));
+            Expect(!canYes && canNo, $"{canYes} {canNo}");
+            // The older way says of every button that it can be pressed. With this one nothing comes of it.
+            await Eyes.Shared.Do(() => { try { Understudy.Windows.Reach.Has<IUIAutomationLegacyIAccessiblePattern>(its("Allow"), UIA_PATTERN_ID.UIA_LegacyIAccessiblePatternId)?.DoDefaultAction(); } catch (Exception e) when (e is COMException or InvalidOperationException or NotImplementedException) { } });
+            await Task.Delay(300);
+            Expect(pressed.Count == 0, "the older way for screen readers said yes");
             // A message that somebody only puts into our line has no source.
             var at = yes.TranslatePoint(new(yes.ActualWidth / 2, yes.ActualHeight / 2), p);
             var l = (nint)((int)(at.Y * Scale(p)) << 16 | (int)(at.X * Scale(p)));

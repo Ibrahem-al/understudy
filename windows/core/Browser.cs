@@ -476,7 +476,8 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (was == on) return null;
             if (role == "radio" && !on) return $"[{i}] is only turned off by choosing another one";
             if (!await page.Press(n) && !await page.Select(n)) return $"[{i}] can't be changed; click it";
-            for (var k = 0; k < 10; k++) { await Look(); if (reading.Same(n) is { } now && (now.IsOn ?? now.IsSelected) == on) return null; await Task.Delay(40); }
+            // Pressed a second time it would be as before, so a slow browser gets the time it takes.
+            for (var end = Awake.Now + 6; Awake.Now < end; await Task.Delay(40)) { await Look(); if (reading.Same(n) is { } now && (now.IsOn ?? now.IsSelected) == on) return null; }
             return reading.Same(n) == null ? null : $"[{i}] did not change";
         }
         if (role == "select")
@@ -534,7 +535,7 @@ public sealed class BrowserSurface : ISurface, IBefore
         {
             await Look();
             if (reading.Same(n) is not { } now || Same(now.Value, text)) return null;
-            if (Awake.Now - began > (Same(now.Value, stood) ? 2 : 0.35)) break;
+            if (Awake.Now - began > (Same(now.Value, stood) ? 6 : 0.35)) break;
         }
         return $"[{i}] now shows \"{(reading.Same(n)?.Value ?? "").Cut(200)}\"";
     }

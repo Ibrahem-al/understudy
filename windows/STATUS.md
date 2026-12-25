@@ -39,7 +39,7 @@ What Windows made different from the Mac:
 - On a slow machine Firefox, just started, shows screen readers what has changed only many seconds later.
 - Firefox calls everything pressable that lies in something pressable, and doesn't say what a list offers, open or closed. The model has to vouch for a choice there.
 - Edge and Chrome tell screen readers nothing of a form without a name, and none of the three says much of a plain box. So on a page any button near the field that needs a yes counts for Return, and a password near it makes Return a way to sign in.
-- The text of the Notepad of Windows 11 asks only later which character came, and gets the last one for all of them. There, letters are typed with their keys, and other characters one after the other.
+- The text of the Notepad of Windows 11 asks only later which character came, and gets the last one for all of them. There, letters are typed with their keys, and other characters one after the other. Return and shortcuts would overtake them, so they wait until the text has come.
 - In the Notepad and the File Explorer of Windows 11, several empty panes say that they have the keyboard. Windows is asked which one really has it, and only that one counts.
 - Windows doesn't say which button Return presses in a window. So any button around the field that needs a yes counts, and the question says that Return may press it. That asks more often than on the Mac, for example when "Delete" stands beside "Add".
 - A window's place has an edge that one doesn't see. Places are counted from the edge that one does see, as in the picture.

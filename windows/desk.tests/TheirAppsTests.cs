@@ -27,14 +27,19 @@ public class TheirAppsTests : Real
         {
             Expect(await Until(async () => (await app.Read()).Text.Contains("field \"Text"), 15), (await app.Read()).Text);
             Expect(await Until(async () => await Keyboard(real) is { Name: var name } && name.StartsWith("Text", StringComparison.Ordinal)), $"{(await Keyboard(real))?.Name}");
+            Shots.Note($"the cursor in Notepad: {await Eyes.Shared.Do(() => Eyes.Shared.Focused() is { } e ? $"{Eyes.Text(e, global::Windows.Win32.UI.Accessibility.UIA_PROPERTY_ID.UIA_ClassNamePropertyId)} {Send.Cursor(Win.H(Eyes.Number(e, global::Windows.Win32.UI.Accessibility.UIA_PROPERTY_ID.UIA_NativeWindowHandlePropertyId)))}" : "nowhere")}");
             var r = await s.Do([new("type", "hello there\nand on")]);
             Expect(!r.Failed && (await app.Read()).Text is var t && t.Contains("hello there") && t.Contains("and on"), $"{r.Text}\n{(await app.Read()).Text}");
+            // Signs that are on no key, and a shortcut right after them.
+            r = await s.Do([new("type", " Grüße, 你好 😀 (1 + 1)"), new("key", "return"), new("type", "Zoë"), new("key", "backspace")]);
+            Expect(!r.Failed && await Until(async () => (await Keyboard(real))?.Value?.ReplaceLineEndings("\n").Replace('\r', '\n').TrimEnd('\n') == "hello there\nand on Grüße, 你好 😀 (1 + 1)\nZo"), $"{r.Text}\n{(await Keyboard(real))?.Value}");
             // Saving asks where to, and goes no further.
             r = await s.Do([new("key", "ctrl+s")]);
             Expect(!r.Failed && await Until(async () => (await app.Read()).Text.Contains("File name"), 15), $"{r.Text}\n{(await app.Read()).Text}");
             await Keep(app, "notepad-saves");
             var save = await app.About(new("key", "return"));
-            Expect(save is { IsInDialog: true } && save.Submits?.Contains("Save") == true, $"{save}");
+            // None of the buttons in there needs a yes, and those of its scroll bars aren't among them.
+            Expect(save is { IsInDialog: true, Name: "File name:", Submits: { } button } && Rules.Press(button, "button") == Verdict.Fine && !button.Contains("Page") && !button.Contains("amount"), $"{save}");
             r = await s.Do([new("key", "escape")]);
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("File name")), $"{r.Text}\n{(await app.Read()).Text}");
             // Nothing of it stays, also not for the next start.

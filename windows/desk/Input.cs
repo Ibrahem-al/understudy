@@ -119,7 +119,8 @@ internal static class Send
         finally { Do([.. up]); }
     }
     /// <summary>Types the characters themselves, whatever the keyboard has on its keys. <paramref name="check"/> is asked again and again.</summary>
-    /// <param name="late">A field that asks only later which character it was, and then gets the last one for each of them. What is on the keyboard is typed with its key there, and after everything else it is waited until it has come.</param>
+    /// <param name="late">A field that takes in characters later than Return and other keys, and asks only then which ones they were, so that it gets the last one for each of them. What is on the keyboard is typed with its key there, and for all of it
+    /// is waited until it has come.</param>
     public static async Task Type(string text, Action<int> check, HWND late = default)
     {
         var layout = Layout;
@@ -138,7 +139,7 @@ internal static class Send
             await Task.Delay(8);
         }
     }
-    /// <summary>The text of the Notepad of Windows 11 is such a field: "hello there" that is sent at once becomes "hello eeeee" when the PC is slow.</summary>
+    /// <summary>The text of the Notepad of Windows 11 is such a field: when the PC is slow, "hello there" that is sent at once becomes "hello eeeee", and a new line after it comes in the middle.</summary>
     internal static bool IsLate(string type) => type.StartsWith("RichEditD2D", StringComparison.Ordinal);
     private static async Task OneByOne(string text, Action<int> check, HWND field, HKL layout)
     {
@@ -147,16 +148,20 @@ internal static class Send
         int began = 0, first = Cursor(field);
         async Task arrived(int typed)
         {
-            if (first < 0) { await Task.Delay(60); return; }
-            for (var end = Awake.Now + 0.4; Awake.Now < end; await Task.Delay(4)) if (Cursor(field) == first + typed - began) return;
+            // A long text doesn't say where one is in it.
+            if (first < 0) { await Task.Delay(100); return; }
+            int at = Cursor(field), wanted = first + typed - began;
+            for (var (end, moved) = (Awake.Now + 5, Awake.Now); at != wanted && Awake.Now < end && Awake.Now - moved < 0.6; await Task.Delay(4)) if (Cursor(field) is var now && now != at) (at, moved) = (now, Awake.Now);
             // It makes something else of what is typed, so it is counted from here.
-            (began, first) = (typed, Cursor(field));
+            if (at != wanted) (began, first) = (typed, at);
         }
         for (var i = 0; i < text.Length;)
         {
             check(i);
             List<INPUT> some = [];
-            for (var n = 0; n < 12 && i < text.Length && Keyed(text[i], hasKeys, layout) is { } k; n++, i++) some.AddRange(k);
+            // A new line would overtake what is still on its way.
+            if (text[i] is '\n' or '\t') { await arrived(i); check(i); Do(Keyed(text[i++], hasKeys, layout)); continue; }
+            for (var n = 0; n < 12 && i < text.Length && text[i] is not ('\n' or '\t') && Keyed(text[i], hasKeys, layout) is { } k; n++, i++) some.AddRange(k);
             if (some.Count > 0) { Do([.. some]); await Task.Delay(8); continue; }
             await arrived(i);
             check(i);
@@ -165,6 +170,8 @@ internal static class Send
             i += isPair ? 2 : 1;
             await arrived(i);
         }
+        // And so would the next key.
+        await arrived(text.Length);
     }
     /// <summary>The key for a character, or null when it isn't sure that it writes just that.</summary>
     private static INPUT[]? Keyed(char c, bool hasKeys, HKL layout)
@@ -182,7 +189,7 @@ internal static class Send
         catch (System.Globalization.CultureNotFoundException) { return false; }
     }
     /// <summary>Where the next character goes in a field, or -1 when it doesn't say.</summary>
-    private static unsafe int Cursor(HWND field) { nuint at; return PInvoke.SendMessageTimeout(field, PInvoke.EM_GETSEL, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 200, &at) != 0 && (uint)at != uint.MaxValue ? (int)((uint)at & 0xFFFF) : -1; }
+    internal static unsafe int Cursor(HWND field) { nuint at; return PInvoke.SendMessageTimeout(field, PInvoke.EM_GETSEL, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 200, &at) != 0 && (uint)at != uint.MaxValue ? (int)((uint)at & 0xFFFF) : -1; }
 }
 
 /// <summary>Hears that the user uses their mouse or keyboard, and never which keys. What programs send is marked by Windows and doesn't count. It listens on a thread of its own, because Windows waits for it with every

@@ -55,12 +55,10 @@ public abstract class Real : Checks
     /// <param name="isHidden">On a page out of sight only fields, lists and boxes to tick are set, and a button is clicked.</param>
     internal async Task Switches(Web web, bool isList = true, bool isHidden = false)
     {
-        // The page itself may be read, and after that every answer is no.
-        var says = true;
-        var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(says));
+        // The page itself may be read, and every other answer is no.
+        var s = new Session(false, (_, _) => throw new Failure("nothing opens here"), (_, _) => Task.FromResult(false), login: (_, _, _) => Task.FromResult(true));
         s.Add(web.Surface);
-        Expect(await s.Look() is { Failed: false });
-        says = false;
+        Expect(await s.Look() is var seen && !seen.Failed, seen.Text);
         Expect(await web.Says("Nothing yet"), await web.Text());
         async Task never(Act a, string why)
         {

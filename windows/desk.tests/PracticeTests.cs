@@ -119,6 +119,7 @@ public class PracticeTests : Real
     {
         await using var p = await Practice.Open();
         await p.Do("do", "click", "id", await p.Id("Hang"));
+        await Task.Delay(500); // it begins a little after the press
         var began = Awake.Now;
         Expect(await Throws<Busy>(() => p.App.Read()));
         Expect(Awake.Now - began < 16.5, $"{Awake.Now - began}");
