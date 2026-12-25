@@ -47,16 +47,20 @@ public sealed class ApprovalTests : Checks
         var typed = await first.Do([new("type", "hello\n", 1, harmless: true)]);
         Expect(typed.Failed && typed.Text.Contains("NOT DONE") && typed.Text.Contains("the user has to agree first") && form.Pressed.Count == 0, typed.Text);
         Expect(!(await first.Do([new("type", "otters\n", 2, harmless: true)])).Failed, "a search enters nothing to send");
-        // "Comment" opens the box with harmless, asks after text was entered, while "Comments" stays quiet.
-        var post = new Fake(new Dictionary<int, Control> { [1] = C("button", "Comment"), [2] = C("button", "Comments"), [3] = C("field", "Write a comment") });
-        var commenting = With(post);
-        Expect((await commenting.Do(Click(1))).Failed, "Comment needs harmless before anything is typed");
-        Expect(!(await commenting.Do(Click(1, true))).Failed, "opening the comment box works with harmless");
-        Expect(!(await commenting.Do(Click(2))).Failed, "Comments stays quiet");
-        Expect(!(await commenting.Do([new("set", "Nice work", 3)])).Failed);
-        var sendComment = await commenting.Do(Click(1, true));
-        Expect(sendComment.Failed && sendComment.Text.Contains("NOT DONE") && sendComment.Text.Contains("the user has to agree first"), sendComment.Text);
-        Expect(!(await commenting.Do(Click(2))).Failed, "Comments still stays quiet after typing");
+        // "Comment" and its four add/close phrases open the box with harmless and ask after text was entered; clicking field "Comment" and button "Comments" stay quiet.
+        foreach (var label in new[] { "Comment", "Add comment", "Add a comment", "Add your comment", "Close with comment" })
+        {
+            var post = new Fake(new Dictionary<int, Control> { [1] = C("button", label), [2] = C("button", "Comments"), [3] = C("field", "Comment") });
+            var commenting = With(post);
+            Expect(!(await commenting.Do(Click(3))).Failed, $"{label}: clicking field Comment stays quiet");
+            Expect((await commenting.Do(Click(1))).Failed, $"{label} needs harmless before anything is typed");
+            Expect(!(await commenting.Do(Click(1, true))).Failed, $"{label}: opening the box works with harmless");
+            Expect(!(await commenting.Do(Click(2))).Failed, "Comments stays quiet");
+            Expect(!(await commenting.Do([new("set", "Nice work", 3)])).Failed);
+            var sendComment = await commenting.Do(Click(1, true));
+            Expect(sendComment.Failed && sendComment.Text.Contains("NOT DONE") && sendComment.Text.Contains("the user has to agree first"), $"{label}: {sendComment.Text}");
+            Expect(!(await commenting.Do(Click(2))).Failed, "Comments still stays quiet after typing");
+        }
     });
     [Fact] public void AYesCoversOnlyWhatWasAsked() => Loop.Run(async () =>
     {

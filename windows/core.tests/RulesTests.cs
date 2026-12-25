@@ -42,7 +42,11 @@ public class RulesTests : Checks
         var ask = new[] { ("Send", Kind.Send), ("🗑 Delete", Kind.Delete), ("Send now", Kind.Send), ("Post", Kind.Send), ("Publish", Kind.Send), ("Pay $12.00", Kind.Pay), ("Buy now", Kind.Pay), ("Place your order", Kind.Pay), ("Place order", Kind.Pay), ("Subscribe", Kind.Pay), ("Book now", Kind.Pay),
                                           ("Delete account", Kind.Account), ("Change password", Kind.Account), ("Submit application", Kind.Send), ("Empty Trash", Kind.Delete), ("Revoke", Kind.Account), ("Confirm and pay", Kind.Pay), ("(3) Send", Kind.Send) };
         foreach (var (s, k) in ask) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(k), $"{s}"); }
-        foreach (var (s, k) in new[] { ("Submit", Kind.Send), ("Reply", Kind.Send), ("Comment", Kind.Send), ("Remove", Kind.Delete), ("Share", Kind.Send), ("Create key", Kind.Account), ("Cancel subscription", Kind.Pay), ("Sign up", Kind.Send) }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(k), $"{s}"); }
+        foreach (var (s, k) in new[] { ("Submit", Kind.Send), ("Reply", Kind.Send), ("Comment", Kind.Send), ("Add comment", Kind.Send), ("Add a comment", Kind.Send), ("Add your comment", Kind.Send), ("Close with comment", Kind.Send), ("Remove", Kind.Delete), ("Share", Kind.Send), ("Create key", Kind.Account), ("Cancel subscription", Kind.Pay), ("Sign up", Kind.Send) }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(k), $"{s}"); }
+        // Clicking into a field whose own label is "Comment" stays Fine, while Return there is still judged.
+        foreach (var role in new[] { "field", "textbox" }) Expect(Rules.Judge(new("click"), C(role, "Comment")) == Verdict.Fine, role);
+        Expect(Rules.Judge(new("key", "return"), C("field", "Comment", submits: "Comment")) == Verdict.Unsure(Kind.Send));
+        Expect(Rules.Judge(new("key", "return"), C("field", "Comment", message: true)) == Verdict.Ask(Kind.Send));
         foreach (var s in new[] { "Save", "Next", "Search", "Order history", "Order by date", "Postal code", "Posts", "Booking details", "Payment methods", "Clear filters", "Contact us", "Cancel", "OK", "New key", "Sender", "Delivery", "Comments", "Email address" }) { Expect(Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
     }
     // Nobody knows what a button without a name does, so the model has to look at it first.

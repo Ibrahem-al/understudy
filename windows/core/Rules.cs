@@ -299,7 +299,7 @@ public static partial class Rules
     private const string paysNothing = @"\b(pay|buy)[ -](history|details?|info(rmation)?|methods?|(later )?(options?|settings|preferences)|later (info|details)|attention|stubs?|slips?|che(ck|que)s?|periods?|rates?|scales?|grades?|ranges?|bands?|gap|dates?|days?|schedules?|guides?|lists?|reports?|runs?|rise|cut|equity)\b|(?<!\b(slide|swipe|tap|click|press|hold|agree|confirm) )\bto (pay|buy)\b|\b(sort|filter)(ed|s)? by (pay|buy)\b|[?？]$|\b(best|good|equal|sick|holiday|vacation|base|basic|gross|net|total|home|overtime|severance|maternity|paternity|parental|weekly|monthly|hourly|average|merit|don.?t|do not|never|without) (pay|buy)\b";
     private static readonly (Kind Kind, string Words)[] maybe =
     [
-        (Kind.Send, @"^(submit|reply|forward|comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"),
+        (Kind.Send, @"^(submit|reply|forward|comment|add (?:a |your )?comment|close with comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"),
         (Kind.Pay, @"^((continue|proceed|go|next)( on)? to (pay|buy)|upgrade|downgrade|renew|cancel (my |your |the |this )?(subscription|membership|order|booking|plan|reservation))\b"),
         (Kind.Delete, @"^(remove|discard|clear|reset|void|trash|unpublish|disconnect|leave|archive)\b"),
         (Kind.Replace, @"^replace\b"),
@@ -338,6 +338,7 @@ public static partial class Rules
             return In(maybe, label) is { } m ? Verdict.Unsure(m) : Verdict.Fine;
         }
         if (Has(label, innocent)) return Verdict.Fine;
+        if (role is "field" or "textbox" && label == "comment") return Verdict.Fine;
         if (Has(around, "already exists|already contains|already has a file|same names?|overwrit|" + Languages.Exists) && Has(label, @"^(replace|overwrite|save|yes|ok|continue|upload)\b") || Languages.Risk(label) == Kind.Replace && Has(around, "already exists|overwrit|" + Languages.Exists)) return Verdict.Ask(Kind.Replace);
         // A page that wants to let somebody into the account can mention cookies too, mostly in a link at the bottom.
         bool isNotice = Has(around, cookieNotice + "|" + Languages.CookieNotice), letsIn = Has(around, lettingIn + "|" + Languages.LettingIn) || !isNotice && Has(around, mayLetIn);
