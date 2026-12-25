@@ -1,6 +1,7 @@
 namespace Understudy.Tests;
 
 /// <summary>Apps of the user's own, in front of them. A stand-in takes the place of the app everywhere here.</summary>
+[Collection(OnTime.Name)]
 public sealed class AppTests : Checks
 {
     private const string Notepad = "app:Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", Calculator = "app:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", Explorer = @"C:\Windows\explorer.exe";

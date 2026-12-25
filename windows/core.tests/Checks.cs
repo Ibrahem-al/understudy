@@ -22,6 +22,10 @@ public abstract class Checks : IDisposable
     }
 }
 
+/// <summary>For tests in which half a second counts: they run when no other test does.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class OnTime { public const string Name = "on time"; }
+
 public static class Make
 {
     public static Uri U(string s) => Links.Parse(s) ?? throw new Failure($"not an address: {s}");

@@ -48,9 +48,9 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
         yield return edited("Cursor", In(".cursor", "mcp.json"));
         yield return edited("VS Code", Path.Combine(pc.AppData, "Code", "User", "mcp.json")) with { Keys = ["servers", "understudy"], Entry = new() { ["type"] = "stdio", ["command"] = program, ["args"] = new JsonArray("mcp") } };
         yield return edited("Windsurf", In(".codeium", "windsurf", "mcp_config.json"));
-        yield return edited("Devin", Path.Combine(pc.AppData, "devin", "mcp_config.json"));
+        yield return edited("Devin Desktop", Path.Combine(pc.AppData, "devin", "mcp_config.json"));
         var file = In(".config", "opencode", "opencode.json");
-        if (File.Exists(file + "c")) file += "c";
+        if (File.Exists(file + "c") || new FileInfo(file + "c").LinkTarget != null) file += "c";
         var isNew = false;
         // Its second version keeps the entries one step deeper.
         try { isNew = opencode != null ? Rx.Make(@"(\d+)\.\d").Match(pc.Run(opencode, ["--version"])) is { Success: true } v && int.Parse(v.Groups[1].Value) >= 2 : File.Exists(file) && Entries.HasObject(Read(file)!, "mcp", "servers"); }
@@ -68,6 +68,7 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
     }
     private static bool LeadsNowhere(string file) => new FileInfo(file).LinkTarget != null && File.ResolveLinkTarget(file, true) is not { Exists: true };
     private static string Real(string file) => new FileInfo(file).LinkTarget != null ? File.ResolveLinkTarget(file, true)!.FullName : file;
+    private static bool IsReadOnly(string file) => File.Exists(file) && new FileInfo(Real(file)).IsReadOnly;
     private static bool AreSame(string a, string b) => File.Exists(a) && File.Exists(b) && File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
     private static IEnumerable<string> Backups(string file) => Path.GetDirectoryName(file) is { } d && Directory.Exists(d) ? Directory.EnumerateFiles(d, Path.GetFileName(file) + ".before-understudy*") : [];
     private static string? KeepCopy(string file)
@@ -115,7 +116,7 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
         var fresh = isPut ? a.IsCodex ? CodexFile.Put(before ?? "", program) : Entries.Put(before ?? "", a.Entry ?? Plain, a.Keys) : a.IsCodex ? CodexFile.Remove(before!) : Entries.Remove(before!, a.Keys);
         if (fresh == before) return;
         // Nothing but our entry was in it, and there was no file before: then there is none again.
-        if (!isPut && new FileInfo(a.File).LinkTarget == null && !File.Exists(a.File + ".before-understudy") && Rx.Is(Rx.Replace(fresh, @"\s", ""), @"^(\{(""[a-zA-Z]+"":\{(""servers"":\{\})?\})?\})?$"))
+        if (!isPut && new FileInfo(a.File).LinkTarget == null && !Backups(a.File).Any() && Rx.Is(Rx.Replace(fresh, @"\s", ""), @"^(\{(""[a-zA-Z]+"":\{(""servers"":\{\})?\})?\})?$"))
         {
             if (Read(a.File) != before) throw new Failure("the file changed while it was being edited");
             File.Delete(a.File);
@@ -196,6 +197,7 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
             }
             catch (Exception e) when (e is Failure or IOException or UnauthorizedAccessException) { Line("missing", a.Name, $"{Short(a.File)} can't be read, so it was left alone. {ByHand(a)}"); continue; }
             if (was != null && Works(was)) { LinkSkills(a); Line("ok", a.Name, "was connected already"); continue; }
+            if (IsReadOnly(a.File)) { Line("missing", a.Name, $"{Short(a.File)} is read-only, so it was left alone. {ByHand(a)}"); continue; }
             if (a.NeedsTool && a.Tool == null) { Line("missing", a.Name, $"its command isn't there. {ByHand(a)}"); continue; }
             if (a.IsCodex && a.Tool == null && Read(a.File) is { } toml && !CodexFile.IsPlain(toml))
             {
@@ -210,8 +212,8 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
             string? now;
             try { now = Now(a); } catch (Exception e) when (e is Failure or IOException or UnauthorizedAccessException) { (now, wrong) = (null, e.Message); }
             if (IsUs(now)) { LinkSkills(a); Line("ok", a.Name, "connected" + (was == null ? "" : $", instead of {was}, which is gone") + (a.Backup == null ? "" : $". The settings from before: {Short(a.Backup)}")); continue; }
-            if (a.Backup != null && AreSame(a.Backup, a.File)) File.Delete(a.Backup);
-            Line("missing", a.Name, $"that didn't work: {wrong.Cut(200)}. {ByHand(a)}");
+            if (a.Backup != null && AreSame(a.Backup, a.File)) { File.Delete(a.Backup); a.Backup = null; }
+            Line("missing", a.Name, $"that didn't work: {wrong.Cut(200)}. {(a.Backup == null ? "" : $"The settings from before: {Short(a.Backup)}. ")}{ByHand(a)}");
         }
         if (none.Count > 0) text.WriteLine($"Not on this PC: {string.Join(", ", none)}.");
         if (any) text.WriteLine("Agents that are open now see it after a restart.");
@@ -232,6 +234,7 @@ public sealed class Connections(Neighbours pc, string program, string? skills, T
             if (was == null) continue;
             // One that somebody set up differently is theirs.
             if (!IsUs(was) && Works(was)) { Line("ok", a.Name, $"its entry starts something else ({was}), so it stays"); continue; }
+            if (IsReadOnly(a.File)) { Line("missing", a.Name, $"{Short(a.File)} is read-only, so it was left alone"); continue; }
             var wrong = Try(a, false);
             try { if (Now(a) != null) { Line("missing", a.Name, $"that didn't work: {wrong.Cut(200)}. Take \"understudy\" out of {Short(a.File)} yourself"); continue; } }
             catch (Exception e) when (e is Failure or IOException or UnauthorizedAccessException) { Line("missing", a.Name, $"{Short(a.File)} can't be read any more: {e.Message}"); continue; }

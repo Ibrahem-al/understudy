@@ -70,6 +70,13 @@ public sealed class ConnectionTests : Checks
         Expect(gone.Contains("// keep inline") && gone.Contains("// keep before") && !gone.Contains("understudy"), gone);
         Expect(Entries.Remove("{\"a\": {\"understudy\": 1, \"b\": 2}}", "a", "understudy") == "{\"a\": {\"b\": 2}}");
         Expect(Entries.Remove("{\"a\": {\"b\": 2, \"understudy\": 1}}", "a", "understudy") == "{\"a\": {\"b\": 2}}");
+        // Something else in the same line, and an editor's mark at the beginning.
+        foreach (var (with, without) in new[]
+        {
+            ("{\n  \"a\": {\n    // above\n    \"understudy\": { \"command\": \"x\" }, \"b\": 2\n  }\n}\n", "{\n  \"a\": {\n    // above\n    \"b\": 2\n  }\n}\n"),
+            ("{\n  \"a\": {\n    \"understudy\": 1, // ours\n    \"b\": 2\n  }\n}\n", "{\n  \"a\": { // ours\n    \"b\": 2\n  }\n}\n"),
+            ("\uFEFF{\n  \"a\": {\n    \"b\": 2,\n    \"understudy\": 1,\n  }\n}\n", "\uFEFF{\n  \"a\": {\n    \"b\": 2,\n  }\n}\n"),
+        }) Expect(Entries.Remove(with, "a", "understudy") == without, Entries.Remove(with, "a", "understudy"));
         Expect(Entries.Remove("{\"a\": {}}", "a", "understudy") == "{\"a\": {}}" && Entries.Remove("{}", "a", "understudy") == "{}");
     }
     [Fact] public void TheTablesOfCodex()
@@ -91,6 +98,14 @@ public sealed class ConnectionTests : Checks
         // Tables that belong to ours go too, and what stands above the next one stays.
         var mixed = "model = \"x\"\n\n[mcp_servers.understudy]\ncommand = \"q\"\nargs = [\"mcp\"]\n\n[mcp_servers.understudy.env]\nA = \"1\"\n\n# keep this\n[mcp_servers.other]\ncommand = \"y\"\n";
         Expect(CodexFile.Remove(mixed) == "model = \"x\"\n\n# keep this\n[mcp_servers.other]\ncommand = \"y\"\n", CodexFile.Remove(mixed));
+        // Brackets in lists and in names.
+        Expect(CodexFile.Remove("a = 1\n\n[mcp_servers.understudy]\ncommand = \"q[\"\nargs = [\n  [\"mcp\"], # [\n]\n\n# keep this\n[mcp_servers.other]\ncommand = \"y\"\n") == "a = 1\n\n# keep this\n[mcp_servers.other]\ncommand = \"y\"\n");
+        const string slug = "[projects.\"/work/app/[slug]\"] # a name with brackets\ntrust_level = \"trusted\"\n";
+        Expect(CodexFile.Remove("[mcp_servers.understudy]\ncommand = \"q\"\nargs = [\"mcp\"]\n\n" + slug) == slug);
+        Expect(CodexFile.Remove("\uFEFF[mcp_servers.other]\nurl = \"x\"\n\n[mcp_servers.understudy]\ncommand = \"q\"\n") == "\uFEFF[mcp_servers.other]\nurl = \"x\"\n" && CodexFile.Program("\uFEFF[mcp_servers.understudy]\ncommand = \"q\"\n") == "q");
+        string? why = null;
+        try { CodexFile.Remove("[mcp_servers.understudy]\ncommand = \"q\"\nnote = \"\"\"\n[ x\n\"\"\"\n\n[b]\n"); } catch (Failure e) { why = e.Message; }
+        Expect(why?.Contains("long text") == true, why);
         Expect(CodexFile.Remove("[mcp_servers.understudy]\ncommand = \"q\"\n") == "" && CodexFile.Remove("[mcp_servers.understudy]\ncommand = \"q\"\n\n[b]\n") == "[b]\n");
     }
 
@@ -106,7 +121,7 @@ public sealed class ConnectionTests : Checks
         var before = files.Keys.ToDictionary(f => f, File.ReadAllText);
         Expect(Has(Say(c => c.Check()), "^later +Agents +not connected: Codex, Antigravity, Cursor"));
         var said = Connect();
-        foreach (var n in files.Values.Concat(["Antigravity", "Cursor", "Windsurf", "Devin"])) Expect(Has(said, $"^ok +{n} +connected"), said);
+        foreach (var n in files.Values.Concat(["Antigravity", "Cursor", "Windsurf", "Devin Desktop"])) Expect(Has(said, $"^ok +{n} +connected"), said);
         Expect(said.Contains("Not on this PC: Claude Code, Gemini CLI.") && said.Contains("after a restart"), said);
         Expect(File.ReadAllText(files.Keys.First()).Contains($"command = '{Program}'"));
         Expect(Entries.Program(File.ReadAllText(At(".cursor", "mcp.json")), "mcpServers", "understudy") == Program);
@@ -183,6 +198,26 @@ public sealed class ConnectionTests : Checks
         try { Connections.Rewrite(file, "{\"a\":1,\"b\":2}\n", "{\"a\":1}\n"); } catch (Failure e) { why = e.Message; }
         Expect(why != null && File.ReadAllText(file) == "{\"a\":2}\n" && Directory.EnumerateFiles(Home).Count() == 1, why);
     }
+    [Fact] public void WhatIsReadOnlyStays()
+    {
+        var file = Make("{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}\n", ".cursor", "mcp.json");
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        try
+        {
+            var said = Connect();
+            Expect(Has(said, "^missing +Cursor +.*read-only.*Add it yourself") && !File.ReadAllText(file).Contains("understudy") && Directory.EnumerateFiles(At(".cursor")).Count() == 1, said);
+            File.SetAttributes(file, FileAttributes.Normal);
+            Expect(Has(Connect(), "^ok +Cursor +connected"));
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            said = Disconnect();
+            Expect(Has(said, "^missing +Cursor +.*read-only") && File.ReadAllText(file).Contains("understudy"), said);
+        }
+        finally { File.SetAttributes(file, FileAttributes.Normal); }
+        // A command that fails after it has changed something: the copy stays, and it is said where it is.
+        var agy = Make("{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}\n", ".gemini", "config", "mcp_config.json");
+        tools["agy"] = _ => { File.WriteAllText(agy, "{\"mcpServers\":{\"broken\":true}}"); return "it failed"; };
+        Expect(Connect() is var x && Has(x, @"^missing +Antigravity +that didn't work: it failed\. The settings from before: .*mcp_config\.json\.before-understudy\.") && File.Exists(agy + ".before-understudy"), x);
+    }
     [Fact] public void WhatWasEmptyIsEmptyAgain()
     {
         var file = Make("", ".codex", "config.toml");
@@ -193,6 +228,13 @@ public sealed class ConnectionTests : Checks
         File.Delete(file);
         Connect();
         Expect(File.Exists(file));
+        var copy = file + ".before-understudy-20260101-000000";
+        File.WriteAllText(copy, "old = 1\n");
+        Disconnect();
+        Expect(File.Exists(file) && File.ReadAllText(file) == "" && File.Exists(copy));
+        File.Delete(copy);
+        File.Delete(file);
+        Connect();
         Disconnect();
         Expect(!File.Exists(file));
     }

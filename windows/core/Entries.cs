@@ -161,16 +161,20 @@ public static class Entries
         var (it, before, own) = (node.Members[n], n > 0 ? node.Members[n - 1] : null, Indent(text, node.Members[n].From));
         // Only the entry goes, and the comma that belonged to it. Comments around it stay.
         var from = it.From;
-        if (own != null) { from = it.From - own.Length - 1; if (from > 0 && text[from - 1] == '\r') from--; }
+        // The line itself only goes when nothing else stands in it.
+        var end = it.Comma + 1 ?? it.To;
+        var isAlone = own != null && Rx.Is(text[end..(text.IndexOf('\n', end) is >= 0 and var n2 ? n2 : text.Length)], @"^[ \t\r]*(//.*)?$");
+        if (isAlone) { from = it.From - own!.Length - 1; if (from > 0 && text[from - 1] == '\r') from--; }
         string fresh;
         if (it.Comma is { } comma)
         {
-            var after = own == null && comma + 1 < text.Length && text[comma + 1] == ' ' ? comma + 2 : comma + 1;
+            var after = end;
+            while (!isAlone && after < text.Length && text[after] is ' ' or '\t') after++;
             fresh = text[..from] + (text[it.To..comma].Trim(' ', '\t') == "" ? "" : text[it.To..comma]) + text[after..];
         }
         else if (before is { Comma: { } c })
         {
-            if (own == null && from > c + 1 && text[from - 1] == ' ') from--;
+            if (!isAlone && from > c + 1 && text[from - 1] == ' ') from--;
             fresh = text[..c] + text[(c + 1)..from] + text[it.To..];
         }
         else fresh = text[..from] + text[it.To..];
@@ -184,8 +188,9 @@ public static class Entries
 /// <summary>The same for the settings of Codex, which are TOML: there a table of its own stands at the end.</summary>
 public static class CodexFile
 {
-    private const string ours = @"^[ \t]*\[mcp_servers\.(understudy|""understudy""|'understudy')";
-    private static bool IsTable(string line) => Rx.Is(line, @"^[ \t]*\[");
+    // Some editors on Windows begin a file with a mark of their own.
+    private const string ours = @"^\uFEFF?[ \t]*\[mcp_servers\.(understudy|""understudy""|'understudy')";
+    private static bool IsTable(string line) => Rx.Is(line, @"^\uFEFF?[ \t]*\[");
     private static bool IsOurs(string line) => Rx.Is(line, ours + @"(\]|\.)");
     private static bool HasNothing(string line) => Rx.Is(line, @"^\s*(#.*)?$");
     private static List<string> Lines(string text)
@@ -209,8 +214,15 @@ public static class CodexFile
         }
         return b.ToString().TrimEnd('\r', '\n');
     }
+    /// <summary>How many lists are still open after this line of ours.</summary>
+    private static int Depth(string line, int depth)
+    {
+        if (line.Contains("\"\"\"") || line.Contains("'''")) throw new Failure("it has a long text in this entry"); // where that ends is not looked for
+        foreach (var c in Rx.Replace(Said(line), @"""(\\.|[^""\\])*""|'[^']*'", "")) depth = c == '[' ? depth + 1 : c == ']' ? Math.Max(depth - 1, 0) : depth;
+        return depth;
+    }
     /// <summary>Whether every mention of the servers is a plain table of its own. In any other form it can't be said for sure where something may stand.</summary>
-    public static bool IsPlain(string text) => Lines(text).Select(Said).All(s => !s.Contains("mcp_servers") || Rx.Is(s, @"^[ \t]*\[mcp_servers\.[^\]]+\][ \t]*$"));
+    public static bool IsPlain(string text) => Lines(text).Select(Said).All(s => !s.Contains("mcp_servers") || Rx.Is(s, @"^\uFEFF?[ \t]*\[mcp_servers\.[^\]]+\][ \t]*$"));
 
     /// <summary>The program that its entry starts. Null when there is none.</summary>
     public static string? Program(string text)
@@ -247,7 +259,8 @@ public static class CodexFile
         {
             if (!IsOurs(lines[i])) { kept.Add(lines[i++]); continue; }
             var end = i;
-            while (end < lines.Count && (!IsTable(lines[end]) || IsOurs(lines[end]))) end++;
+            // A line inside a list can begin with a [ as well.
+            for (var depth = 0; end < lines.Count && (depth > 0 || !IsTable(lines[end]) || IsOurs(lines[end])); end++) if (depth > 0 || !IsTable(lines[end])) depth = Depth(lines[end], depth);
             // A comment after our last line belongs to what comes next.
             var last = end - 1;
             while (HasNothing(lines[last])) last--;

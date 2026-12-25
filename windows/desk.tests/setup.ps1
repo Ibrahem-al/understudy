@@ -10,7 +10,7 @@ if (-not $env:GITHUB_ACTIONS) { throw 'This installs and removes programs, so it
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $Pictures = (Resolve-Path $Pictures).Path
 
-$place = Join-Path $env:RUNNER_TEMP "Ünder study's 日本 [$With]"
+$place = Join-Path $env:RUNNER_TEMP ("Ünder study's 日本" + $(if (-not $IsBare) { ' [1]' })) # Microsoft's script for the SDK can't go into one with brackets
 New-Item -ItemType Directory $place | Out-Null
 git clone -q "$env:GITHUB_WORKSPACE" (Join-Path $place 'understudy')
 $repo = Join-Path $place 'understudy'
@@ -67,6 +67,16 @@ $path = Get-RawPath
 Setup 0 '-Check'; Has '^later +Understudy +not yet'
 if ($IsBare) { Has '^later +\.NET SDK' } else { Has '^ok +\.NET SDK' }
 Expect (-not (Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $repo 'windows/publish'))) 'the check has changed something'
+if ($IsBare) {
+    # In a folder where Microsoft's download can't go, it says so before it has got anything.
+    $was = $script; $odd = Join-Path $place 'a [1]'
+    git clone -q $repo $odd
+    $script = Join-Path $odd 'windows/setup.ps1'
+    Setup 1 @(); Has '^Stopped: .*winget install Microsoft\.DotNet\.SDK'
+    Expect (-not (Test-Path -LiteralPath (Join-Path $odd 'windows/.dotnet'))) 'it has begun with the download'
+    Remove-Item -LiteralPath $odd -Recurse -Force
+    $script = $was
+}
 Setup 1 '-Bogus'
 Setup 1 '-Check', '-Agents'; Has '^Stopped: only one of'
 Setup 1 '-Agents'; Has "^Stopped: Understudy isn't installed yet"

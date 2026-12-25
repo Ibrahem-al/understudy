@@ -1,6 +1,7 @@
 namespace Understudy.Tests;
 
 /// <summary>The line of tasks: whose turn it is, questions, the user's screen, and what agents may do in it.</summary>
+[Collection(OnTime.Name)]
 public sealed class DeskTests : Checks
 {
     /// <summary>Tasks end when the test says so.</summary>

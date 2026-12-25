@@ -18,6 +18,8 @@ public class BrowserTests : Real
             await s.Settle();
             // A browser can bring back what it had the last time.
             if ((await b.Tabs()).Where(t => t.Tab != s.Tab).ToList() is { Count: > 0 } old) { await b.Close(old); await s.Settle(); }
+            // The first time on a new machine a browser takes its time.
+            await Until(async () => !(await s.Read()).Text.Contains("(the page is still loading)"), 25);
             var kind = await s.Kind();
             if (path == "/page.html" && kind is PageKind.SignIn) throw new Failure($"{kind}");
             s.Accept("practice.example", false);
@@ -68,7 +70,7 @@ public class BrowserTests : Real
         for (var k = 0; k < 6 && !(await web.Text()).Contains("Ask first"); k++) await web.Do("do", "scroll", "text", "up");
         // A question of the page.
         Expect(await web.Click("Ask first") is var ask && ask == null, ask);
-        Expect(await web.Says("Throw everything away?"), await web.Text());
+        Expect(await web.Says("Throw everything away?") && !(await web.Text()).Contains("clickable \"Cancel\""), await web.Text());
         Expect(await web.Click("Press me") is { } waits && waits.Contains("waits for an answer"), await web.Text());
         Expect(await web.Click("Cancel") is null);
         Expect(await web.Says("kept"), await web.Text());

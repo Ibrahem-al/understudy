@@ -33,6 +33,7 @@ $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs', 'DoNotVerify')) 
 $Out = Join-Path $Here 'publish'
 $Log = Join-Path $Out 'setup.log'
 $OwnSdk = Join-Path $Here '.dotnet'
+$NoOwnSdk = if ($Here -match '[\[\]]') { "Microsoft's download can't go into a folder with [ or ] in its name. Move this one, or get it for the whole PC: winget install Microsoft.DotNet.SDK.10" }
 $script:Missing = $false
 
 function Stop-Setup([string]$why) { [Console]::Error.WriteLine("Stopped: $why"); exit 1 }
@@ -102,6 +103,7 @@ function Show-Check {
     if (Get-Kind) { Write-Line ok Processor (Get-Machine) } else { Write-Line missing Processor "$(Get-Machine). It needs x64 or ARM64" }
     $sdk = Get-Sdk
     if ($sdk) { Write-Line ok '.NET SDK' $(if ($sdk.IsOwn) { "$($sdk.Version), in windows\.dotnet" } else { $sdk.Version }) }
+    elseif ($NoOwnSdk) { Write-Line missing '.NET SDK' $NoOwnSdk }
     else { Write-Line later '.NET SDK' 'the setup downloads it from Microsoft into windows\.dotnet, about 300 MB. Nothing else on this PC uses it from there' }
     $free = Get-FreeSpace
     if ($null -eq $free -or $free -ge 4) { Write-Line ok 'Free space' $(if ($null -ne $free) { "$free GB" }) } else { Write-Line missing 'Free space' "$free GB. It needs about 4 GB while it builds" }
@@ -168,6 +170,7 @@ function Assert-CanBuild {
     if ($null -ne $free -and $free -lt 4) { Stop-Setup "only $free GB are free on this disk. It needs about 4 GB while it builds." }
 }
 function Install-Sdk {
+    if ($NoOwnSdk) { Stop-Setup "the .NET SDK 10 is missing. $NoOwnSdk" }
     Write-Host "The .NET SDK 10 is missing. It builds the programs, and it comes from Microsoft (about 300 MB) into $OwnSdk."
     Write-Host 'Only this folder uses it, and -Uninstall removes it again. If you would rather have it for the whole PC: winget install Microsoft.DotNet.SDK.10'
     $script = Join-Path $Out 'dotnet-install.ps1'
@@ -175,8 +178,7 @@ function Install-Sdk {
     try { Invoke-WebRequest 'https://dot.net/v1/dotnet-install.ps1' -OutFile $script -UseBasicParsing } catch { Stop-Setup "the .NET SDK couldn't be downloaded: $($_.Exception.Message)" }
     $s = Get-AuthenticodeSignature -LiteralPath $script
     if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { Stop-Setup "what came from https://dot.net/v1/dotnet-install.ps1 isn't signed by Microsoft, so it wasn't run." }
-    # Said from this folder on, because Microsoft's script takes a [ in the whole path for a pattern and then finds nothing.
-    Invoke-Step 'Downloading the .NET SDK from Microsoft' (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Channel', '10.0', '-InstallDir', '.dotnet', '-NoPath')
+    Invoke-Step 'Downloading the .NET SDK from Microsoft' (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Channel', '10.0', '-InstallDir', $OwnSdk, '-NoPath')
 }
 function Build-All {
     [void][IO.Directory]::CreateDirectory($Out)

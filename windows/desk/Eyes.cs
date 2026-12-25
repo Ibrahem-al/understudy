@@ -126,7 +126,7 @@ internal sealed class Eyes
         var left = most;
         // In Firefox everything that lies in something with an answer to a click says that it can be pressed.
         var tells = true;
-        if (isPage) try { tells = e.CurrentFrameworkId.ToString() != "Gecko"; } catch (COMException) { }
+        if (isPage || isDialog) try { tells = e.CurrentFrameworkId.ToString() != "Gecko"; } catch (COMException) { }
         return Node(e, isPage, isDialog, 0, tells ? null : false, ref left);
     }
     /// <param name="isIn">In Firefox: whether it lies in something that can be pressed.</param>
@@ -140,6 +140,8 @@ internal sealed class Eyes
         var value = isPassword ? "" : hasValue ? Text(e, Id.UIA_ValueValuePropertyId) : null;
         var legacy = hasLegacy ? Text(e, Id.UIA_LegacyIAccessibleDefaultActionPropertyId) : "";
         var name = Text(e, Id.UIA_NamePropertyId);
+        // The words of a question that Firefox shows for a page.
+        if (isIn == false && !isPage && type == Understudy.Node.Group && name != "" && !Inside(e).Any()) type = Understudy.Node.Text;
         // Firefox reads the dot before an entry of a list with it.
         if (isIn != null && name.StartsWith("• ", StringComparison.Ordinal)) name = name[2..];
         string? url = null;
