@@ -180,7 +180,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         (call, problem) = (c, why)
         if was != isTalking { showsList = !isTalking; update() } // the words have the room while they talk
         // It has the task. The box makes room for the work, unless they are typing.
-        if isRested, panel.isVisible, isEmpty { return goAway() }
+        if isRested, panel.isVisible, isEmpty, c?.problem.isEmpty != false { return goAway() }
         func set(_ t: NSTextField, _ s: String) { if t.stringValue != s { t.stringValue = s }; if t.isHidden != s.isEmpty { t.isHidden = s.isEmpty } }
         let words = c?.heard ?? "", answer = c?.said ?? "", isSpeaking = (c?.state == .speaking || c?.state == .resting) && !answer.isEmpty
         // While it speaks, the answer is what matters, with the question small above it.
@@ -189,7 +189,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         (heard.textColor, heard.alignment) = (isSpeaking ? Look.grey : .white, isSpeaking ? .left : .center)
         // Why there is no call stands here too, since the notch is in the middle of the upper line.
         let isAsking = c?.state == .starting && asks()
-        set(said, isSpeaking ? answer : c == nil ? why : isAsking ? "macOS asks once if \(Home.name) may use the microphone. Press Allow." : "")
+        set(said, isSpeaking ? answer : c == nil ? why : !c!.problem.isEmpty ? c!.problem : isAsking ? "macOS asks once if \(Home.name) may use the microphone. Press Allow." : "")
         said.font = isSpeaking ? .systemFont(ofSize: Look.size(of: answer) + (answer.count <= 110 ? 2 : 0), weight: answer.count > 320 ? .regular : .semibold) : .systemFont(ofSize: 15, weight: .medium)
         waving.isHidden = c?.state != .listening && c?.state != .starting || isAsking
         wave.hear(c?.state == .listening ? words : "")

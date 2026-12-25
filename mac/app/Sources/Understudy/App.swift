@@ -43,6 +43,7 @@ final class Engine {
         desk.isFront = { [weak self] in self?.isInFront($0) == true }
         theirHand.touched = { [weak self] in self?.minesAt = Date(); self?.inApps.values.forEach { $0.touched() } }
         theirHand.pressed = { [weak self] in self?.inApps.values.forEach { $0.pressed() } }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.inApps.values.forEach { $0.arrived() } } }
         // Esc twice ends everything that is at work in front of them.
         theirHand.ended = { [weak self] in if let self { desk.stop(desk.jobs.filter { !$0.state.over && self.isInFront($0) && $0.started != nil }.map(\.id)) } }
         // A task of the user's goes before an agent's turn at the screen, which goes on afterwards.
@@ -83,11 +84,12 @@ final class Engine {
     /// Opens the way in for spoken tasks. Only for the copy that also serves the agents.
     func listen() {
         guard settings.voice, voice == nil else { return }
-        voice = VoiceLine(desk: desk) { [weak self] in Task { try? await self?.connect().warm() } }
+        voice = VoiceLine(desk: desk) { [weak self] in self?.getReady() }
         voice?.wake = { Home.test != nil } // a test starts its own
         voice?.start = { [weak self] in try self?.startVoice() }
         voice?.show = { [weak self] in self?.visit($0) }
-        voice?.can = settings.front ? ["front", "tabs", "media"] + (settings.screen ? ["apps"] : []) : []
+        voice?.spent = { [purse] n in Task { await purse.add(n) } }
+        voice?.can = settings.front ? ["front", "tabs", "media"] + Knobs.real.names + (settings.screen ? ["apps"] : []) : []
         voice?.openSwitch = { [weak self] in self?.openSwitch($0) ?? false }
         // A test copy also lets a voice in that a test has started.
         if Home.test != nil { do { try voice?.open() } catch { NSLog("the voice can't connect: \(error)") } }
@@ -182,10 +184,23 @@ final class Engine {
         helper = h
         return h
     }
+    /// The user has opened the box or begun to speak, so a task is about to come. What takes a moment before the first step is done meanwhile.
+    func getReady() {
+        Task { try? await connect().warm() }
+        guard settings.front, Home.test == nil else { return }
+        (try? safari() as? SafariHelper)?.start()
+        rest()
+        Task.detached { Rules.readApps() }
+    }
     /// It isn't needed all day.
     private func rest() {
         resting?.cancel()
-        resting = Task { [weak self] in do { try await Task.sleep(for: .seconds(120)) } catch { return }; self?.helper?.stop(); self?.helper = nil }
+        resting = Task { [weak self] in
+            // Another task may still be at work in there.
+            repeat { do { try await Task.sleep(for: .seconds(120)) } catch { return } } while self.map { me in me.desk.active.contains(where: me.isInFront) } == true
+            self?.helper?.stop()
+            self?.helper = nil
+        }
     }
     /// A test copy only writes down what would have been seen or heard.
     private func wouldDo(_ s: String) { try? (((try? String(contentsOf: Home.file("shown.txt"), encoding: .utf8)) ?? "") + s + "\n").write(to: Home.file("shown.txt"), atomically: true, encoding: .utf8) }
@@ -198,7 +213,10 @@ final class Engine {
             return try await d.ask(.turnOn, who: Home.name, w.reason, w.place, for: j.id, needs: w, until: isOn)
         }
         var apps = Front.Apps()
-        if isTest { apps = .init(running: { [] }, open: { [weak self] in self?.wouldDo("app \($0)") }) }
+        if isTest {
+            apps = .init(running: { [] }, open: { [weak self] in self?.wouldDo("app \($0)") })
+            apps.settings = { [weak self] in self?.wouldDo("settings \($0)"); return true }
+        }
         let f = Front(safari: PatientSafari({ [weak self] in guard let self else { throw CancellationError() }; return try safari() }, turnOn: turnOn), knowsPrivate: settings.tabs || isTest, apps: apps, media: { [weak self] m in
             if isTest { self?.wouldDo("media \(m.rawValue)"); return m == .pause ? "Paused." : "Playing." }
             while true {
@@ -216,55 +234,107 @@ final class Engine {
                 try await d.gate(j.id)
                 try await Task.sleep(for: .milliseconds(100))
             }
-        }, accessibility: settings.screen && !isTest ? { try await turnOn(.accessibility, $0) } : nil, scene: scene, id: j.id)
+        }, accessibility: settings.screen && !isTest ? { try await turnOn(.accessibility, $0) } : nil, scene: scene, id: j.id, knobs: isTest ? .pretend { [weak self] in self?.wouldDo($0) } : .real, proof: { site, isThrough in
+            d.doing(j.id, "waiting for you")
+            return try await d.ask(.prove, who: Home.name, "I’ll go on once it lets you through.", site, for: j.id, until: isThrough)
+        })
         // Only for a task that works in an app, because there our clicks and keys and theirs could get between each other.
         f.startsInApps = { [weak self, weak f] in self?.inApps[j.id] = f; self?.theirHand.start() }
         return f
     }
     /// Our own clicks and keys count for macOS like theirs, so while we make some, the watch tells them apart.
-    private var isHandBusy: Bool { (theirHand.isOn ? minesAt.timeIntervalSinceNow > -0.8 : Hand.pressed() < 0.8) || Hand.isBusy }
+    /// The key that has sent a task isn't one that they are busy with.
+    private var isHandBusy: Bool {
+        let recent = min(0.8, -sentAt.timeIntervalSinceNow - 0.1)
+        return (theirHand.isOn ? -minesAt.timeIntervalSinceNow < recent : Hand.pressed() < recent) || Hand.isBusy
+    }
+    private var sentAt = Date.distantPast
     /// What the user has typed begins at once, unless they have put it off themselves.
     func typed(_ text: String) {
+        sentAt = Date()
+        if Words.isGoOn(text), let j = desk.lastCut.flatMap({ desk.further($0) }) { voice?.typed(j.id); return }
         let later = Words.later(text)
         voice?.typed(desk.add(later ?? text, from: "You", byUser: true, later: later != nil).id)
     }
     /// What else they have asked for lately, so that a name which was heard wrong is still understood.
-    private func earlier(than j: Job) -> [String] { !j.byUser ? [] : desk.jobs.filter { $0.byUser && $0.id < j.id && $0.created.timeIntervalSince(j.created) > -10_800 }.suffix(5).map(\.wish) }
+    private func earlier(than j: Job) -> [String] { !j.byUser ? [] : desk.jobs.filter { [same = Set(desk.before(j.id).map(\.id))] in $0.byUser && $0.id < j.id && !same.contains($0.id) && $0.created.timeIntervalSince(j.created) > -10_800 }.suffix(5).map(\.wish) }
     /// Whether this task is done in front of the user.
     func isInFront(_ j: Job) -> Bool { settings.front && j.byUser && j.background != true }
 
     /// Those that ended behind what the user is looking at, with the way to bring their page or app to the front. They have a button for it.
-    private var behind: [Int: @MainActor () async -> Bool] = [:]
+    private var behind: [Int: Scene.Way] = [:]
     /// The same for those that are still at work.
     private var working: [Int: @MainActor () async -> Void] = [:]
 
-    /// What needs no model: "pause", "close all tabs".
-    private func quick(_ q: Words.Quick, _ j: Job) async -> Desk.Finish {
+    /// What needs no model: "pause", "close all tabs". nil when that did nothing and more is needed: "play this video" on a page where nothing has played yet.
+    private func quick(_ q: Words.Quick, _ j: Job) async -> Desk.Finish? {
         let f = front(j)
         defer { rest(); scene.left(j.id) }
         do {
             let r = try await f.quick(q, goal: j.goal) {
                 self.desk.inFront(j.id)
                 try await self.desk.takeHands(j.id)
-                self.desk.doing(j.id, [.closeAll, .closeTab].contains(q) ? "closing tabs" : "switching to a tab")
+                self.desk.doing(j.id, [.closeAll, .closeTab].contains(q) ? "closing tabs" : [.nextTab, .previousTab].contains(q) ? "switching to a tab" : "opening System Settings")
             }
+            if r.text == Media.nothing { return nil }
             _ = await scene.ended(j.id)
             return .init(state: r.done ? .done : .failed, answer: r.text, log: ["done without a model"])
-        } catch is CancellationError { return .init(state: .stopped, answer: "Stopped.") } catch { return .init(state: .failed, answer: "It didn't work: \(error).") }
+        } catch is CancellationError { return .init(state: .stopped, answer: "Stopped.") } catch is Withdrawn { return nil } catch { return .init(state: .failed, answer: "It didn't work: \(error).") }
+    }
+
+    /// "Open YouTube", "open Blender": nothing but a name, so no model has to look at it. nil when that isn't for here or didn't work, and then the model does it.
+    private func open(_ n: Named, _ j: Job) async -> Desk.Finish? {
+        let isFront = isInFront(j)
+        guard j.background != true, isFront || n.isPage else { return nil }
+        desk.inFront(j.id, isFront)
+        defer { if isFront { rest(); scene.left(j.id) } }
+        switch n {
+        case .page(let u):
+            let name = u.host()?.replacingOccurrences(of: "www.", with: "") ?? "The page"
+            desk.doing(j.id, "opening \(name)")
+            var isOpen = await show(u, for: j)
+            if Task.isCancelled { return .init(state: .stopped, answer: "Stopped.") }
+            if isFront, await scene.ended(j.id) { isOpen = false }
+            return .init(state: isOpen || !isFront || behind[j.id] != nil ? .done : .failed, answer: isOpen ? "\(name) is open in your browser." : isFront && behind[j.id] == nil ? "The page didn’t open." : "It’s ready behind “Open page”.", page: u.absoluteString, isOpen: isOpen, log: ["show \"\(u.absoluteString)\"", "done without a model"])
+        case .app(let name):
+            desk.doing(j.id, "opening an app")
+            do {
+                guard try await !front(j).app("show", name, goal: j.goal).failed else { return nil }
+                _ = await scene.ended(j.id)
+                return .init(state: .done, answer: "It’s open.", log: ["app show \"\(name)\"", "done without a model"])
+            } catch is CancellationError { return .init(state: .stopped, answer: "Stopped.") } catch { return nil }
+        }
     }
 
     private func work(_ j: Job, _ ask: @escaping Desk.Asking) async -> Desk.Finish {
         // Without this, macOS slows down an app that has no window in front.
         guard j.byUser else { return .init(state: .failed, answer: "Agents do their work themselves.") } // the models here work only for the user
-        if settings.front, j.added == nil, let q = Words.quick(j.goal) { return await quick(q, j) }
-        let grant = Accounts.Grant(), mine = Front.Grant()
-        var all = Desk.Finish(state: .stopped, answer: "")
-        // Again when they say in the middle of it that it should go on in front of them, or in the background.
-        while let now = desk.job(j.id), !now.state.over {
-            let (f, isMoved) = await attempt(now, isInFront(now), grant, mine, all.log, ask)
-            all = .init(state: f.state, answer: f.answer, page: f.page, isOpen: f.isOpen, dollars: all.dollars + f.dollars, steps: all.steps + f.steps, log: all.log + f.log)
-            guard isMoved else { break }
+        var tried = desk.before(j.id).flatMap { $0.log + ($0.page.map { ["the last page was \($0)"] } ?? []) }
+        let known = tried.count
+        func isOver(_ f: Desk.Finish) -> Bool {
+            guard f.state != .stopped, desk.hasOtherNews(j.id) else { return true }
+            tried = ["\"\(j.goal.prefix(100))\": \(f.answer)"]
+            return false
         }
+        // "Skip it" is about what is playing only when something is.
+        var plain = settings.front && j.added == nil && j.follows == nil ? Words.quick(j.goal) : nil
+        if plain != nil, Words.saysNoPlayer(j.goal), Home.test == nil, await Media.isSilent() { plain = nil }
+        if let q = plain {
+            if let f = await quick(q, j) { if isOver(f) { return f } } else { tried = [desk.hasOtherNews(j.id) ? "nothing was done yet" : "the play key alone started nothing"] }
+        } else if j.added == nil, j.follows == nil, let n = Named.find(j.goal, before: desk.jobs.filter { $0.id < j.id }), let f = await open(n, j), isOver(f) { return f }
+        let grant = Accounts.Grant(), mine = Front.Grant()
+        var all = Desk.Finish(state: .stopped, answer: "", log: tried)
+        // Again when they say in the middle of it that it should go on in front of them, or in the background, and when they add something while it is just ending.
+        while let now = desk.job(j.id), !now.state.over {
+            _ = desk.readNews(j.id) // it is told all of it from the start
+            let (f, isMoved) = await attempt(now, isInFront(now), grant, mine, all.log, ask)
+            all = .init(state: f.state, answer: f.answer, page: f.page, isOpen: f.isOpen, isCut: f.isCut, dollars: all.dollars + f.dollars, steps: all.steps + f.steps, log: all.log + f.log)
+            if isMoved { continue }
+            guard f.state != .stopped, !f.isCut, desk.hasOtherNews(j.id) else { break }
+            all.log.append("it ended with this answer, and the user added something: \(f.answer.prefix(1500))")
+        }
+        // What was done before stays with the task that did it.
+        all.log = Array(all.log.dropFirst(known))
         return all
     }
     private func attempt(_ j: Job, _ isFront: Bool, _ grant: Accounts.Grant, _ mine: Front.Grant, _ before: [String], _ ask: @escaping Desk.Asking) async -> (Desk.Finish, isMoved: Bool) {
@@ -290,7 +360,7 @@ final class Engine {
             made = s
             before.forEach(s.note)
             // It had to leave its app or its tab to a newer task and has it back. It looks before it does anything.
-            d.cameBack[j.id] = { [weak front] in front?.pressed() }
+            d.cameBack[j.id] = { [weak front] in front?.cameBack() }
             defer { d.cameBack[j.id] = nil }
             working[j.id] = { [weak s] in await s?.bringForward() }
             s.pictured = { d.picture($0, for: j.id) }
@@ -304,21 +374,28 @@ final class Engine {
             await s.close()
             if o.isMoved { return (.init(state: .stopped, answer: "", dollars: o.dollars, steps: o.steps, log: Array(s.log.dropFirst(before.count))), true) }
             var isOpen = isThere
-            if mayCome, !isThere || wanted != nil && wanted?.absoluteString != page { isOpen = await show(wanted, for: j) || isThere }
+            if mayCome || page == nil, !isThere || wanted != nil && wanted?.absoluteString != page { isOpen = await show(wanted, for: j) || isThere }
             if isFront, await scene.ended(j.id, isStopped: o.problem == "stopped") { isOpen = false }
             if isFront, !isOpen, !mayCome || isThere, let again { behind[j.id] = again }
             var log = Array(s.log.dropFirst(before.count))
             if o.problem != "", o.problem != "stopped" { log.append("problem: \(o.problem)") }
-            let answer = o.isDirect && !isOpen ? isFront && mayCome ? "The page didn’t open." : "It’s ready behind “Open page”." : !o.answer.isEmpty ? o.answer : o.problem.isEmpty ? "It ended without an answer." : "It didn't work: \(o.problem)."
-            return (.init(state: o.problem == "stopped" ? .stopped : o.claimed == true ? .done : .failed, answer: answer, page: wanted?.absoluteString ?? page, isOpen: isOpen, dollars: o.dollars, steps: o.steps, log: log), false)
+            let isMissing = o.isDirect && !isOpen && isFront && behind[j.id] == nil
+            let answer = o.isDirect && !isOpen ? isMissing ? "The page didn’t open." : "It’s ready behind “Open page”." : !o.answer.isEmpty ? o.answer : o.problem.isEmpty ? "It ended without an answer." : "It didn't work: \(o.problem)."
+            return (.init(state: o.problem == "stopped" ? .stopped : o.claimed == true && !isMissing ? .done : .failed, answer: answer, page: wanted?.absoluteString ?? page, isOpen: isOpen, isCut: o.isCut, dollars: o.dollars, steps: o.steps, log: log), false)
         } catch { return (.init(state: .failed, answer: "It didn't work: \(error)."), false) }
     }
 
-    /// Opens what the user asked to see in their own browser. Only at the end of a task of theirs that worked, and not over an agent that is just using
+    /// Opens what the user asked to see, in front of them. Only at the end of a task of theirs that worked, and not over an agent that is just using
     /// the screen; then the pill has the button for it.
     private func show(_ page: URL?, for j: Job) async -> Bool {
         guard j.byUser, let page, page.scheme == "https", (try? await desk.gate(j.id)) != nil, desk.job(j.id)?.state.over == false, desk.job(j.id)?.background != true, !desk.hasOtherNews(j.id), desk.turn == nil || desk.isTurnAside else { return false }
-        return await inBrowser(page)
+        guard isInFront(j) else { return await inBrowser(page) }
+        do {
+            let (isThere, way) = try await front(j).show(page)
+            if Home.test != nil { wouldDo(page.absoluteString) }
+            if !isThere { behind[j.id] = way }
+            return isThere
+        } catch is CancellationError { return false } catch { return await inBrowser(page) }
     }
     /// Opens the page with the switch that a task waits for. It allows nothing by itself.
     @discardableResult func openSwitch(_ id: Int) -> Bool {
@@ -326,15 +403,29 @@ final class Engine {
         if Home.test != nil { wouldDo("settings \(w.rawValue)"); return true }
         return Access.open(w)
     }
+    /// Whether something of this task waits to be seen: behind the button on its card, or a page that they haven't seen yet. Later "open it" is about something else.
+    func hasWaiting(_ j: Job) -> Bool { behind[j.id] != nil || j.page != nil && j.opened != true && (j.ended ?? j.created).timeIntervalSinceNow > -600 }
     /// The page of a task that is over, when the user presses the button or says "open it".
     func visit(_ id: Int) {
         guard let j = desk.job(id) else { return }
-        let bring = behind.removeValue(forKey: id), page = j.page.flatMap(Session.shown)
+        let way = behind.removeValue(forKey: id), page = j.page.flatMap(Session.shown)
         Task {
             // It is still open where the task has left it. If not, it is opened anew.
-            if let bring { let isThere = await bring(); rest(); if isThere { return desk.wasOpened(id) } }
-            if let page, await inBrowser(page) { desk.wasOpened(id) }
+            if let way { let isThere = await way.bring(); rest(); if isThere { scene.visits(id, way); return desk.wasOpened(id) } }
+            if let page, await anew(page, id) { desk.wasOpened(id) }
         }
+    }
+    /// In their Safari, like all that is done in front of them, and it is looked at whether it came. Where that can't be, their browser has to do.
+    private func anew(_ page: URL, _ id: Int) async -> Bool {
+        guard settings.front else { return await inBrowser(page) }
+        defer { rest() }
+        do {
+            let s = try safari(), window = try await scene.window(for: id, isShown: true, s), p = try await SafariSurface(page, bridge: s, alone: window == nil, in: window, scene: scene, task: id)
+            p.halt()
+            if Home.test != nil { wouldDo(page.absoluteString) }
+            if p.wasShown { scene.visits(id, (p.sight(), p.again())) }
+            return p.wasShown
+        } catch { return await inBrowser(page) }
     }
     /// What a task works with comes to the front, because the user wants to see it before they answer.
     func bringUp(_ id: Int) { Task { [weak self] in await self?.working[id]?(); self?.desk.changed() } }
@@ -350,7 +441,7 @@ final class Engine {
     /// The pill's Stop: every task, and what agents do right now. Apps that an agent has open but doesn't use stay, because of unsaved work.
     func stopWork() { commands.pause(true); desk.stopAll(); commands.stopBusy() }
     func switchAgents(_ on: Bool) { settings.agentsMayUse = on; if !on { desk.stopAgents(); commands.stopAll() } }
-    func shutDown() { Wire.close(); voice?.close(); stopAll(); ready?.shutDown() }
+    func shutDown() { Wire.close(); voice?.close(); desk.shutDown(); stopAll(); ready?.shutDown() }
 
     /// What a task in the user's own Safari asks them.
     static func front(_ q: Question, isBehind: Bool = false) -> Card? {
@@ -361,6 +452,7 @@ final class Engine {
         case .appOnce:
             return Card(kind: .ask, title: "May I work in \(q.detail)?", text: q.text, detail: "Your messages are there, and you haven’t asked for them. Only for this task.", buttons: [.init(title: "Allow", tag: .yes(q.id), strong: true), .init(title: "Don’t allow", tag: .no(q.id))])
         case .yourTurn: return Card(kind: .ask, title: "Your turn: sign in to \(q.detail)", text: q.text, detail: "Sign in on the page in Safari. I don’t see what you type there.", buttons: (isBehind ? q.job.map { [.init(title: "Show the page", tag: .show($0), strong: true)] } ?? [] : []) + [.init(title: "I’m in", tag: .yes(q.id)), no])
+        case .prove: return Card(kind: .ask, title: "Your turn: \(q.detail) wants to see that you’re human", text: q.text, detail: "Do what the page in Safari asks for.", buttons: (isBehind ? q.job.map { [.init(title: "Show the page", tag: .show($0), strong: true)] } ?? [] : []) + [.init(title: "Done", tag: .yes(q.id)), no])
         case .turnOn:
             guard let w = q.needs else { return nil }
             return Card(kind: .ask, title: "One switch is missing: “\(w.name)”", text: q.text, detail: q.detail + " I go on by myself once it’s on.", buttons: [.init(title: w == .javascript ? "Open Safari" : "Open Settings", tag: .turnOn(q.id), strong: true), no])
@@ -413,10 +505,10 @@ final class Engine {
             out.append(Card(kind: .hidden, title: held.count == 1 ? "Paused" : "\(held.count) tasks are paused", text: (first.byUser ? "" : "\(first.from): ") + first.goal, buttons: [.init(title: "Go on", tag: .resume), held.count > 1 ? .init(title: "Stop all", tag: .stopAll) : .init(title: "Stop", tag: .stop(first.id))]))
         }
         for j in unread.compactMap(desk.job).suffix(3) where j.state != .stopped {
-            var b: [Card.Button] = [.init(title: "Copy", tag: .copy(j.id))]
+            var b: [Card.Button] = [j.cut == true ? .init(title: "Go on", tag: .further(j.id), strong: true) : .init(title: "Copy", tag: .copy(j.id))]
             // What was done in front of them needs no second click.
             if behind[j.id] != nil || j.page != nil && j.opened != true && !isInFront(j) { b.append(.init(title: j.page == nil ? "Show it" : "Open page", tag: .page(j.id))) }
-            out.append(Card(kind: j.state == .done ? .good : .bad, title: j.goal, text: j.answer, buttons: b + [.init(title: "", tag: .dismiss(j.id))]))
+            out.append(Card(kind: j.state == .done ? .good : .bad, title: j.title, text: j.answer, buttons: b + [.init(title: "", tag: .dismiss(j.id))]))
         }
         return out
     }
@@ -430,7 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let outside = Outside()
 
     func applicationDidFinishLaunching(_: Notification) {
-        do { guard try Wire.serve({ [engine] c, a, w in try await engine.commands.run(c, a, w) }) else { return NSApp.terminate(nil) } }
+        do { guard try Wire.serve({ [engine] c, a, w in try await engine.commands.run(c, a, w) }) else { isSecond = true; return NSApp.terminate(nil) } }
         catch { NSLog("agents can't connect: \(error)") }
         engine.listen()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -441,14 +533,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey = Hotkey(1) { [weak self] isReal in self?.summon(isReal) }
         takeBack = Hotkey(2) { [engine] _ in engine.takeBack() }
         shortcutWorks = hotkey.set(engine.settings.shortcut)
-        box.entered = { [engine, weak self] text, task in if task == nil, Words.isOpenIt(text), let j = engine.desk.jobs.filter({ $0.byUser && $0.state.over && $0.state != .stopped }).max(by: { $0.ended ?? $0.created < $1.ended ?? $1.created }), j.page != nil { engine.visit(j.id); self?.read(j.id) } else if task.map({ engine.desk.tell($0, text) }) != true { engine.typed(text) } }
+        box.entered = { [engine, weak self] text, task in if task == nil, Words.isOpenIt(text), let j = engine.desk.jobs.filter({ $0.byUser && $0.state.over && $0.state != .stopped }).max(by: { $0.ended ?? $0.created < $1.ended ?? $1.created }), engine.hasWaiting(j) { engine.visit(j.id); self?.read(j.id) } else if task.map({ engine.desk.tell($0, text) }) != true { engine.typed(text) } }
         box.lines = { [engine] in engine.desk.lines }
         box.move = { [engine] id, by in if let i = engine.desk.waiting.firstIndex(where: { $0.id == id }) { engine.desk.move(id, to: i + 1 + by) } }
         box.pause = { [engine] id, isPaused in isPaused ? engine.desk.pause(id) : engine.desk.resume(id) }
         box.stop = { [engine] in engine.desk.stop($0) }
         box.stopAll = { [engine] in engine.stopWork() }
         box.typing = { [engine] in engine.voice?.typing() }
-        box.opened = { [weak self, engine] in self?.out.unfold(); Task { try? await engine.connect().warm() } }
+        box.opened = { [weak self, engine] in self?.out.unfold(); engine.getReady() }
         box.earlier = { [engine] in engine.desk.jobs.filter(\.byUser).reversed().map(\.goal) }
         // What was under it goes with it. Only what ends after that comes out again.
         box.closed = { [weak self, engine] in self?.out.close(); engine.voice?.endCall() }
@@ -506,7 +598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool { if island?.toPill() != true { window.open() }; return false }
     /// Saves logins that are in use, since sites renew their cookies. Not for longer than two seconds.
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        guard engine.settings.logins else { return .terminateNow }
+        guard engine.settings.logins, !isSecond else { return .terminateNow }
         var left = false
         func leave() { if !left { left = true; NSApp.reply(toApplicationShouldTerminate: true) } }
         Task { await engine.signIns.accounts.saveAll(); leave() }
@@ -514,7 +606,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(Timer(timeInterval: 2, repeats: false) { _ in MainActor.assumeIsolated { leave() } }, forMode: .common)
         return .terminateLater
     }
-    func applicationWillTerminate(_: Notification) { island?.end(); engine.shutDown() }
+    func applicationWillTerminate(_: Notification) { if !isSecond { island?.end(); engine.shutDown() } }
+    /// Another copy is running already. The list of tasks is that one's, and this one writes nothing over it.
+    private var isSecond = false
 
     /// What comes by itself hangs under the open box, or at the notch when there is none.
     private func hang() {
@@ -563,7 +657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .pause(let i): e.desk.pause(i)
         case .goOn(let i): e.desk.resume(i)
         case .first(let i): e.desk.job(i)?.byUser == true ? e.desk.now(i) : { e.desk.move(i, to: 1) }()
-        case .again(let i): if let j = e.desk.job(i) { e.desk.add(j.goal, from: "You", byUser: true, background: j.background) }
+        case .again(let i): e.desk.again(i)
         case .apps(let on): e.settings.apps = on
         case .agents(let on): e.switchAgents(on)
         case .away(let on): e.settings.whileAway = on; e.desk.tick()
@@ -621,6 +715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .tasks: if !box.isOpen { box.open() } // to read and type; the microphone stays as it is
         case .copy(let i): copy(engine.desk.job(i)?.answer ?? "")
         case .page(let i): engine.visit(i); read(i)
+        case .further(let i): engine.desk.further(i); read(i)
         case .show(let i): engine.bringUp(i)
         case .dismiss: out.close(); update() // all that came out, and nothing older after it
         case .unfold: out.unfold(); update()

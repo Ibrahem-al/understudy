@@ -1,0 +1,42 @@
+@testable import AgentCore
+import AppKit
+import Testing
+
+/// Pages in front of the user are read as soon as there is something to read, and not before. A stand-in takes the place of their Safari.
+@MainActor @Suite(.serialized) struct PageSpeedTests {
+    private static let more = String(repeating: "<script></script>", count: 5)
+    private static let words = String(repeating: "Otters live in rivers. ", count: 40)
+    private static func page(_ u: URL) -> String? {
+        switch u.path() {
+        case "/built": more + "<title>Built</title><h1>Loading</h1><div id=m></div><script>setTimeout(()=>{m.textContent='\(words) The end.'},600)</script>"
+        case "/small": "<title>Small</title><h1>Only this</h1>"
+        case "/steps": "<title>Steps</title><p>\(words)</p><button onclick=\"setTimeout(()=>{m.textContent='It came late'},150)\">Show more</button><div id=m></div>"
+        default: nil
+        }
+    }
+    private func session() -> Session {
+        let f = Front(safari: PretendSafari(page: Self.page), knowsPrivate: true, apps: .init(running: { [] }, open: { _ in }), media: { _ in "" }, turn: { _, _ in false }, sure: { _, _ in false })
+        return Session(askedByUser: true, front: f, opener: { t in guard let w = try await f.surface(t) else { throw Failure("only Safari here") }; return w }, ask: { _, _ in false }, login: { _, _, _ in true })
+    }
+    private func id(_ text: String, _ name: String) throws -> Int { Int(try #require(Words.matches(#"\[(\d+) [a-z]+ ""# + name, text).first)[1])! }
+
+    @Test func aPageThatBuildsItselfIsReadWhole() async throws {
+        let s = session(), r = try await s.open("https://a.example/built")
+        #expect(r.text.contains("The end."), "\(r.text)")
+        await s.close()
+    }
+    @Test func aSmallOneAtOnce() async throws {
+        let s = session(), start = Date(), r = try await s.open("https://a.example/small")
+        #expect(r.text.contains("Only this") && start.timeIntervalSinceNow > -1.2)
+        await s.close()
+    }
+    @Test func whatAStepBringsIsSeen() async throws {
+        let s = session(), r = try await s.open("https://a.example/steps")
+        let late = try await s.act([Action(["do": "click", "id": id(r.text, "Show more"), "harmless": true])])
+        #expect(late.text.contains("It came late"), "\(late.text)")
+        // Nothing is told twice.
+        let again = try await s.look(isBrief: true)
+        #expect(again.text.contains("Nothing changed") && !again.text.contains("Otters"))
+        await s.close()
+    }
+}

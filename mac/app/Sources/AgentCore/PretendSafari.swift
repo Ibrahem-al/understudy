@@ -15,6 +15,9 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
     /// nowhere at all when there is none.
     package var misses = 0, minimised: Set<Int> = [], sincePressed = Double.infinity
     package func isSeen(_ window: Int) -> Bool { isInFront && front == window && !minimised.contains(window) }
+    /// Windows on another Space.
+    package var far: Set<Int> = []
+    package func isNear(_ window: Int) -> Bool { isSeen(window) || !far.contains(window) }
     /// How long it is busy before it gets to a script.
     package var delay = 0.0
     package init(page: ((URL) -> String?)? = nil) { self.page = page }

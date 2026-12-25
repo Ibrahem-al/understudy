@@ -75,11 +75,13 @@ package struct Call: Equatable, Sendable {
     }
     package let number: Int
     package var state = State.starting, heard = "", said = ""
+    /// Why it can't answer right now, such as no connection, although the call goes on.
+    package var problem = ""
     /// Whether Talk Back has said anything about it yet.
     var isAnswered = false
     /// Whether the microphone is on, or may be.
     package var isOpen: Bool { state != .resting }
-    package init(number: Int, state: State = .starting, heard: String = "", said: String = "") { (self.number, self.state, self.heard, self.said) = (number, state, heard, said) }
+    package init(number: Int, state: State = .starting, heard: String = "", said: String = "", problem: String = "") { (self.number, self.state, self.heard, self.said, self.problem) = (number, state, heard, said, problem) }
 }
 
 /// The way in for tasks the user speaks. Its own socket, only for Talk Back, because what comes in here counts as the user's own.
@@ -132,6 +134,8 @@ package final class VoiceLine {
     private var calls = Int(Date().timeIntervalSince1970), patience: Double
     /// Opens the page of a task that is over, for the user.
     package var show: (Int) -> Void = { _ in }
+    /// What the voice's own requests have cost, in dollars, for the limits that the user has set.
+    package var spent: (Double) -> Void = { _ in }
     /// What works here, for `hello`: "front", "tabs", "media".
     package var can: [String] = []
     /// Opens the page where the user can switch on what a task waits for. Not a yes to anything.
@@ -234,7 +238,7 @@ package final class VoiceLine {
         if !c.isOpen, ![.resting, .ending].contains(s) { quiet = n - 1; hush(n); return over("") }
         // The end of it, because that is what was said last.
         func words(_ k: String) -> String { Words.clean(String((d[k] as? String ?? "").suffix(300))) }
-        (c.state, c.heard, c.said, c.isAnswered) = (s, words("heard"), words("said"), true)
+        (c.state, c.heard, c.said, c.problem, c.isAnswered) = (s, words("heard"), words("said"), words("problem"), true)
         if c != call { call = c; callChanged() }
     }
     /// Something the user typed during a call, so that Talk Back knows of it and says how it ends.
@@ -336,7 +340,7 @@ package final class VoiceLine {
         if !j.why.isEmpty { d["why"] = j.why }
         if !j.doing.isEmpty { d["doing"] = j.doing }
         if let s = j.started { d["seconds"] = Int((j.ended ?? Date()).timeIntervalSince(s)) }
-        if j.state.over { d["answer"] = j.answer; if let p = j.page { d["page"] = p }; if j.opened == true { d["opened"] = true } }
+        if j.state.over { d["answer"] = j.answer; if j.cut == true { d["cut"] = true }; if let p = j.page { d["page"] = p }; if j.opened == true { d["opened"] = true } }
         return d
     }
 
@@ -360,7 +364,7 @@ package final class VoiceLine {
             (l.rests, l.types, l.isKnown) = (its.contains("rest"), its.contains("typing"), true)
             let all = can + (l.rests ? ["rest"] : [])
             var r: [String: Any] = ["version": !all.isEmpty ? 5 : l.helper == nil ? 3 : 4, "name": Home.name, "tasks": mine.filter { !$0.state.over || tasks.contains($0.id) }.map(describe)]
-            if !all.isEmpty { r["can"] = all }
+            r["can"] = all + ["spent"]
             // Names it may hear again: the user's own words of the last tasks, and nothing that an agent, a page or an answer has said.
             if l.version >= 5 { r["recent"] = mine.suffix(10).reversed().map { j in String(([j.goal] + (j.added ?? [])).joined(separator: ". ").prefix(300)) } }
             // It was started for this, or was just coming back.
@@ -374,12 +378,17 @@ package final class VoiceLine {
             return r
         case "call": try heard(d, l); return ["ok": true]
         case "warm": warm(); return ["ok": true]
+        case "spent":
+            // One request costs a small part of a cent. What is far from that is a mistake, and mustn't use up a whole day's limit.
+            guard let n = (d["dollars"] as? NSNumber)?.doubleValue, n >= 0, n <= 1 else { throw Failure("dollars must be a number from 0 to 1") }
+            if n > 0 { spent(n) }
+            return ["ok": true]
         case "task":
             // At once, unless their own words put it off: `after` a task, or `later`. `with`: said in the same breath as that one.
             let g = try words("goal"), after = (d["after"] as? NSNumber)?.intValue, with = (d["with"] as? NSNumber)?.intValue
             guard mine.filter({ !$0.state.over }).count < Self.most else { throw Failure("\(Self.most) tasks are in line already") }
             guard d["after"] == nil || mine.contains(where: { $0.id == after }) else { throw Failure("there is no such task to wait for") }
-            let j = desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: with.flatMap { w in mine.contains { $0.id == w } ? w : nil }, later: d["later"] as? Bool ?? false, background: d["background"] as? Bool)
+            let j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: with.flatMap { w in mine.contains { $0.id == w } ? w : nil }, later: d["later"] as? Bool ?? false, background: d["background"] as? Bool)
             tasks.append(j.id)
             told[j.id] = (j.started != nil, "", Date())
             return describe(j).filter { ["task", "state", "line", "why", "background", "later"].contains($0.key) }
@@ -402,6 +411,7 @@ package final class VoiceLine {
             return ["ok": true]
         case "pause", "resume":
             if d["do"] as? String == "resume", d["task"] == nil, d["later"] as? Bool == true { return ["tasks": desk.beginKept()] }
+            if d["do"] as? String == "resume", let id, let j = desk.further(id, spoken: true) { tasks.append(j.id); told[j.id] = (j.started != nil, "", Date()); return ["tasks": [j.id]] }
             // What they keep for later begins only when they mean that.
             let some = try meant().filter { !$0.state.over && (d["task"] != nil || !desk.isKept($0.id)) }.map(\.id)
             d["do"] as? String == "pause" ? desk.pause(some) : desk.resume(some)
@@ -431,6 +441,7 @@ package final class VoiceLine {
             var kind = [.loginOnce, .signIn, .signInOnce, .safariOnce, .appOnce].contains(q.kind) ? "login" : "\(q.kind)", text = q.text, detail = q.detail
             // One from before knows only "help", and reads the whole text.
             if q.kind == .yourTurn { (kind, text, detail) = link.version >= 5 ? ("signin", q.detail, "") : ("help", "It’s your turn: please sign in to \(q.detail). I’ll go on once you’re in.", "") }
+            if q.kind == .prove { (kind, text, detail) = ("help", "It’s your turn: \(q.detail) wants to see that you’re human. I’ll go on once it lets you through.", "") }
             if q.kind == .appOnce { (text, detail) = ("May I work in \(q.detail)?", "") }
             if q.kind == .safariOnce, link.version >= 5 { (text, detail) = ("May I work on \(q.detail) in your Safari\(Session.carried(q.text).map { ", \($0)" } ?? "")?", "") }
             if q.kind == .turnOn, let w = q.needs { (kind, text, detail) = link.version >= 5 ? ("switch", w.name, w.place) : ("help", "One switch is missing: “\(w.name)”. \(w.place)", "") }

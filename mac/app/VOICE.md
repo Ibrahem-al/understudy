@@ -49,7 +49,7 @@ One JSON object per line, UTF-8, both ways. Keep one connection open; a new one 
 | `{"id":3,"do":"task","goal":"…"}` | `{"id":3,"task":13,"state":"working"}`, or `"state":"waiting","line":2`. Up to 2000 characters. With `"after":12` it starts when that one is done ("and then…"), and ends as `stopped` with "The task before it didn't work." if that one fails or is stopped; with `"with":12`, said in the same breath, it comes right after that one at the screen; with `"later":true` it comes after everything else, and `"state":"paused"` in the reply means that nothing else is going on, so it waits for their go. Leave "in the background" or "don't open it" in `goal`; `"background":true` says the same |
 | `{"id":4,"do":"status","task":13}` | `{"id":4,"tasks":[task]}`. Without `task`: all of the user's that aren't over, and those that ended in the last ten minutes |
 | `{"id":5,"do":"tell","task":13,"text":"only the blue ones"}` | `{"id":5,"ok":true}`. The user adds to or changes a task. A running one reads it before its next click; a waiting or paused one when it goes on. An open question of that task is withdrawn, and a yes from just before no longer counts, because both were about the old wish. An error if it is over: make a new task then |
-| `{"id":6,"do":"pause","task":13}` and `{"id":6,"do":"resume","task":13}` | `{"id":6,"tasks":[13]}`. It stops before its next step and keeps its page. Without `task`: all of the user's, but not what they keep for later. `{"id":6,"do":"resume","later":true}` begins that, one after the other |
+| `{"id":6,"do":"pause","task":13}` and `{"id":6,"do":"resume","task":13}` | `{"id":6,"tasks":[13]}`. It stops before its next step and keeps its page. Without `task`: all of the user's, but not what they keep for later. `{"id":6,"do":"resume","later":true}` begins that, one after the other. A task with `"cut":true` in `status` ended before it was finished (time, steps, no internet): `resume` with its number starts a new one that goes on from there, and its number is the one in `tasks`. A new `task` that says only "go on" does the same when that was the last thing that ended |
 | `{"id":7,"do":"move","task":13,"line":1}` | `{"id":7,"line":1}`. Another place in line, only while it waits |
 | `{"id":10,"do":"open","task":13}` | `{"id":10,"ok":true}`. Opens the page of a task that is over in the user's own browser. Only when they say "open it"; while the task still runs, send their words with `tell` |
 | `{"id":9,"do":"call","call":7,"state":"listening","heard":"find me a","said":""}` | `{"id":9,"ok":true}`. How the call is, each time it changes; see below |
@@ -65,7 +65,7 @@ Anything that goes wrong: `{"id":3,"error":"…"}`.
 | `{"event":"answered","q":7,"task":13}` | that question is gone: answered, withdrawn or stopped. It doesn't say which |
 | `{"event":"done","task":13,"state":"done","goal":"…","answer":"…","page":"https://…"}` | a spoken task has ended. `state` is `done`, `failed` or `stopped`; `page` may be missing. With `"opened":true` they are looking at the page already: when they only asked to open or see something, say that it's open, and otherwise read `answer` out. With `"background":true` say that it's done and waits on the screen |
 
-A task begins at once. Where two need the screen, the newer one has it: the older one gets `{"event":"paused","task":12}`, and `started` when it goes on. Six can be open at the same time, twenty at most with those in line. Two that need the same login, or change the same file, run one after the other.
+A task begins at once, and several run side by side. Where two need the same app, the same tab or the keyboard, the newer one has it: the older one gets `{"event":"paused","task":12}` once it has waited for two seconds, and `started` when it goes on. Six can be open at the same time, twenty at most with those in line. Two that need the same login, or change the same file, run one after the other.
 
 If the connection drops, tasks go on. Connect again and say hello, and what ended meanwhile is sent then. The result also shows on the pill.
 
@@ -127,7 +127,7 @@ The user's own tasks run in front of them, in their own Safari, unless they say 
 messages, with the two new questions as `help` and a text that can be read out.
 
 - **`hello` answers** `"version": 5` and `"can": ["front", "tabs", "media"]`: what tasks may do on the user's own screen. `front`: work in front of them. `tabs`: show, open, close and switch the tabs of their Safari. `media`: play,
-  pause and skip what is playing. `apps`: click, type and use the menus in any app that is open on their screen. It is missing where that is switched off. Without `can` everything still runs hidden: then don't promise any of this.
+  pause and skip what is playing. `volume` (with mute), `brightness` and `dark` (dark mode): change these. `apps`: click, type and use the menus in any app that is open on their screen. It is missing where that is switched off. Without `can` everything still runs hidden: then don't promise any of this.
 - **`doing`** says it for work in front of them as for hidden work (`reading example.com`, `filling something in on Notes`). It can also be `reading the page in front of you`, `waiting until you let go of the mouse and keyboard` and `waiting for you to sign in`.
 - **`"opened": true`** in `done` means that the page is in front of the user at that moment. Without it, don't say that it is.
 - **The reply to `task`** has `"background": true` or `false` as Understudy understood the words.
@@ -138,6 +138,19 @@ messages, with the two new questions as `help` and a text that can be read out.
   - `switch`: something is switched off on this Mac. `text` is its name as macOS or Safari writes it, `detail` where it is. When they say "open it", send `{"id":11,"do":"settings","q":7}`; the reply is `{"id":11,"ok":true}`. It opens the page
     and changes nothing. An `error` means that the page didn't come up. `answered` also comes when the task is stopped or gives up waiting.
 - "Close all tabs", "next tab", "pause" and the like take no model and are over in about a second. The answer tells how many tabs were closed, and never which.
+
+## The microphone goes off after a task, and what else is new
+
+Each side names what it knows in `can`: the voice in its `hello`, Understudy in the reply. What the other one doesn't name isn't sent, and nothing else changes.
+
+- **`rest`** (both): `call` can have the state `resting`. The microphone is off, the call goes on: the voice still says how the tasks end, with what it is saying in `said`. It goes to `resting` by itself once a task has been given. Only the user's key or click opens the
+  microphone again, and that is a new `listen` with a **new number**, for the same conversation. A voice that listens, thinks or speaks as with the microphone on under a number that has rested breaks the rule: it gets `hush`, the call is over, and it is ended when it doesn't say within two seconds that the microphone is off. The voice ends a resting call itself (`off`).
+- **`typing`** (the voice): `{"event":"typing","call":7}`, once in a call, when the user begins to type. The microphone has to be off (`resting`, `ending` or `off`) within two seconds. A voice without `typing` gets `hush` instead.
+- **`spent`** (Understudy): `{"id":12,"do":"spent","dollars":0.0004321}` for each request of the voice's own to Claude; the reply is `{"id":12,"ok":true}`. It counts for the limits a day and a month. From 0 to 1, anything else is an error.
+- **`recent`** in the reply to `hello`, from version 5 on: up to ten of the user's own latest tasks, the newest first, in the user's words with what they added, 300 characters each. Only for names that are heard wrong. Nothing of an agent's is in it, and it is no order to do anything.
+- **`problem`** in `call` with any state: why there is no answer right now, such as no connection. The box shows it until a state comes without it.
+- **Several tasks in one go:** one `task` each, in the order they were said, from the second on with `"with"`: the number of the one before. They belong to one request: the first one is in front, and the others work behind it. "This page" means for all of them what the user had in front of them when they said it.
+- **`"opened": true`** in `done` only for what the user has in front of them at that moment. One that ended behind something else has no `opened`: it is ready, and a button at the notch brings it up.
 
 ## Trying it
 

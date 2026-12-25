@@ -48,9 +48,11 @@ enum Menus {
 
 /// Pictures of the user's screen, only of the one app a task works in.
 enum Screen {
+    /// A test never asks for the real screen.
+    nonisolated(unsafe) static var isAllowed: () -> Bool = { CGPreflightScreenCaptureAccess() }
     /// The window that starts at this place, with the app's other windows that lie over it. macOS has to allow that ("Screen & System Audio Recording"), and is never made to ask here.
     static func picture(of pid: pid_t, at p: CGPoint) async throws -> CGImage {
-        guard CGPreflightScreenCaptureAccess() else { throw Failure("macOS doesn't let \(Home.name) take pictures of the screen yet; use the text") }
+        guard isAllowed() else { throw Failure("macOS doesn't let \(Home.name) take pictures of the screen yet; use the text") }
         let all = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true), mine = all.windows.filter { $0.owningApplication?.processID == pid && $0.frame.width > 40 && $0.frame.height > 20 }
         guard let main = mine.first(where: { abs($0.frame.minX - p.x) < 2 && abs($0.frame.minY - p.y) < 2 }) ?? mine.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
               let screen = all.displays.first(where: { $0.frame.intersects(main.frame) }) else { throw Failure("the window isn't on the screen") }

@@ -42,6 +42,8 @@ package protocol SafariBridge: AnyObject {
     var isInFront: Bool { get }
     /// Whether this window is what the user sees: Safari's first one on the Space they are on, with Safari in front.
     func isSeen(_ window: Int) -> Bool
+    /// Whether it isn't farther away than a new window would be: on the Space they are on, also behind others, or anywhere while they are in an app in full screen.
+    func isNear(_ window: Int) -> Bool
     /// The seconds since the user last clicked or pressed a key.
     var sincePressed: Double { get }
 }
@@ -109,7 +111,9 @@ package final class SafariSurface: Surface {
     var isLive: Bool { !isOver && !isGone }
     /// Another task has worked in this tab. What this one saw there may be gone, also what has the keyboard.
     private var wasLent = false
-    func lend() { wasLent = true }
+    /// The task that was in this tab before, and waits until this one is done with it.
+    private var lender: String?
+    func lend(to other: SafariSurface) { (wasLent, other.lender) = (true, mark) }
 
     /// Never the name of a place that is off limits: this is shown and said out loud.
     package var place: String { URL(string: address).flatMap { Self.isOpen($0) ? $0.host() : nil } ?? "Safari" }
@@ -162,9 +166,11 @@ package final class SafariSurface: Surface {
         func isOurs(_ i: Int) -> Bool { ours.contains(i + 1 < tab.index ? i + 1 : i + 2) }
         return now.indices.allSatisfy { others.indices.contains($0) ? now[$0] == others[$0] || isOurs($0) : isOpening || isOurs($0) }
     }
+    /// The pages of their other tasks there. Not the one whose tab this task was told to work in.
+    private func besides(_ window: Int) -> [SafariSurface] { scene?.others(than: self, in: window).filter { $0.mark != lender } ?? [] }
     /// Whether the user has moved the tabs, and another task's is here now.
     private func isAnothers(_ now: (address: String, others: [String])) async throws -> Bool {
-        let some = scene?.others(than: self, in: tab.window) ?? []
+        let some = besides(tab.window)
         guard !some.isEmpty else { return false }
         func row(_ i: Int) -> String? { let k = i < tab.index ? i - 1 : i - 2; return now.others.indices.contains(k) ? now.others[k] : nil }
         if some.contains(where: { $0.address == now.address && $0.tab.index != tab.index && row($0.tab.index) != $0.address }) { return true }
@@ -178,19 +184,31 @@ package final class SafariSurface: Surface {
     /// Looks for our mark, and only among tabs where we left it.
     private func find() async throws -> Bool {
         guard !marks.isEmpty else { return false }
-        for t in try await bridge.tabs() where !t.isPrivate && Self.host(t.address).map(marks.contains) == true {
-            guard try await isMarked(t.tab) else { continue }
-            _ = take(t.tab, t.address, try await bridge.at(t.tab)?.others ?? [])
-            isSure = true
-            return true
+        var before: [String] = []
+        // Once more when they have just moved tabs, because it could have gone from one place to another between two looks.
+        for _ in 0..<4 {
+            let all = try await bridge.tabs()
+            for t in all where !t.isPrivate && Self.host(t.address).map(marks.contains) == true {
+                guard (try? await isMarked(t.tab)) == true else { continue }
+                _ = take(t.tab, t.address, try await bridge.at(t.tab)?.others ?? [])
+                isSure = true
+                return true
+            }
+            let now = all.map { "\($0.tab.window) \($0.tab.index) \($0.address)" }
+            if now == before { break }
+            before = now
+            try await Task.sleep(for: .milliseconds(60))
         }
         return false
     }
 
     // MARK: Before it is let in
 
-    package enum Kind: Equatable { case signIn, signedOut, signedIn, unclear }
-    /// What kind of page this is. Our own script answers with seven times yes or no, and nothing else of the page comes out.
+    package enum Kind: Equatable { case signIn, signedOut, signedIn, unclear
+        /// It wants to see first that they are human, and shows nothing else until then.
+        case check
+    }
+    /// What kind of page this is. Our own script answers with eight times yes or no, and nothing else of the page comes out.
     package func kind() async throws -> Kind {
         let ask = #"""
         (()=>{const seen=e=>{const b=e.getBoundingClientRect(),s=getComputedStyle(e);return b.width>8&&b.height>8&&s.visibility!='hidden'&&+s.opacity!=0},all=s=>[...document.querySelectorAll(s)];
@@ -198,11 +216,15 @@ package final class SafariSurface: Surface {
         const IN=/^(log ?[io]n|sign ?in|anmelden|einloggen|se connecter|connexion|s.identifier|iniciar sesi[oó]n|acceder|entrar|accedi|aanmelden|inloggen|logga in|log ind|logg inn|zaloguj( si[eę])?|войти|giri[sş]( yap)?|تسجيل الدخول|登录|登入|ログイン|로그인)$/i,OUT=/^(log ?(out|off)|sign ?(out|off)|abmelden|ausloggen|se d[eé]connecter|d[eé]connexion|cerrar sesi[oó]n|salir|sair|esci|uitloggen|afmelden|logga ut|log ud|logg ut|wyloguj( si[eę])?|выйти|[cç]ıkı[sş]( yap)?|تسجيل الخروج|退出(登录)?|登出|ログアウト|로그아웃)\b/i;
         const ME=/\b(account|user|profile) (menu|switcher|navigation)|user navigation|google account|signed in as|^(my|your) (courses|files|drive|documents|projects|dashboard|library|workspace|feed)$|^(notifications|inbox|dashboard|(account|user|profile|workspace) (settings|preferences))$|^welcome back\b/i;
         let i=false,o=false,m=!!document.querySelector('meta[name=user-login]:not([content=""])');for(const e of all('a,button,[role=button],[role=menuitem],input[type=submit]').slice(0,4000)){const l=(e.getAttribute('aria-label')||e.title||'').trim();if(!m&&l.length<100&&ME.test(l))m=true;const t=(e.innerText||e.value||l).replace(/\s+/g,' ').trim();if(!t||t.length>40)continue;if(!m&&ME.test(t))m=true;if(OUT.test(t))o=true;else if(!i&&IN.test(t)&&seen(e))i=true}
-        return[p.length==1&&!/new-password/.test(p[0].autocomplete),name,(document.body?.innerText||'').length<2500,o,i,m,all('input[autocomplete~=one-time-code],input[name*=otp i],input[id*=otp i],input[name*=passcode i],input[name*=verificationcode i],input[name*=verification_code i],input[name*=onetimecode i],input[name*=mfa i],input[name*=totp i]').some(seen)].map(x=>x?1:0).join('')})()
+        const big=e=>{const b=e.getBoundingClientRect();return seen(e)&&b.width>200&&b.height>200},short=(document.body?.innerText||'').length<2500;
+        const check=short&&(/^(just a moment|attention required|verify(ing)? (that )?you are (a )?human|are you a (robot|human)|(robot|human) (check|verification)|security (check|verification))/i.test(document.title)||!!document.querySelector('#challenge-form,#challenge-stage,#cf-challenge-running,#px-captcha,iframe[src*="captcha-delivery.com"],form#captcha-form')||/^\/sorry\//.test(location.pathname)&&/(^|\.)google\./.test(location.hostname))||all('iframe[src*="/recaptcha/"][src*="bframe"],iframe[src*="hcaptcha.com"][src*="frame=challenge"],iframe[src*="arkoselabs.com"],iframe[src*="funcaptcha.com"]').some(big);
+        return[p.length==1&&!/new-password/.test(p[0].autocomplete),name,(document.body?.innerText||'').length<2500,o,i,m,all('input[autocomplete~=one-time-code],input[name*=otp i],input[id*=otp i],input[name*=passcode i],input[name*=verificationcode i],input[name*=verification_code i],input[name*=onetimecode i],input[name*=mfa i],input[name*=totp i]').some(seen),check].map(x=>x?1:0).join('')})()
         """#
-        guard let u = try await here(), let r = try await raw(ask), r.count == 7 else { return .signedIn }
+        guard let u = try await here(), let r = try await raw(ask), r.count == 8 else { return .signedIn }
         let f = r.map { $0 == "1" }
-        return SignedOut.kind(u, password: f[0], name: f[1], isShort: f[2], canLeave: f[3], canSignIn: f[4], hasMenu: f[5], code: f[6])
+        let kind = SignedOut.kind(u, password: f[0], name: f[1], isShort: f[2], canLeave: f[3], canSignIn: f[4], hasMenu: f[5], code: f[6])
+        // Where they sign in, that is a part of it.
+        return kind != .signIn && f[7] ? .check : kind
     }
     /// From here on pages of this site are read. `allowed`: the user has agreed to their login there.
     package func accept(_ s: String, allowed: Bool, messages m: Bool = false) {
@@ -230,7 +252,7 @@ package final class SafariSurface: Surface {
     const ask=(kind,m,no,value)=>{const t=String(m??''),r=A.reply;A.reply=null;if(r&&r.text===t&&Date.now()<r.until)return kind=='prompt'?r.value:true;A.asked={kind,text:t};return no};
     window.alert=m=>{if(!on())return was.alert.call(window,m);A.asked={kind:'alert',text:String(m??'')}};window.confirm=m=>on()?ask('confirm',m,false):was.confirm.call(window,m);window.prompt=(m,d)=>on()?ask('prompt',m,null):was.prompt.call(window,m,d);
     window.open=(u,...r)=>{if(!on())return was.open.call(window,u,...r);if(u)location.href=u;return null};hear('click',e=>{const a=on()&&e.composedPath().find(x=>x.tagName=='A'&&x.target);if(a){const t=a.target;a.removeAttribute('target');setTimeout(()=>a.setAttribute('target',t),0)}});
-    hear('beforeunload',e=>{if(!on())return;A.leaving=Date.now();if(mine)e.stopImmediatePropagation()});
+    hear('beforeunload',e=>{if(!on())return;A.leaving=Date.now();if(mine)e.stopImmediatePropagation()});hear('popstate',()=>{A.leaving=0});
     for(const k in was)own[k]=window[k];A.undo=()=>{for(const k in was)if(window[k]===own[k])window[k]=was[k];for(const[k,f]of ear)removeEventListener(k,f,true)};
     """#
 
@@ -266,9 +288,16 @@ package final class SafariSurface: Surface {
                 // Another host of the site, or the first page of it. Where our mark was already, this is one of theirs, unless the site has just thrown it away.
                 if let h = Self.host(address), marks.contains(h) {
                     if try await find() { continue }
-                    guard isTheirTurn || seenAt.timeIntervalSinceNow > -1.5 else { isGone = true; throw Failure(Self.gone) }
+                    // Where they have the very same page open twice, nobody can tell whether it is ours that has lost its mark, or the other one that they have put here.
+                    guard isTheirTurn || !others.contains(address) else { isGone = true; throw Failure(Self.gone) }
                 }
-                guard try await bridge.run("(()=>{const h=location.hostname,S=\(Self.quoted(site));if(!(h===S||h.endsWith('.'+S)))return'no';sessionStorage.setItem(\(Self.quoted(mark)),'1');return'yes'})()", in: tab) == "yes" else { return nil }
+                // The marks of their other tasks: where one of these is, it is that task's page.
+                let anothers = String(decoding: (try? JSONEncoder().encode(besides(tab.window).map(\.mark))) ?? Data("[]".utf8), as: UTF8.self)
+                switch try await bridge.run("(()=>{const h=location.hostname,S=\(Self.quoted(site));if(!(h===S||h.endsWith('.'+S)))return'no';if(\(anothers).some(m=>sessionStorage.getItem(m)))return'other';sessionStorage.setItem(\(Self.quoted(mark)),'1');return'yes'})()", in: tab) {
+                case "yes": break
+                case "other": isGone = true; throw Failure(Self.gone)
+                default: return nil
+                }
                 if let h = Self.host(address) { marks.insert(h) }
             default: return nil
             }
@@ -294,9 +323,11 @@ package final class SafariSurface: Surface {
 
     package func settle() async throws {
         let end = Date().addingTimeInterval(8), soft = Date().addingTimeInterval(1.2)
-        var last = -1, still = 0
+        var isFirst = true
         while Date() < end {
-            try await Task.sleep(for: .milliseconds(60))
+            // It may be there already, so it looks first and waits then.
+            if !isFirst { try await Task.sleep(for: .milliseconds(30)) }
+            isFirst = false
             guard let u = try await here() else { return }
             guard isLetIn(u) else {
                 // Not let in yet: only whether it has loaded. A page that is off limits isn't even asked that.
@@ -304,12 +335,16 @@ package final class SafariSurface: Surface {
                 if try await raw("document.readyState=='loading'||!document.body||window.__agentLeft?'':'1'") == "1" { return }
                 continue
             }
-            let n = try await run("return document.readyState=='loading'||!A.styled()||Date.now()-(A.leaving||0)<4000?-1:A.changes") as? Int
-            guard let n, n >= 0 else { still = 0; continue }
-            still = n == last ? still + 1 : 0
-            last = n
-            if still >= 2 || Date() > soft { return }
+            // The page itself knows how long nothing has changed. After a step of ours it gets a moment more, because what the step brings can come late.
+            guard let still = try await run("const t=Date.now();return document.readyState=='loading'||!A.styled()||t-(A.leaving||0)<4000?null:Math.min(t-A.last-120,t-(A.acted||0)-220)") as? Int else { continue }
+            if still >= 0 || Date() > soft { return }
         }
+    }
+    /// Whether the page is only a frame so far, and its text is still to come: many build themselves after they have loaded.
+    /// `letters` is what can be read of it by now. With more than a menu's worth of them nobody has to wait.
+    func isFilling(_ letters: Int) async throws -> Bool {
+        guard letters < 500 else { return false }
+        return try await run("return performance.now()<4000&&document.scripts.length>3&&(document.readyState!='complete'||\(letters < 200)&&Date.now()-A.last<700)") as? Bool ?? false
     }
 
     private func json(_ a: Action) -> String {
@@ -343,7 +378,7 @@ package final class SafariSurface: Surface {
         guard let u = try await here() else { return Self.gone }
         guard isLetIn(u) else { return "another page has come up in the tab, which the user hasn't let you see yet, so nothing was done. Look first" }
         if a.kind == "goto" {
-            if a.text?.lowercased() == "back" { _ = try await run("A.leaving=Date.now();history.back()", acts: true); return nil }
+            if a.text?.lowercased() == "back" { return try await run("if(history.length<2)return 1;A.leaving=Date.now();history.back()", acts: true) as? Int == 1 ? "there is no page before this one" : nil }
             guard let t = a.text, let u = URL(string: t), u.scheme == "https", let h = u.host() else { return "goto needs a full https address, or back" }
             if let no = Rules.site(u, askedByUser: true, signedIn: true) { return no }
             guard Logins.site(h) == self.site else { return "use open for another site" }
@@ -357,10 +392,10 @@ package final class SafariSurface: Surface {
             guard let q = asked, let l = last else { return "nothing is asked there any more. Look first" }
             asked = nil
             // In one script, so that a yes is never left lying there for something later.
-            return try await finish(try await run("A.reply={text:\(Self.quoted(q.text)),value:\(Self.quoted(a.text ?? "")),until:Date.now()+3000};return A.act(\(json(l)))", acts: true))
+            return try await finish(try await run("A.reply={text:\(Self.quoted(q.text)),value:\(Self.quoted(a.text ?? "")),until:Date.now()+3000};A.acted=Date.now();return A.act(\(json(l)))", acts: true))
         }
         (asked, last) = (nil, a)
-        return try await finish(try await run("A.reply=null;return A.act(\(json(a)))", acts: true))
+        return try await finish(try await run("A.reply=null;A.acted=Date.now();return A.act(\(json(a)))", acts: true))
     }
     private func finish(_ first: Any?) async throws -> String? {
         var r = first as? String
@@ -371,12 +406,18 @@ package final class SafariSurface: Surface {
         return r == WebSurface.renamed ? "what it says changed, so nothing was pressed. Look again" : r
     }
 
+    /// Whether this is certainly our tab and not one of theirs with the very same page, which would be sent away from under their eyes.
+    private func isNoTwin() async throws -> Bool {
+        guard others.contains(address) else { return true }
+        if try await isMarked(tab) { return true }
+        return try await find()
+    }
     /// Another page in the same tab. It has to be let in anew.
     package func go(to u: URL) async -> Bool {
-        guard !isTheirs, let was = try? await here(), isSure else { return false }
+        guard !isTheirs, let was = try? await here(), isSure, (try? await isNoTwin()) == true else { return false }
         func bare(_ u: URL) -> String { u.absoluteString.prefix { $0 != "#" }.description }
         // Until this is gone, what is there is still the page before.
-        if bare(was) != bare(u) { _ = try? await raw("(window.__agentLeft=1,'')") }
+        if bare(was) != bare(u) { _ = try? await raw("(window.__agentLeft=1,addEventListener('pageshow',()=>{window.__agentLeft=0;if(window.__agent)__agent.leaving=0}),'')") }
         guard (try? await bridge.go(u, in: tab, from: address)) != nil else { return false }
         (site, isAllowed, messages, asked, last, address) = (nil, false, false, nil, nil, (try? await bridge.at(tab)?.address) ?? address)
         return true
@@ -388,7 +429,7 @@ package final class SafariSurface: Surface {
         return (try? await bridge.tabs().first { $0.tab == tab })?.isShown == true
     }
     /// Whether its window is what they see, also after this task is over. They may have gone on from its page to another one there.
-    func sight() -> @MainActor () -> Bool { { [bridge, window = tab.window] in bridge.isSeen(window) } }
+    package func sight() -> @MainActor () -> Bool { { [bridge, window = tab.window] in bridge.isSeen(window) } }
     /// Whether the user has seen it since it was opened.
     package private(set) var wasShown = false
     /// Puts it before the user, wherever they are. False when it is gone, or didn't come.
@@ -397,10 +438,12 @@ package final class SafariSurface: Surface {
         if isThere { isBefore() }
         return isThere
     }
+    /// The user had this very page before them when they spoke of it, so it isn't brought to them again when they have gone on.
+    func wasBefore() { wasShown = true }
     /// The user has it in front of them.
     func isBefore() { wasShown = true; scene?.shows(task, isSeen: sight(), bring: again()) }
     /// Brings it to the front again, also after this task is over, as long as it is still open.
-    func again() -> @MainActor () async -> Bool {
+    package func again() -> @MainActor () async -> Bool {
         { [bridge, tab, address] in
             var at = tab
             return (try? await bridge.bring {

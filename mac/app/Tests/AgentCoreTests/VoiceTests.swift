@@ -78,7 +78,7 @@ private final class Caller: @unchecked Sendable {
             let c = Caller(p)
             c.say(["id": 1, "do": "hello", "version": version])
             let hello = await c.hear()
-            #expect(hello["version"] as? Int == 5 && hello["can"] as? [String] == ["front", "tabs"])
+            #expect(hello["version"] as? Int == 5 && hello["can"] as? [String] == ["front", "tabs", "spent"])
             c.say(["id": 2, "do": "task", "goal": "look it up in the background"])
             let t = await c.hear(), id = try #require(t["task"] as? Int)
             #expect(t["background"] as? Bool == true)
@@ -113,6 +113,30 @@ private final class Caller: @unchecked Sendable {
             desk.stopAll()
             line.close()
         }
+    }
+
+    /// "Go on" after something that was cut off, said as a task or meant for that one.
+    @Test func goingOnByVoice() async throws {
+        let p = path(), desk = Desk(file: nil) { _, _ in .init(state: .failed, answer: "Not finished after 10 minutes.", isCut: true) }, line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        let c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5])
+        _ = await c.hear()
+        let a = desk.add("find a train", from: "You", byUser: true).id
+        func reply() async -> [String: Any] { var r = await c.hear(); while r["event"] != nil { r = await c.hear() }; return r }
+        func cut(_ id: Int) async { for _ in 0..<300 where desk.lastCut != id { try? await Task.sleep(for: .milliseconds(10)) }; #expect(desk.lastCut == id) }
+        await cut(a)
+        c.say(["id": 2, "do": "task", "goal": "go on"])
+        let b = try #require(await reply()["task"] as? Int)
+        #expect(desk.job(b)?.goal == "find a train" && desk.job(b)?.follows == a && desk.job(b)?.spoken == true)
+        await cut(b)
+        c.say(["id": 3, "do": "status", "task": b])
+        #expect((await reply()["tasks"] as? [[String: Any]])?.first?["cut"] as? Bool == true)
+        c.say(["id": 4, "do": "resume", "task": b])
+        let n = try #require((await reply()["tasks"] as? [Int])?.first)
+        #expect(desk.job(n)?.follows == b)
+        line.close()
     }
 
     /// The key starts the call, what Talk Back says about it is shown, and typed tasks are part of it.
@@ -200,6 +224,30 @@ private final class Caller: @unchecked Sendable {
         await say("resting", n + 2)
         await say("off", n + 2)
         #expect(line.call == nil && line.problem.isEmpty)
+        line.close()
+    }
+    /// What the voice itself costs counts for the user's limits, and they read why it has no answer while the call goes on.
+    @Test func whatItCostsAndWhyItIsSilent() async throws {
+        let p = path(), (_, line) = try line(p), c = Caller(p)
+        var all: [Double] = []
+        line.spent = { all.append($0) }
+        c.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing"]])
+        #expect((await c.hear()["can"] as? [String]) == ["rest", "spent"])
+        for (n, d) in [0.0004321, 0, -1, 40, Double.infinity].enumerated() where d.isFinite { c.say(["id": 10 + n, "do": "spent", "dollars": d]) }
+        var good = 0
+        for _ in 0..<4 { if await c.hear()["ok"] as? Bool == true { good += 1 } }
+        #expect(good == 2 && all.count == 1 && abs(all[0] - 0.0004321) < 1e-9)
+        line.startCall()
+        let n = try #require(await c.hear()["call"] as? Int)
+        c.say(["id": 2, "do": "call", "call": n, "state": "listening", "problem": "There is no connection to the internet."])
+        _ = await c.hear()
+        #expect(line.call?.problem == "There is no connection to the internet." && line.call?.isOpen == true && line.problem.isEmpty)
+        c.say(["id": 3, "do": "call", "call": n, "state": "listening", "heard": "and now"])
+        _ = await c.hear()
+        #expect(line.call?.problem == "")
+        c.say(["id": 4, "do": "call", "call": n, "state": "off", "problem": "The credit is used up."])
+        _ = await c.hear()
+        #expect(line.call == nil && line.problem == "The credit is used up.")
         line.close()
     }
     /// The first letter switches the microphone off, and the result is said all the same.

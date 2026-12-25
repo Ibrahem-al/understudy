@@ -15,12 +15,13 @@ package enum Media: String, Sendable, CaseIterable {
         }
     }
 
+    package static let nothing = "I pressed play, but nothing started."
     /// What was done, in words for the user, and only what is true. `sounding` tells which players make a sound, and `press` presses the key.
     @MainActor static func run(_ m: Media, sounding: () async -> Set<pid_t>, press: () -> Void, within limit: Double = 3) async throws -> String {
         let before = await sounding()
         func wait(_ done: (Set<pid_t>) -> Bool) async throws -> Bool {
             let end = Date().addingTimeInterval(limit)
-            repeat { try await Task.sleep(for: .milliseconds(100)); if done(await sounding()) { return true } } while Date() < end
+            repeat { try await Task.sleep(for: .milliseconds(30)); if done(await sounding()) { return true } } while Date() < end
             return false
         }
         switch m {
@@ -35,7 +36,7 @@ package enum Media: String, Sendable, CaseIterable {
         case .play:
             if !before.isEmpty { return "It’s playing already." }
             press()
-            return try await wait { !$0.isEmpty } ? "Playing." : "I pressed play, but nothing started."
+            return try await wait { !$0.isEmpty } ? "Playing." : nothing
         case .next, .previous:
             press()
             return m == .next ? "I pressed “next” for what is playing." : "I pressed “previous” for what is playing."
@@ -45,6 +46,8 @@ package enum Media: String, Sendable, CaseIterable {
         guard Access.isAllowed else { throw Missing(.accessibility) }
         return try await Self.run(self, sounding: { await Task.detached { Self.players() }.value }, press: press)
     }
+
+    package static func isSilent() async -> Bool { await Task.detached { players().isEmpty }.value }
 
     /// Players and browsers, with the processes of theirs that make the sound. Calls and games keep their sound open all the time and don't count.
     private static let names = ["com.apple.Music", "com.apple.podcasts", "com.apple.TV", "com.apple.QuickTimePlayerX", "com.apple.Safari", "com.apple.WebKit", "com.spotify.", "com.google.Chrome", "org.chromium.", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.",
