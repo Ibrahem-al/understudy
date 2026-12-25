@@ -144,21 +144,42 @@ public sealed class AppTests : Checks
             new Thing("folder-report", Node.ListItem, "report.txt") { Can = Can.Select | Can.Press, Rect = new(120, 180, 200, 20) }) { Rect = new(120, 180, 300, 60) };
         var fileCombo = new Thing("filename", Node.ComboBox, "File name:", new Thing("file-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 260, 200, 20) }) { Value = "*.txt", Can = Can.Write | Can.Open, IsOpen = false, TakesFocus = false, Rect = new(120, 260, 220, 20) };
         a.Popups["filename"] = [new("hist-old", Node.ListItem, "earlier.txt") { Can = Can.Select | Can.Press, Rect = new(120, 280, 200, 20) }];
+        // Controls that open immediately and populate their entries 0.4 s later.
+        var slowSelect = new Thing("slow-colour", Node.ComboBox, "Slow colour")
+        {
+            Value = "Red", Can = Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 410, 150, 20),
+            Options = [new("sc-blue", Node.ListItem, "Blue") { Can = Can.Select | Can.Press }],
+        };
+        var slowMenu = new Thing("slow-menu", Node.Button, "More") { Can = Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 440, 100, 20) };
+        a.Popups["slow-menu"] = [new("sm-export", Node.MenuItem, "Export") { Can = Can.Press }];
+        var slowEditable = new Thing("slow-zoom", Node.ComboBox, "Slow zoom")
+        {
+            Value = "100%", Can = Can.Write | Can.Open, IsOpen = false, OpenDelayMs = 400, Rect = new(120, 470, 150, 20),
+            Options = [new("sz-50", Node.ListItem, "50%") { Can = Can.Select | Can.Press }],
+        };
         w.Inside = [title, secret, folderFiles, fileCombo,
             new("filetype", Node.ComboBox, "Save as type:") { Value = "Text Documents (*.txt)", Can = Can.Open, Rect = new(120, 290, 220, 20) },
-            fontList, zoomList];
+            fontList, zoomList, slowSelect, slowMenu, slowEditable];
         v = (await s.Read()).Text;
         Expect(v.Contains("select \"File name:\" = \"*.txt\" (takes any text)") && v.Contains("select \"Save as type:\" = \"Text Documents (*.txt)\"]"), v);
-        int fileBox = Find(v, "select \"File name:"), fontBox = Find(v, "select \"Font"), zoomBox = Find(v, "select \"Zoom");
+        int fileBox = Find(v, "select \"File name:"), fontBox = Find(v, "select \"Font"), zoomBox = Find(v, "select \"Zoom"), slowSelectBox = Find(v, "select \"Slow colour"), slowMenuBtn = Find(v, "menu button \"More"), slowZoomBox = Find(v, "select \"Slow zoom");
         a.Keyboard = "file-edit";
         // Arrows and letters with a dropdown's id stay Unsure as in 1735c7e; typing with its id works when its inner edit has focus without waiting 200 ms.
         Expect(Rules.Judge(Do("type", fileBox, "notes"), await s.About(Do("type", fileBox, "notes")), app: true, theirs: true) == Verdict.Unsure(Kind.Other));
         foreach (var k in new[] { "down", "up", "d" }) Expect(Rules.Judge(Do("key", fileBox, k), await s.About(Do("key", fileBox, k)), app: true, theirs: true) == Verdict.Unsure(Kind.Other), k);
         var beganType = Awake.Now;
         Expect(await act(Do("type", fileBox, "notes")) == "done" && a["file-edit"].Value!.Contains("notes") && Awake.Now - beganType < 0.15, $"{Awake.Now - beganType:0.00} s | {string.Join('|', a.Calls)}");
-        // "report.txt" is written to File name: even though the folder shows a file row of that name.
+        // "report.txt" is written to File name: in under 0.6 s even though the folder shows a file row of that name.
         a.Calls.Clear();
-        Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt" && a.Calls.Contains("write filename") && !a.Calls.Contains("press folder-report"), string.Join('|', a.Calls));
+        var beganFile = Awake.Now;
+        Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt" && a.Calls.Contains("write filename") && !a.Calls.Contains("press folder-report") && Awake.Now - beganFile < 0.6, $"{Awake.Now - beganFile:0.00} s | {string.Join('|', a.Calls)}");
+        // A list, a menu button, and an editable dropdown that open immediately and fill 0.4 s later still choose their entries (never write instead).
+        a.Calls.Clear();
+        Expect(await act(Do("set", slowSelectBox, "Blue")) == "done" && a.Calls.Contains("press sc-blue"), string.Join('|', a.Calls));
+        a.Calls.Clear();
+        Expect(await act(Do("set", slowMenuBtn, "Export")) == "done" && a.Calls.Contains("press sm-export"), string.Join('|', a.Calls));
+        a.Calls.Clear();
+        Expect(await act(Do("set", slowZoomBox, "50%")) == "done" && a.Calls.Contains("press sz-50") && !a.Calls.Contains("write slow-zoom"), string.Join('|', a.Calls));
         // An earlier name from the dropdown's own popup is chosen.
         a.Calls.Clear();
         Expect(await act(Do("set", fileBox, "earlier.txt")) == "done" && a.Calls.Contains("press hist-old") && !a.Calls.Contains("write filename"), string.Join('|', a.Calls));

@@ -221,17 +221,17 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
             isOpened = await app.Open(n, true) || await app.Press(n);
             if (!isOpened) return canWrite ? await Write(n, text, i) : $"[{i}] doesn't open; click it";
             List<string>? last = null;
-            var stable = 0;
+            var since = 0.0;
             for (var k = 0; k < 20 && !all.Any(o => Said(o) == Menus.Bare(text)); k++)
             {
                 await Task.Delay(40);
                 await Fresh();
                 all = options();
+                if (!canWrite) continue;
                 var keys = all.Select(o => o.Key).ToList();
-                var ready = keys.Count > 0 || reading.Same(n)?.IsOpen == true;
-                stable = ready && last != null && keys.SequenceEqual(last) ? stable + 1 : 0;
-                last = keys;
-                if (stable >= 2) break;
+                if (keys.Count == 0) { last = null; continue; }
+                if (last == null || !keys.SequenceEqual(last)) { last = keys; since = Awake.Now; }
+                else if (Awake.Now - since >= 0.2) break;
             }
         }
         if (all.FirstOrDefault(o => Said(o) == Menus.Bare(text)) is not { } m)

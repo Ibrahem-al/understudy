@@ -21,14 +21,17 @@ internal sealed class Thing(string key, int type, string name = "", params Thing
     /// <summary>Whether it gets the keyboard when it is asked to take it.</summary>
     public bool TakesFocus { get; init; } = type == Node.Edit;
     public bool RefusesWrite { get; init; }
+    public int OpenDelayMs { get; init; }
+    public bool OptionsReady { get; set; } = true;
     public List<Thing> Inside { get; set; } = [.. inside];
     /// <summary>Entries that only appear in the tree while the control is open, as in WPF and WinUI dropdowns.</summary>
     public List<Thing> Options { get; init; } = [];
-    public IEnumerable<Thing> All() => (IsOpen == true ? Inside.Concat(Options) : Inside).SelectMany(t => t.All()).Prepend(this);
+    private IEnumerable<Thing> Shown => IsOpen == true && OptionsReady ? Inside.Concat(Options) : Inside;
+    public IEnumerable<Thing> All() => Shown.SelectMany(t => t.All()).Prepend(this);
     public Node Of(string? keyboard) => new Node
     {
         Key = Key, Type = Type, Name = Name, Value = Value, Aria = Aria, Rect = Rect, Can = Can, IsEnabled = IsEnabled, IsSelected = IsSelected, IsPassword = IsPassword, IsDialog = IsDialog, IsOn = IsOn, IsOpen = IsOpen, HasKeyboard = Key == keyboard || Claims, Handle = this,
-    }.Add([.. (IsOpen == true ? Inside.Concat(Options) : Inside).Select(t => t.Of(keyboard))]);
+    }.Add([.. Shown.Select(t => t.Of(keyboard))]);
 }
 
 /// <summary>A program made of a few named things, which writes down what was done to it. It asks the task's pass right before it is clicked or typed into, as the real one does.</summary>
@@ -102,13 +105,27 @@ internal sealed class PretendApp : IApp
         if (n.Handle is Thing { Type: Node.ComboBox } box && box.Can.HasFlag(Can.Open))
         {
             box.IsOpen = isOpen;
-            if (menus.TryGetValue(n.Key, out var list)) { if (isOpen) Popup(n.Key, list); else Shut(); }
+            if (isOpen && box.OpenDelayMs > 0)
+            {
+                box.OptionsReady = false;
+                if (menus.TryGetValue(n.Key, out var delayed)) { Popup(n.Key, []); _ = FillPopupLater(box, n.Key, delayed); }
+                else _ = FillLater(box);
+            }
+            else
+            {
+                box.OptionsReady = true;
+                if (menus.TryGetValue(n.Key, out var list)) { if (isOpen) Popup(n.Key, list); else Shut(); }
+            }
             return Task.FromResult(true);
         }
         if (!menus.TryGetValue(n.Key, out var items)) return Task.FromResult(false);
+        if (n.Handle is Thing btn && isOpen && btn.OpenDelayMs > 0) { btn.IsOpen = true; Popup(n.Key, []); _ = FillPopupLater(btn, n.Key, items); return Task.FromResult(true); }
+        if (n.Handle is Thing t) t.IsOpen = isOpen;
         if (isOpen) Popup(n.Key, items); else Shut();
         return Task.FromResult(true);
     }
+    private static async Task FillLater(Thing box) { await Task.Delay(box.OpenDelayMs); if (box.IsOpen == true) box.OptionsReady = true; }
+    private async Task FillPopupLater(Thing owner, string key, List<Thing> items) { await Task.Delay(owner.OpenDelayMs); if (owner.IsOpen == true) { Shut(); Popup(key, items); } }
     public Task<bool> Write(Node n, string text) { if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Write) || t.RefusesWrite) return Task.FromResult(false); t.Value = text; Calls.Add($"write {t.Key}"); return Task.FromResult(true); }
     public Task<bool> Focus(Node n) { if (n.Handle is not Thing { TakesFocus: true } t) return Task.FromResult(false); Keyboard = t.Key; return Task.FromResult(true); }
     public Task<bool> Raise(Node window) { Calls.Add($"raise {window.Name}"); return Task.FromResult(true); }
