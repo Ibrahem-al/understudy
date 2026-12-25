@@ -21,15 +21,17 @@ delete_keychain_items() { # label, security args…
 }
 
 uninstall() {
-    local answer="" everything="" drop_copies="" had_voice="" arg p v a
+    local answer="" everything="" keep="" drop_copies="" had_voice="" our_phonon="" phonon_cache="$HOME/Library/Application Support/PhononTTS/models" arg p v a
     [[ ! -d "$APP" || "$(id_of "$APP")" == "$APP_ID" ]] || stop "$APP has another id, \"$(id_of "$APP")\", so it isn't the one from this folder. Put its ids into mac/local.env if you want it gone."
     for arg in "$@"; do case "$arg" in
-        --everything) everything=1; answer=y;;
-        --keep) answer=n;;
+        --everything) everything=1;;
+        --keep) keep=1;;
         --copies) drop_copies=1;;
     esac; done
+    [[ -z "$everything" || -z "$keep" ]] || stop "use either --everything or --keep."
     [[ -z "$drop_copies" || -n "$everything" ]] || stop "--copies only goes with --everything."
-    [[ -z "$everything" || "$answer" != n ]] || stop "use either --everything or --keep."
+    [[ -z "$everything" ]] || answer=y
+    [[ -z "$keep" ]] || answer=n
     echo "This removes Understudy, its command, its entries in your agents' settings, the speech models, its signing certificate and what was built in $MAC."
     if [[ -z "$answer" ]]; then
         if [[ -t 0 ]]; then
@@ -40,7 +42,7 @@ uninstall() {
     fi
     if [[ -n "$everything" && -z "$drop_copies" && -t 0 && -d "$DATA/Copies" ]]; then
         echo "Copies of your files before agents changed them are in $DATA/Copies:"
-        ls -A "$DATA/Copies" | sed 's/^/  /'
+        (ls -A "$DATA/Copies" 2>/dev/null || echo "(cannot be listed)") | sed 's/^/  /'
         read -r -p "Delete those copies too? This can't be undone. [y/N] " a
         [[ "$a" != [yY]* ]] || drop_copies=1
     fi
@@ -52,6 +54,10 @@ uninstall() {
         done
     fi
     [[ ! -d "$APP/Contents/Helpers/Voice.app" ]] || had_voice=1
+    if [[ -f "$phonon_cache/bundle.json" ]]; then
+        if [[ -f "$APP/Contents/Helpers/Voice.app/Contents/Resources/Models/bundle.json" ]] && cmp -s "$APP/Contents/Helpers/Voice.app/Contents/Resources/Models/bundle.json" "$phonon_cache/bundle.json"; then our_phonon=1
+        elif [[ -f "$PHONON/bundle.json" ]] && cmp -s "$PHONON/bundle.json" "$phonon_cache/bundle.json"; then our_phonon=1; fi
+    fi
     remove_agents
     echo "Removed:"
     if [[ "$(readlink "$COMMAND" 2>/dev/null)" == "$PROGRAM" ]]; then gone "the command" "$COMMAND"; rmdir "$HOME/.local/bin" "$HOME/.local" 2>/dev/null || true; fi
@@ -86,10 +92,15 @@ uninstall() {
     gone "its locks" "$DATA/lock" "$DATA/understudy.sock" "$DATA/voice.sock"
     if [[ -d "$DATA/Copies" ]]; then
         echo "Kept copies of your files before agents changed them: $DATA/Copies"
-        ls -A "$DATA/Copies" | sed 's/^/  /'
+        (ls -A "$DATA/Copies" 2>/dev/null || echo "(cannot be listed)") | sed 's/^/  /'
+    fi
+    [[ -z "$our_phonon" ]] || echo "Still there (compiled voice model cache): $phonon_cache"
+    if [[ "$answer" == [yY]* && -z "$IS_TEST" && -z "$had_voice" ]]; then
+        [[ ! -d "$HOME/Library/Application Support/Talk Back/Transcripts" ]] || echo "Still there (no Voice.app in the app): $HOME/Library/Application Support/Talk Back/Transcripts"
+        ! security find-generic-password -s "$VOICE_KEY_ITEM" >/dev/null 2>&1 || echo "Still there (no Voice.app in the app): the voice API key in your Keychain ($VOICE_KEY_ITEM)"
     fi
     rmdir "$DATA" 2>/dev/null || true
-    if [[ -d "$DATA" ]]; then echo "Still there: $DATA ($(ls -A "$DATA" | head -5 | tr '\n' ' '))"; fi
+    if [[ -d "$DATA" ]]; then echo "Still there: $DATA ($(ls -A "$DATA" 2>/dev/null | sed -n '1,5p' | tr '\n' ' '))"; fi
     echo "This folder is yours to delete: $(dirname "$MAC")"
     [[ ! -f "$MAC/local.env" ]] || echo "  with your settings for it in mac/local.env"
 }

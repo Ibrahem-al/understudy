@@ -83,7 +83,7 @@ function put(text, keys, value) {
     let out
     if (last) {
         const own = indent(text, last.from), end = last.comma === undefined ? last.to : last.comma + 1
-        out = text.slice(0, end) + (last.comma === undefined ? "," : "") + (own === null ? " " : "\n" + own) + written(own, own !== null) + text.slice(end)
+        out = text.slice(0, end) + (last.comma === undefined ? "," : "") + (own === null ? " " : "\n" + own) + written(own, own !== null) + (last.comma === undefined ? "" : ",") + text.slice(end)
     } else {
         // An empty object. What stands in it, a comment for example, stays.
         const outer = /^\s*/.exec(text.slice(lineStart(text, node.from), node.from))[0], inside = text.slice(node.from + 1, node.to - 1)
@@ -106,15 +106,20 @@ function remove(text, keys) {
     if (n < 0) return text
     const m = node.members[n], before = node.members[n - 1], own = indent(text, m.from)
     // Cut only our entry and the comma that belonged to it, leaving any comments around it untouched.
+    const afterComma = m.comma === undefined ? m.to : m.comma + 1
+    const lineEnd = (() => { const i = text.indexOf("\n", afterComma); return i < 0 ? text.length : i })()
+    const restOfLine = text.slice(afterComma, lineEnd)
+    const hasCodeOnLine = !/^[ \t\r]*(\/\/[^\n]*)?$/.test(restOfLine)
     let from = m.from
-    if (own !== null) { const nl = m.from - own.length - 1; from = nl > 0 && text[nl - 1] === "\r" ? nl - 1 : nl }
+    if (own !== null && !hasCodeOnLine) { const nl = m.from - own.length - 1; from = nl > 0 && text[nl - 1] === "\r" ? nl - 1 : nl }
     let out
     if (m.comma !== undefined) {
-        const after = own === null && text[m.comma + 1] === " " ? m.comma + 2 : m.comma + 1
+        let after = m.comma + 1
+        if (own === null || hasCodeOnLine) while (after < text.length && (text[after] === " " || text[after] === "\t")) after++
         if (/^[ \t]*$/.test(text.slice(m.to, m.comma))) out = text.slice(0, from) + text.slice(after)
         else out = text.slice(0, from) + text.slice(m.to, m.comma) + text.slice(after)
     } else if (before) {
-        if (own === null && from > before.comma + 1 && text[from - 1] === " ") from--
+        if ((own === null || hasCodeOnLine) && from > before.comma + 1 && text[from - 1] === " ") from--
         out = text.slice(0, before.comma) + text.slice(before.comma + 1, from) + text.slice(m.to)
     } else {
         out = text.slice(0, from) + text.slice(m.to)
@@ -130,9 +135,12 @@ function remove(text, keys) {
 function run(argv) {
     const [what, file, ...rest] = argv
     const data = $.NSFileManager.defaultManager.contentsAtPath(file)
+    // NSString's UTF-8 decoder strips a leading BOM, so check the raw bytes first and restore it on write.
+    const hasBom = !data.isNil() && data.length >= 3 && data.subdataWithRange($.NSMakeRange(0, 3)).base64EncodedStringWithOptions(0).js === "77u/"
     const text = data.isNil() ? "" : $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js
     if (text === undefined) throw new Error("it isn't UTF-8")
-    const full = /^\s*$/.test(text) ? "{}\n" : text
+    const body = text.startsWith("\uFEFF") ? text.slice(1) : text
+    const full = /^\s*$/.test(body) ? "{}\n" : body
     let out = ""
     if (what === "get") {
         let o = parse(full).value
@@ -146,5 +154,7 @@ function run(argv) {
     } else if (what === "put") out = put(full, rest.slice(0, -1), JSON.parse(rest[rest.length - 1]))
     else if (what === "remove") out = remove(full, rest)
     else throw new Error("get, has, put or remove")
-    $.NSFileHandle.fileHandleWithStandardOutput.writeData($(out).dataUsingEncoding($.NSUTF8StringEncoding))
+    const stdout = $.NSFileHandle.fileHandleWithStandardOutput
+    if (hasBom && (what === "put" || what === "remove")) stdout.writeData($.NSData.alloc.initWithBase64EncodedStringOptions("77u/", 0))
+    stdout.writeData($(out).dataUsingEncoding($.NSUTF8StringEncoding))
 }

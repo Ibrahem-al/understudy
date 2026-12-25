@@ -33,6 +33,12 @@ read_settings() {
     [[ "$APP_ID" != "$VOICE_ID" ]] || stop "APP_ID and VOICE_ID in mac/local.env have to differ."
 }
 
+signing_password() {
+    local pw=""
+    [[ -f "$SIGNING/password" ]] && pw="$(tr -d '\r\n' < "$SIGNING/password" 2>/dev/null)" || true
+    [[ -n "${pw//[[:space:]]/}" ]] && printf '%s' "$pw" || true
+}
+
 # What to sign with. SIGN_KIND: apple, other, self or none. SIGN_AS: what codesign gets. SIGN_PIN: the certificate the two programs have to share, when it isn't one of Apple's. SIGN_WORDS: for people.
 # A certificate that was made here once is used from then on, so that a new one from Apple doesn't cost all the permissions. SIGN_IDENTITY changes that.
 choose_identity() { # look: only says what it would be
@@ -50,7 +56,7 @@ choose_identity() { # look: only says what it would be
     fi
     SIGN_KIND=self; SIGN_WORDS="a certificate made on this Mac"; SIGN_AS=""
     if [[ -f "$SIGNING/certificate.pem" ]]; then
-        [[ "${1:-}" == look || ( -f "$SIGNING/signing.keychain-db" && -s "$SIGNING/password" ) ]] ||
+        [[ "${1:-}" == look || ( -f "$SIGNING/signing.keychain-db" && -n "$(signing_password)" ) ]] ||
             stop "the signing keychain in $SIGNING is missing or damaged. Move $SIGNING away and run mac/setup.sh again; macOS will ask for permissions once more."
     elif [[ "${1:-}" != look ]]; then
         make_certificate
@@ -75,11 +81,11 @@ make_certificate() {
     rm -f "$SIGNING/signing.keychain-db"
     # Through its standard input: a password among a program's arguments can be read by others.
     security -i > "$work/log" 2>&1 <<COMMANDS || true
-create-keychain -p $password "$SIGNING/signing.keychain-db"
+create-keychain -p "$password" "$SIGNING/signing.keychain-db"
 set-keychain-settings "$SIGNING/signing.keychain-db"
-unlock-keychain -p $password "$SIGNING/signing.keychain-db"
+unlock-keychain -p "$password" "$SIGNING/signing.keychain-db"
 import "$work/both.p12" -k "$SIGNING/signing.keychain-db" -f pkcs12 -P once -T /usr/bin/codesign
-set-key-partition-list -S apple-tool:,apple: -s -k $password "$SIGNING/signing.keychain-db"
+set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$SIGNING/signing.keychain-db"
 COMMANDS
     if ! security find-identity -p codesigning "$SIGNING/signing.keychain-db" 2>/dev/null | grep -qF "$CERTIFICATE_NAME"; then
         cat "$work/log" >&2; rm -rf "$work" "$SIGNING"; stop "the certificate could not be put into its keychain."
@@ -90,10 +96,13 @@ COMMANDS
 
 sign() { # everything for codesign except what to sign with
     [[ "$SIGN_KIND" == self ]] || { codesign --force --options runtime --sign "$SIGN_AS" "$@"; return; }
-    local err ok=0
-    [[ -f "$SIGNING/signing.keychain-db" && -s "$SIGNING/password" ]] ||
+    local pw err ok=0
+    pw="$(signing_password)"
+    [[ -f "$SIGNING/signing.keychain-db" && -n "$pw" ]] ||
         stop "the signing keychain in $SIGNING is missing or damaged. Move $SIGNING away and run mac/setup.sh again; macOS will ask for permissions once more."
-    err="$(security -i 2>&1 >/dev/null <<< "unlock-keychain -p $(cat "$SIGNING/password") \"$SIGNING/signing.keychain-db\"")" || ok=$?
+    pw="${pw//\\/\\\\}"; pw="${pw//\"/\\\"}"
+    err="$(security -i 2>&1 >/dev/null <<< "unlock-keychain -p \"$pw\" \"$SIGNING/signing.keychain-db\"")" || ok=$?
+    err="${err%$'\n'}"
     [[ $ok == 0 && -z "$err" ]] ||
         stop "the signing keychain in $SIGNING could not be opened (${err:-exit $ok}). Move $SIGNING away and run mac/setup.sh again; macOS will ask for permissions once more."
     codesign --force --options runtime --keychain "$SIGNING/signing.keychain-db" --sign "$SIGN_AS" "$@" || ok=$?

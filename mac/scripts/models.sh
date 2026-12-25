@@ -10,20 +10,23 @@ size() { stat -f %z "$1" 2>/dev/null || echo 0; }
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 fetch() { # what it is, address, checksum, file. Goes on where it stopped
-    local part="$4.part" had="" rc=0 opts=(-fL --retry 3 --retry-delay 2 --connect-timeout 20)
+    local part="$4.part" had="" rc=0 code="" opts=(-fL --retry 3 --retry-delay 2 --connect-timeout 20)
     [[ -t 2 ]] && opts+=(--progress-bar) || opts+=(-sS)
     mkdir -p "$(dirname "$4")"
     if [[ -f "$4" && "$(sum "$4")" == "$3" ]]; then return; fi
     echo "  Downloading $1 …"
     if [[ ! -f "$part" || "$(sum "$part")" != "$3" ]]; then
         [[ ! -f "$part" ]] || had=1
-        curl "${opts[@]}" -C - -o "$part" "$2" || rc=$?
-        # A server that rejects the range (33, or 416 -> 22) or an unusable rest: throw it away and try once from the start.
-        if [[ -n "$had" ]] && { [[ $rc == 33 || $rc == 22 ]] || [[ $rc == 0 && "$(sum "$part")" != "$3" ]]; }; then
+        code="$(curl "${opts[@]}" -C - -w '%{http_code}' -o "$part" "$2")" || rc=$?
+        # Start over only when the server rejects the range (33 or HTTP 416) or the finished sum is wrong.
+        if [[ -n "$had" ]] && { [[ $rc == 33 || "$code" == 416 ]] || [[ $rc == 0 && "$(sum "$part")" != "$3" ]]; }; then
             rm -f "$part"; rc=0
             curl "${opts[@]}" -o "$part" "$2" || rc=$?
         fi
-        [[ $rc == 0 ]] || return 1
+        if [[ $rc != 0 ]]; then
+            [[ ! -f "$part" ]] || echo "  $1: kept what was downloaded so far; the next run goes on from there." >&2
+            return 1
+        fi
     fi
     if [[ "$(sum "$part")" != "$3" ]]; then rm -f "$part"; echo "  $1: the download isn't the file it should be, so it was thrown away." >&2; return 1; fi
     mv -f "$part" "$4"

@@ -66,7 +66,7 @@ check() {
     v="$(df -g "$MAC" | awk 'NR==2 {print $4}')"; a=$([[ -n "$WITHOUT" ]] && echo 2 || echo 8)
     if ((v >= a)); then line ok "Free space" "$v GB"; else line missing "Free space" "$v GB. It needs about $a GB while it builds"; fi
     if [[ "$SIGN_KIND" == none ]]; then line you Certificate "none, as mac/local.env says. macOS will forget what you allowed at every update"
-    elif [[ "$SIGN_KIND" == self && -f "$SIGNING/certificate.pem" && ( ! -f "$SIGNING/signing.keychain-db" || ! -s "$SIGNING/password" ) ]]; then
+    elif [[ "$SIGN_KIND" == self && -f "$SIGNING/certificate.pem" && ( ! -f "$SIGNING/signing.keychain-db" || -z "$(signing_password)" ) ]]; then
         line missing Certificate "the signing keychain in $SIGNING is missing or damaged. Move $SIGNING away and run mac/setup.sh again; macOS will ask for permissions once more"
     elif [[ -z "$SIGN_AS" ]]; then line ok Certificate "none from Apple, so the setup makes one that is only for this Mac"
     else line ok Certificate "$SIGN_WORDS"; fi

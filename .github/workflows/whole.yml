@@ -31,7 +31,7 @@ jobs:
             echo "Downloading Metal toolchain …"
             xcodebuild -downloadComponent MetalToolchain
           fi
-          mac/setup.sh check || true
+          mac/setup.sh check
 
       - name: Run mac/setup.sh with voice and self-made certificate
         run: |
@@ -56,7 +56,7 @@ jobs:
             log show --last 2m --style compact --predicate 'process == "TalkBack" OR process == "understudy"' || true
             exit 1
           fi
-          mac/setup.sh check || true
+          mac/setup.sh check
 
       - name: Check signing keychain failure guard
         run: |
@@ -115,6 +115,8 @@ jobs:
               let add = item.merging([kSecValueData: Data("v1".utf8), kSecAttrLabel: "Understudy Keychain check"]) { $1 }
               let s = SecItemAdd(add as CFDictionary, nil)
               print("probe1(\(tag)) add=\(s) read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
+          } else if mode == "read" {
+              print("probe2(\(tag)) after_relaunch: read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
           } else {
               print("probe2(\(tag)) before_update: read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
               let u = SecItemUpdate(item as CFDictionary, [kSecValueData: Data("v2".utf8)] as CFDictionary)
@@ -137,12 +139,43 @@ jobs:
           test -n "$h1" && test -n "$h2" && test "$h1" != "$h2"
           perl -e 'alarm 15; exec @ARGV' "$WORK/probe1" save | tee "$WORK/out1"
           perl -e 'alarm 15; exec @ARGV' "$WORK/probe2" update | tee "$WORK/out2"
+          perl -e 'alarm 15; exec @ARGV' "$WORK/probe2" read | tee "$WORK/out3"
           grep -q 'add=0 read_skip=ok(v1)' "$WORK/out1"
+          grep -q 'before_update: read_skip=err(' "$WORK/out2"
           grep -q 'after_update: update=0 read_skip=ok(v2)' "$WORK/out2"
+          grep -q 'after_relaunch: read_skip=ok(v2)' "$WORK/out3"
+
+      - name: Check real Voice.app Keychain save across rebuild
+        run: |
+          set -euo pipefail
+          VOICE="/Applications/Understudy.app/Contents/Helpers/Voice.app/Contents/MacOS/TalkBack"
+          h1="$(codesign -dvvv /Applications/Understudy.app/Contents/Helpers/Voice.app 2>&1 | sed -n 's/^CDHash=//p')"
+          printf 'sk-%s-test-voice-key-build-1' ant | perl -e 'alarm 15; exec @ARGV' "$VOICE" --set-key
+          perl -e 'alarm 15; exec @ARGV' "$VOICE" --status | tee /tmp/v1.status
+          grep -q 'saved key: readable' /tmp/v1.status
+          # Change the voice binary so the rebuilt bundle has a new CDHash with the same self-made certificate.
+          trap 'git checkout -- mac/voice/Sources/TalkBack/Voice.swift' EXIT
+          sed -i '' 's/speech model:/speech model :/' mac/voice/Sources/TalkBack/Voice.swift
+          mac/setup.sh
+          git checkout -- mac/voice/Sources/TalkBack/Voice.swift
+          h2="$(codesign -dvvv /Applications/Understudy.app/Contents/Helpers/Voice.app 2>&1 | sed -n 's/^CDHash=//p')"
+          echo "Voice.app CDHash: $h1 -> $h2"
+          test -n "$h1" && test -n "$h2" && test "$h1" != "$h2"
+          perl -e 'alarm 15; exec @ARGV' "$VOICE" --status | tee /tmp/v2-before.status
+          grep -q 'saved key: not without a question (' /tmp/v2-before.status
+          printf 'sk-%s-test-voice-key-build-2' ant | perl -e 'alarm 15; exec @ARGV' "$VOICE" --set-key
+          perl -e 'alarm 15; exec @ARGV' "$VOICE" --status | tee /tmp/v2-after.status
+          grep -q 'saved key: readable' /tmp/v2-after.status
 
       - name: Uninstall everything and verify nothing is left
         run: |
-          mac/setup.sh uninstall --everything </dev/null
+          set -o pipefail
+          mac/setup.sh uninstall --everything </dev/null | tee /tmp/uninstall.out
+          grep -q 'the API key in your Keychain (dev.understudy.voice)' /tmp/uninstall.out
+          if security find-generic-password -s dev.understudy.voice >/dev/null 2>&1; then
+            echo "FAILED: voice Keychain item still present after uninstall"
+            exit 1
+          fi
           for p in \
             /Applications/Understudy.app \
             "$HOME/.local/bin/understudy" \

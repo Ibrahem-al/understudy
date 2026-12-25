@@ -19,7 +19,7 @@ git clone https://github.com/Ibrahem-al/understudy ~/understudy
 cd ~/understudy
 mac/setup.sh check     # what is missing. Changes nothing
 mac/setup.sh           # builds and installs it. Without talking: mac/setup.sh --no-voice
-mac/setup.sh agents    # connects Claude Code, Codex, Gemini CLI, Antigravity, Cursor, VS Code, Windsurf and OpenCode
+mac/setup.sh agents    # connects Claude Code, Codex, Gemini CLI, Antigravity, Cursor, VS Code, Windsurf, Devin Desktop and OpenCode
 ```
 
 Everything is built on your Mac from this folder, so keep it. The app goes to `/Applications`, the command `understudy` to `~/.local/bin`. The first build takes a few minutes, longer with the voice. Running it twice does no harm.
