@@ -4,17 +4,17 @@ You were probably given this repo for one of three reasons.
 
 ## 1. "Set this up on my computer"
 
-1. Clone it to a folder that will stay, for example `~/understudy`. Updates are built from there. On Windows, look first whether `windows\setup.ps1` is in it: that version is still being built, and until the script is there, tell the user so and stop.
+1. Clone it to a folder that will stay, for example `~/understudy`. Updates are built from there. The Windows version is new and can't talk yet; read [windows/README.md](windows/README.md) first and tell the user what is missing there.
 2. Find out what is missing. This changes nothing:
    - Mac: `mac/setup.sh check`
-   - Windows (PowerShell): `windows\setup.ps1 -Check`
+   - Windows: `powershell -ExecutionPolicy Bypass -File windows\setup.ps1 -Check`. Windows doesn't run a script from a folder without being asked; the words before its name ask for this one time only. Not in a window that runs as administrator: the setup stops there, and an agent that runs as administrator can't talk to Understudy.
 3. If Xcode is missing on a Mac, ask the user whether they want Understudy with or without talking: talking needs Xcode from the App Store, typing only needs the Command Line Tools (`mac/setup.sh --no-voice`).
 4. Tell the user in one or two sentences what will be installed and what you will need them for. Then run it, giving the command a long time limit (or running it in the background and reading its output):
    - Mac: `mac/setup.sh` (or `mac/setup.sh --no-voice`)
-   - Windows: `windows\setup.ps1` (or `windows\setup.ps1 -NoVoice`)
+   - Windows: `powershell -ExecutionPolicy Bypass -File windows\setup.ps1`
 
-   Without an Apple developer certificate it makes one that is only for this Mac; tell the user what [docs/SETUP.md](docs/SETUP.md#ids-and-certificate) says about that. It says for every step whether it worked. The first build takes several minutes and downloads about 1 GB of speech models; `--no-voice` / `-NoVoice` leaves those out.
-5. Connect the agents on this computer: `mac/setup.sh agents` or `windows\setup.ps1 -Agents`. It says which ones it found and what it writes, keeps a copy of every settings file it changes, and links the skills into `~/.claude/skills` and `~/.agents/skills`. A running agent only sees the new tools after a restart; say so.
+   On a Mac without an Apple developer certificate it makes one that is only for this Mac; tell the user what [docs/SETUP.md](docs/SETUP.md#ids-and-certificate) says about that. It says for every step whether it worked. The first build takes several minutes and on a Mac downloads about 1 GB of speech models; `--no-voice` leaves those out. On Windows it gets .NET 10 from Microsoft if it is missing.
+5. Connect the agents on this computer: `mac/setup.sh agents` or `powershell -ExecutionPolicy Bypass -File windows\setup.ps1 -Agents`. It says which ones it found and what it writes, keeps a copy of every settings file it changes, and links the skills into `~/.claude/skills` and `~/.agents/skills`. A running agent only sees the new tools after a restart; say so.
 6. Run `check` again (without talking: `mac/setup.sh check --no-voice`), and tell the user what is left for them.
 
 **Only the user does these. Never do them for them, and never ask for the values in the chat:**

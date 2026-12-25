@@ -5,7 +5,7 @@ Issues and pull requests are welcome, also small ones, and also when an agent wr
 ## Good places to start
 
 - A site or an app where a task goes wrong. Say what you typed, what happened and what should have happened. Leave out anything private.
-- Windows, see the [branch it is built on](https://github.com/Ibrahem-al/understudy/tree/windows).
+- Windows: it is new. Trying it on a real PC helps most; [windows/README.md](windows/README.md) says what is missing.
 - Words in your language: risky buttons (`Languages.swift`) and how people ask for things (`Words.swift`).
 
 ## Before you open a pull request

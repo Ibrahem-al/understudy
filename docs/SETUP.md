@@ -1,6 +1,6 @@
 # Set it up by hand
 
-This is the Mac. The [Windows version](https://github.com/Ibrahem-al/understudy/tree/windows) is still being built. An agent can do all of it except the part [only you can do](#what-only-you-can-do).
+This is the Mac. For Windows see [windows/README.md](../windows/README.md#set-it-up). An agent can do all of it except the part [only you can do](#what-only-you-can-do).
 
 ## What you need
 

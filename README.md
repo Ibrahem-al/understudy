@@ -4,14 +4,14 @@
 
 Press a key and say "play the newest NASA video", "close all my tabs" or "look up what the museum costs and when it opens". Understudy does it in your own browser and apps, in front of you, or out of sight if you ask for that. Claude Code, Codex and other agents can put work in the same line, for the few things they can't do in the background. They reach you through a small pill at the top of the screen only when they need you: a login, a risky step, or your real cursor.
 
-> **Status: early.** It changes daily. **On a Mac you can set it up now; the Windows version is still being built.** The whole setup is tested on a clean Mac at GitHub, but few people have gone through it yet. If something goes wrong, please open an issue with what it printed.
+> **Status: early.** It changes daily. The whole setup is tested on clean Macs and Windows PCs at GitHub, but few people have gone through it yet. **The Windows version is brand new:** it can't talk yet, and so far it has only run on those test machines, with a stand-in for Claude. [windows/README.md](windows/README.md) says what works there. If something goes wrong, please open an issue with what it printed.
 >
 > | | Mac (Apple silicon; macOS 26, for talking 27) | Windows 11 |
 > |---|---|---|
-> | Setup for anybody | works | being built |
-> | Tasks you type | works | being built, see the [branch](https://github.com/Ibrahem-al/understudy/tree/windows) |
+> | Setup for anybody | works | works |
+> | Tasks you type | works | new, in Edge, Chrome, Firefox and your apps |
 > | Talking with it | works | planned |
-> | Agents' work in line (MCP) | works | being built |
+> | Agents' work in line (MCP) | works | new; web pages out of sight, apps only in a turn on your screen |
 > | Mac apps out of sight (Backstage) | not in this repo yet | does not apply |
 
 ## Set it up: give this repo to your agent
