@@ -270,14 +270,17 @@ public static partial class Rules
     }
     /// <summary>The same on a page where the field is in no form: only its script knows what Return does there, so it can be any button beside the field. Null when none of them does anything that matters.</summary>
     /// <param name="field">What the field is called. Return in a search is mostly for the search.</param>
-    internal static (string? Name, bool IsGuess) Beside(IReadOnlyList<string> names, string field, string around = "", string language = "") =>
-        Risky(names, around, language, app: false).Name is { } risky ? (risky, !Searches(field)) : default;
+    internal static (string? Name, bool IsGuess) Beside(IReadOnlyList<string> names, string field, string around = "", string language = "")
+    {
+        if (Risky(names, around, language, app: false).Name is { } risky) return (risky, !Searches(field));
+        return Strictest(names, around, language) is ({ } s, _) && Press(s, "button", around, language) != Verdict.Fine ? (s, false) : default;
+    }
     /// <summary>What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.</summary>
     internal static Verdict Submits(Control c) => c.Submits is not { } s ? Verdict.Fine : Press(s, "button", c.Around, c.Language) is var v && c.IsGuess && v.Is == Is.Unsure ? Verdict.Ask(v.Kind) : v;
 
     // MARK: Buttons
 
-    private const string innocent = "^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|pay (attention|later (options?|settings|info|details)|stubs?|periods?|scales?|grades?|dates?)$|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments?$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))";
+    private const string innocent = "^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|pay (attention|later (options?|settings|info|details)|stubs?|periods?|scales?|grades?|dates?)$|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))";
     private static readonly (Kind Kind, string Words)[] must =
     [
         (Kind.Account, "^(yes,? )?(allow|approve)( (access|app|this app|once|always|(and|&) continue))?[.!]?$"),

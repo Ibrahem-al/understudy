@@ -176,14 +176,14 @@ public sealed partial class Session
         if (!steps.Contains(a.Kind)) return null;
         var c = await w.About(a);
         if (w.IsApp && c == null && a.Id is { } i) return $"[{i}] is no longer in the window";
-        var button = c is { IsGuess: false } && (c.Role == "field" || c.Message) ? c.Submits : null;
+        var button = c is { MaySubmit: false } && (c.Role == "field" || c.Message) ? c.Submits : null;
         // For a shortcut its own name: the control that has the keyboard says nothing about it.
         var name = button ?? (w.IsApp && (a.Kind == "menu" || a.Kind == "key" && c?.Role != "button" || a.Kind == "right_click" || a.Kind == "set" && c?.Role == "menu button") || a.Kind is "set" or "type" && c?.Role == "select" ? a.Text : c?.Name);
         var named = name != null ? $"\"{name.Cut(60)}\"" : "this";
         var place = await w.Place();
         var verdict = Rules.Judge(a, c, w.IsApp, w.IsTheirApp, place);
         // In a field for a message the reason is that Return sends it, but what it may press is never left out: a postal code can look like a message.
-        var guess = c is { IsGuess: true, Submits: { } g } && a.Kind is "key" or "type" ? "Return may press " + (g == "" ? "a button that isn't known here" : $"\"{g.Cut(60)}\"") : null;
+        var guess = c is { MaySubmit: true, Submits: { } g } && a.Kind is "key" or "type" ? "Return may press " + (g == "" ? "a button that isn't known here" : $"\"{g.Cut(60)}\"") : null;
         var isReason = c != null && Rules.Submits(c) == verdict;
         var what = guess != null && isReason ? guess + ", and that" : named;
         var also = isReason || guess == null ? "" : ", and " + guess;
@@ -216,7 +216,7 @@ public sealed partial class Session
                 if (w.IsTheirApp && a.Kind == "double_click") return $"NOT DONE: {what} {verdict.Kind.Words()}, so the user has to agree first. Click it once, call ask_user with key return, and press exactly that right after a yes";
                 // Something that stays pressed does the same when it is clicked, and a click is easier to ask about.
                 var isPress = a.Id != null && c != null && Rules.Presses(a, c);
-                return $"NOT DONE: {what} {verdict.Kind.Words()}{also}, so the user has to agree first. Set everything else, then call ask_user with {(a.Kind == "click" && a.Id != null || isPress ? "the id of this control" : Front == null ? "this action" : a.Kind is "menu" or "key" ? $"this in {a.Kind}" : "exactly this in action")}, and {(isPress ? "click it" : "do exactly that")} right after a yes: a yes is for one step, and ends when anything else is done first{(c?.IsGuess == true && a.Kind is "key" or "type" ? ". Nobody can say which button Return presses there, so if you mean another one, click that one and leave Return out" : "")}";
+                return $"NOT DONE: {what} {verdict.Kind.Words()}{also}, so the user has to agree first. Set everything else, then call ask_user with {(a.Kind == "click" && a.Id != null || isPress ? "the id of this control" : Front == null ? "this action" : a.Kind is "menu" or "key" ? $"this in {a.Kind}" : "exactly this in action")}, and {(isPress ? "click it" : "do exactly that")} right after a yes: a yes is for one step, and ends when anything else is done first{(c?.MaySubmit == true && a.Kind is "key" or "type" ? ". Nobody can say which button Return presses there, so if you mean another one, click that one and leave Return out" : "")}";
             default:
                 if (a.Harmless || await allowed(verdict.Kind)) return null;
                 return isOther ? Changed : $"NOT DONE: {what} possibly {verdict.Kind.Words()}{also}. If it really does, call ask_user first. If it can easily be undone or only opens something, repeat the action with \"harmless\": true";
@@ -368,19 +368,19 @@ public sealed partial class Session
         var onOther = Words.Plain(onto ?? "").Trim();
         var detail = press.Kind switch
         {
-            "key" => $"presses {step} in {place}{(!c.IsGuess && Keys.Read(press.Text ?? "").Key == "return" && c.Submits is { Length: > 0 } main ? $", which presses {Words.Quote(main)}" : "")}",
+            "key" => $"presses {step} in {place}{(!c.MaySubmit && Keys.Read(press.Text ?? "").Key == "return" && c.Submits is { Length: > 0 } main ? $", which presses {Words.Quote(main)}" : "")}",
             "menu" => $"picks {step} from the menus of {place}",
             "right_click" => thing == "" ? $"picks {step} in the menu in {place}" : $"picks {step} in the menu of {thing}in {place}",
             "drag" => $"drags {(thing == "" ? "something " : thing)}in {place} {(onOther == "" ? "to another place" : $"onto {Words.Quote(onOther)}")}",
             "set" when c.Role is "select" or "menu button" => $"chooses {step} {(thing == "" ? "" : "from " + thing)}in {place}",
             "set" when Rules.Presses(press, c) => $"presses {(thing == "" ? "" : thing + "to set it to ")}{step} in {place}",
-            "set" or "type" when action != null => $"enters {step} {(thing == "" ? "" : "into " + thing)}in {place}{(press.Kind != "type" || !Rules.IsLines(press.Text) ? "" : c.IsGuess ? "" : isField && c.Submits is { Length: > 0 } main ? $", which presses {Words.Quote(main)} with Return" : ", with Return")}",
+            "set" or "type" when action != null => $"enters {step} {(thing == "" ? "" : "into " + thing)}in {place}{(press.Kind != "type" || !Rules.IsLines(press.Text) ? "" : c.MaySubmit ? "" : isField && c.Submits is { Length: > 0 } main ? $", which presses {Words.Quote(main)} with Return" : ", with Return")}",
             _ when c.Name == "" => $"on {place}",
-            _ when isField => (!c.IsGuess && c.Submits is { Length: > 0 } b ? $"presses {Words.Quote(b)} with Return, " : "") + $"in {Words.Quote(c.Name)} on {place}",
+            _ when isField => (!c.MaySubmit && c.Submits is { Length: > 0 } b ? $"presses {Words.Quote(b)} with Return, " : "") + $"in {Words.Quote(c.Name)} on {place}",
             _ => $"presses {Words.Quote(c.Name)} on {place}",
         };
         // Nobody knows it for sure, and it is said like that.
-        if (c is { IsGuess: true, Submits: { } may } && (press.Kind == "key" ? Keys.Read(press.Text ?? "").Key == "return" : press.Kind != "set" && (action == null || Rules.IsLines(press.Text)))) detail += (press.Kind == "key" ? ", and that may press " : ", where Return may press ") + (may == "" ? "a button that isn't known" : Words.Quote(may));
+        if (c is { MaySubmit: true, Submits: { } may } && (press.Kind == "key" ? Keys.Read(press.Text ?? "").Key == "return" : press.Kind != "set" && (action == null || Rules.IsLines(press.Text)))) detail += (press.Kind == "key" ? ", and that may press " : ", where Return may press ") + (may == "" ? "a button that isn't known" : Words.Quote(may));
         // The question has to be about what is there now, and the yes about what was there when they read it. So it only comes up once a slow app has shown what they
         // opened there last: later, a yes would be for something they haven't seen.
         var isTheirs = w.IsTheirApp;

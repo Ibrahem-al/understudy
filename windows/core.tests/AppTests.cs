@@ -753,6 +753,7 @@ public sealed class AppTests : Checks
             [2] = C("field", "Postal code", message: true, submits: "Place order") with { IsGuess = true },
             [3] = C("field", "Coupon", submits: "Place order"),
             [4] = C("field", "Coupon", submits: "") with { IsGuess = true },
+            [5] = C("field", "Email", submits: "Invite") with { IsMay = true },
         });
         var s = new Session(false, (_, _) => throw new Failure("no"), (_, d) => { said.Add(d); return Task.FromResult(false); });
         s.Add(page);
@@ -778,6 +779,17 @@ public sealed class AppTests : Checks
         said.Clear();
         await s.AskUser("Submit?", null, new("key", "return", 4));
         Expect(said.Single().Contains("a button that isn't known"), said.Single());
+        // A maybe-risky button beside a field without a form says "may press" to both model and user, stays Unsure on bare Return, and asks once text is entered.
+        r = await s.Do([new("key", "return", 5)]);
+        Expect(r.Failed && r.Text.Contains("Return may press \"Invite\", and that possibly sends or publishes something"), r.Text);
+        r = await s.Do([new("type", "a@b.example\n", 5, harmless: true)]);
+        Expect(r.Failed && r.Text.Contains("Return may press \"Invite\", and that sends or publishes something, so the user has to agree first"), r.Text);
+        said.Clear();
+        await s.AskUser("Invite Ada?", null, new("type", "a@b.example\n", 5));
+        Expect(said.Single().Contains("into “Email” in shop.example, where Return may press “Invite”"), said.Single());
+        said.Clear();
+        await s.AskUser("Invite Ada?", null, new("key", "return", 5));
+        Expect(said.Single().Contains("and that may press “Invite”"), said.Single());
     });
     /// <summary>A button that stays down is pressed by setting it, and every step is only for what was judged.</summary>
     [Fact] public void SettingAndChangingInAnApp() => Loop.Run(async () =>

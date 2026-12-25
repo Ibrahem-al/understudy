@@ -462,8 +462,9 @@ public sealed class HiddenPage : ISurface, IPatient
         string text(string k) => c[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
         bool flag(string k) => c[k] is JsonValue v && v.TryGetValue<bool>(out var y) && y;
         // In a form the page itself says which button it is.
-        var (main, may) = c["submits"] is JsonValue s && s.TryGetValue<string>(out var t) ? (t, false) : Rules.Beside([.. (c["beside"] as JsonArray ?? []).Select(x => (string?)x ?? "")], text("name"), text("around"), text("language"));
-        return new Control(text("role"), text("name"), flag("secret"), flag("card"), flag("message"), main, text("around"), flag("dialog"), text("language")) { IsOld = flag("old"), IsGuess = may };
+        var fromForm = c["submits"] is JsonValue s && s.TryGetValue<string>(out var t);
+        var (main, may) = fromForm ? (t, false) : Rules.Beside([.. (c["beside"] as JsonArray ?? []).Select(x => (string?)x ?? "")], text("name"), text("around"), text("language"));
+        return new Control(text("role"), text("name"), flag("secret"), flag("card"), flag("message"), main, text("around"), flag("dialog"), text("language")) { IsOld = flag("old"), IsGuess = may, IsMay = !fromForm && main != null };
     }
     public async Task<string> Row(Act a)
     {

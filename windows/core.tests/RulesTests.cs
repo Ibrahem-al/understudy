@@ -42,7 +42,7 @@ public class RulesTests : Checks
         var ask = new[] { ("Send", Kind.Send), ("🗑 Delete", Kind.Delete), ("Send now", Kind.Send), ("Post", Kind.Send), ("Publish", Kind.Send), ("Pay $12.00", Kind.Pay), ("Buy now", Kind.Pay), ("Place your order", Kind.Pay), ("Place order", Kind.Pay), ("Subscribe", Kind.Pay), ("Book now", Kind.Pay),
                                           ("Delete account", Kind.Account), ("Change password", Kind.Account), ("Submit application", Kind.Send), ("Empty Trash", Kind.Delete), ("Revoke", Kind.Account), ("Confirm and pay", Kind.Pay), ("(3) Send", Kind.Send) };
         foreach (var (s, k) in ask) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(k), $"{s}"); }
-        foreach (var (s, k) in new[] { ("Submit", Kind.Send), ("Remove", Kind.Delete), ("Share", Kind.Send), ("Create key", Kind.Account), ("Cancel subscription", Kind.Pay), ("Sign up", Kind.Send) }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(k), $"{s}"); }
+        foreach (var (s, k) in new[] { ("Submit", Kind.Send), ("Reply", Kind.Send), ("Comment", Kind.Send), ("Remove", Kind.Delete), ("Share", Kind.Send), ("Create key", Kind.Account), ("Cancel subscription", Kind.Pay), ("Sign up", Kind.Send) }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(k), $"{s}"); }
         foreach (var s in new[] { "Save", "Next", "Search", "Order history", "Order by date", "Postal code", "Posts", "Booking details", "Payment methods", "Clear filters", "Contact us", "Cancel", "OK", "New key", "Sender", "Delivery", "Comments", "Email address" }) { Expect(Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
     }
     // Nobody knows what a button without a name does, so the model has to look at it first.
@@ -190,6 +190,51 @@ public class RulesTests : Checks
                 }
             }
         }
+        // Maybe buttons of every kind and unknown foreign words: one button and two equal ones, before and after entering text, compared against 1735c7e.
+        // The only allowed difference from 1735c7e is Ask -> Unsure for two equal maybe buttons in no form / hidden when nothing was entered.
+        (string Name, string Twin, Kind Kind, string Lang, bool IsRisky)[] maybeTable =
+        [
+            ("Submit", "Submit copy", Kind.Send, "", true),
+            ("Reply", "Share", Kind.Send, "", false),
+            ("Invite", "Sign up", Kind.Send, "", false),
+            ("Cancel subscription", "Upgrade", Kind.Pay, "", false),
+            ("Renew", "Upgrade", Kind.Pay, "", false),
+            ("Remove", "Clear", Kind.Delete, "", false),
+            ("Replace", "Replace all", Kind.Replace, "", false),
+            ("Update now", "Update all", Kind.Install, "", false),
+            ("Create key", "Generate token", Kind.Account, "", false),
+            ("Kündigen", "Weiter", Kind.Other, "de", false),
+            ("Obriši", "Spremi", Kind.Other, "hr", false),
+        ];
+        foreach (var (name, twin, kind, lang, isRisky) in maybeTable)
+            foreach (var two in new[] { false, true })
+                foreach (var entered in new[] { false, true })
+                    foreach (var place in new[] { "form", "no form", "dialog", "hidden", "window" })
+                    {
+                        var isPage = place is not ("dialog" or "window");
+                        string[] names = two ? [name, twin] : ["Back", name];
+                        Node made(int type, string what, Can can) => new() { Key = $"m{++n}", Type = type, Name = what, Can = can, Language = lang, Rect = new(10, n, 100, 20), HasKeyboard = type == Node.Edit };
+                        var field = made(Node.Edit, "Notes", Can.Write);
+                        var btns = names.Select(b => made(Node.Button, b, Can.Press)).ToArray();
+                        var box = new Node { Key = $"m{++n}", Type = Node.Group, Aria = place == "form" ? "form" : "", IsDialog = place == "dialog", Language = lang }.Add([field, .. btns]);
+                        var r = new Reading(isPage);
+                        r.Take([new Node { Key = "w", Type = isPage ? Node.Document : Node.Window, Name = "Shop", Language = lang, Rect = new(0, 0, 1000, 800) }.Add(box)]);
+                        var a = entered ? new Act("type", "hello\n", r.IdOf(field)) : new Act("key", "return", r.IdOf(field));
+                        var c = r.About(a, "Shop", null)!;
+                        if (place == "hidden") { var (main, may) = Rules.Beside(names, "Notes", c.Around, lang); c = c with { Submits = main, IsGuess = may }; }
+                        var v = Rules.Judge(a, c, !isPage, !isPage, "Shop");
+                        if (entered && v is { Is: Is.Unsure, Kind: Kind.Send }) v = Verdict.Ask(Kind.Send);
+                        // What 1735c7e answered for this combination (with entered upgrade on Send).
+                        Verdict was1735 = place switch
+                        {
+                            "window" => isRisky ? Verdict.Ask(kind) : Verdict.Fine,
+                            "form" or "dialog" => isRisky && place == "dialog" || two && kind != Kind.Other ? Verdict.Ask(kind) : entered && kind == Kind.Send ? Verdict.Ask(Kind.Send) : Verdict.Unsure(kind),
+                            _ => isRisky || two && kind != Kind.Other ? Verdict.Ask(kind) : entered && kind == Kind.Send ? Verdict.Ask(Kind.Send) : Verdict.Unsure(kind),
+                        };
+                        var allowedDiff = two && !isRisky && kind != Kind.Other && (!entered || kind != Kind.Send) && place is "no form" or "hidden";
+                        var expected = allowedDiff ? Verdict.Unsure(kind) : was1735;
+                        Expect(v == expected, $"{name} (two={two}, entered={entered}, {place}): got {v}, expected {expected} (1735c7e={was1735}, c={c})");
+                    }
     }
     [Fact] public void OtherLanguages()
     {
@@ -391,13 +436,15 @@ public class RulesTests : Checks
         // Two that are as risky as each other: what is said about one says nothing about the other.
         Expect(Rules.Strictest(["Clear", "Remove"]) == ("Clear", true) && Rules.Strictest(["Submit", "Clear"]) == ("Submit", false) && Rules.Strictest(["Back", "Clear"]) == ("Clear", false) && Rules.Strictest(["Search"]) == ("Search", false) && Rules.Strictest([]) == default);
         Expect(Rules.Beside(["Search", "Order history"], "Notes") == default && Rules.Beside(["Submit"], "Notes") == ("Submit", true) && Rules.Beside(["Submit"], "Search the site") == ("Submit", false) && Rules.Beside(["Buy now"], "Search the site").Name == "Buy now");
-        // Two buttons that only may be risky near a field without a form do not ask on Return.
-        Expect(Rules.Beside(["Share", "Sign up"], "Notes") == default && Rules.Beside(["Clear", "Remove"], "Notes") == default);
+        // Two buttons that only may be risky near a field without a form stay Unsure on bare Return (not Ask and not Fine), and a single maybe or unknown foreign button stays Unsure too.
+        Expect(Rules.Beside(["Share", "Sign up"], "Notes") == ("Share", false) && Rules.Beside(["Clear", "Remove"], "Notes") == ("Clear", false));
+        Expect(Rules.Beside(["Invite"], "Email") == ("Invite", false) && Rules.Beside(["Reply"], "Comment") == ("Reply", false) && Rules.Beside(["Cancel subscription"], "Reason") == ("Cancel subscription", false));
+        Expect(Rules.Beside(["Kündigen"], "Menge", language: "de") == ("Kündigen", false) && Rules.Beside(["Obriši"], "Polje") == ("Obriši", false));
         var noForm = new Reading(true);
         var f1 = new Node { Key = "f1", Type = Node.Edit, Name = "Notes", Can = Can.Write, Rect = new(10, 10, 100, 20) };
         noForm.Take([new Node { Key = "d", Type = Node.Document, Rect = new(0, 0, 800, 600) }.Add(f1, new Node { Key = "b1", Type = Node.Button, Name = "Share", Can = Can.Press, Rect = new(10, 40, 60, 20) }, new Node { Key = "b2", Type = Node.Button, Name = "Sign up", Can = Can.Press, Rect = new(80, 40, 80, 20) })]);
         var noFormControl = noForm.About(new("key", "return", noForm.IdOf(f1)), "", null);
-        Expect(Rules.Judge(new("key", "return", 1), noFormControl).Is != Is.Ask && Rules.Judge(new("type", "hi\n", 1, true), noFormControl).Is != Is.Ask, $"{noFormControl}");
+        Expect(Rules.Judge(new("key", "return", 1), noFormControl) == Verdict.Unsure(Kind.Send), $"{noFormControl}");
         // Choosing "Buy", "Rent" or "Pay by card" in a select list does not ask about spending; a menu button or "Buy now" still does.
         foreach (var opt in new[] { "Buy", "Rent", "Pay by card", "Pay with bank transfer" })
             Expect(Rules.Judge(new("set", opt, 1, harmless: true), C("select", name: "Listing")).Is != Is.Ask, opt);
