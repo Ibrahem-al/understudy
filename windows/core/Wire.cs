@@ -62,12 +62,25 @@ public static class Wire
     public sealed class NoEntry(string why) : Failure(why);
 
     private static FileStream? only;
-    /// <summary>False when another copy is already running. Held until this one ends: looking whether the pipe is there would let two that start together both win.</summary>
-    public static bool IsOnly()
+    /// <summary>False when somebody else has it. Held until this one ends: looking whether the pipe is there would let two that start together both win.</summary>
+    private static bool IsOnly()
     {
         if (only != null) return true;
         try { only = new FileStream(Home.Path("lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); return true; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+    /// <summary>Whether this copy is the one that runs. A copy that has just ended can hold on to the file for a moment longer, and so can a virus scanner. One that runs answers.</summary>
+    public static async Task<bool> TakesOver(double limit = 5)
+    {
+        for (var end = Awake.Now + limit; !IsOnly(); await Task.Delay(100).ConfigureAwait(false))
+        {
+            using var slow = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { if (await Call("ping", [], Home.Name, slow.Token).ConfigureAwait(false) != null) return false; }
+            catch (NoEntry) { } // it may just be ending
+            catch (Exception e) when (e is Failure or OperationCanceledException) { return false; }
+            if (Awake.Now > end) return false;
+        }
+        return true;
     }
 
     /// <summary>Answers until <paramref name="stop"/>. Every request is dealt with on the thread that calls this.</summary>

@@ -16,7 +16,7 @@ internal static class Program
     {
         var isSeen = args.Contains("--window");
         Door.Install();
-        if (!Wire.IsOnly()) { if (isSeen) Ears.WakeOther(); return 0; }
+        if (!Wire.TakesOver().GetAwaiter().GetResult()) { if (isSeen) Ears.WakeOther(); return 0; }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Trouble.Keep();
         app.DispatcherUnhandledException += (_, e) => { Trouble.Write(e.Exception); e.Handled = true; };

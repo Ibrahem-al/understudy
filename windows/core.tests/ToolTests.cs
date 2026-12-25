@@ -127,7 +127,18 @@ public sealed class ToolTests : Checks
         Wire.IsOurs = _ => false;
         Expect((await problem("ping")).Contains("closed the connection"));
         Wire.IsOurs = _ => true;
+        // A second copy doesn't start beside one that answers. When nobody does, it waits until the one before has let go.
+        Directory.CreateDirectory(Home.Folder);
+        var held = new FileStream(Home.Path("lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        Expect(!await Wire.TakesOver() && !await Wire.TakesOver(0));
         stop.Cancel();
+        await Task.Delay(300);
+        Expect(!await Wire.TakesOver(0.2));
+        var next = Wire.TakesOver();
+        await Task.Delay(500);
+        Expect(!next.IsCompleted);
+        held.Dispose();
+        Expect(await next);
     });
     [Fact] public void WhoAsks()
     {
