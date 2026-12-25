@@ -1,7 +1,7 @@
 namespace Understudy;
 
 /// <summary>What a button does.</summary>
-public enum Tap { Stop, StopAgent, StopAll, TakeBack, GiveHour, GoOn, Resume, Link, Yes, No, Copy, Page, Further, Show, Dismiss, Unfold, Settings }
+public enum Tap { Stop, StopAgent, StopAll, TakeBack, GiveHour, GoOn, Resume, Link, Yes, No, Copy, Page, Further, FurtherCutOff, Show, Dismiss, Unfold, Settings }
 public sealed record Tag(Tap Tap, int Id = 0, string Text = "");
 public sealed record CardButton(string Title, Tag Tag, bool IsStrong = false)
 {
@@ -34,6 +34,8 @@ public sealed class Out
 {
     /// <summary>Results on show, two at most. None waits behind them, so none moves up when they go, and one that has gone never comes back by itself. It stays in the window.</summary>
     public List<int> Results { get; private set; } = [];
+    /// <summary>Stands among them for the one card about what was still going when the app closed. No task has this number.</summary>
+    public const int CutOff = 0;
     /// <summary>What was there when the user folded it. As soon as something else is there too, all of it is to be seen again.</summary>
     private HashSet<string>? folded;
     private HashSet<string> there = [];

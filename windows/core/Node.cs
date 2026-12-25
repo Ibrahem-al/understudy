@@ -187,7 +187,7 @@ public sealed class Reading(bool isPage)
                 if (kind == "row") { var t = string.Join(" | ", Texts(n).Select(Clean).Where(s => s != "").Distinct()); if (t == "") t = label; line += $" \"{t.Cut(200)}\""; named = t != ""; inside = hasControls ? n.Children.SelectMany(Controls) : []; }
                 else if (named) line += $" \"{label.Cut(90)}\"";
                 if (n.IsOn is { } on && kind != "row") line += on ? " (on)" : " (off)"; else if (kind is "checkbox") line += " (off)";
-                if (kind is "field" or "select") { line += $" = \"{(n.IsPassword ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; if (kind == "field") inside = []; else inside = n.IsOpen == true ? n.Children : []; }
+                if (kind is "field" or "select") { line += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; if (kind == "field") inside = []; else inside = n.IsOpen == true ? n.Children : []; }
                 else if (kind is "slider" or "stepper") line += $" = {(string.IsNullOrEmpty(n.Value) ? "?" : n.Value)}";
                 else if (kind is not "row" and not "menu item") inside = HasControls(n) ? n.Children : [];
                 if (n.IsPassword) line += " (password)";
@@ -294,7 +294,7 @@ public sealed class Reading(bool isPage)
     {
         var o = $"[{i} {role}";
         if (label != "") o += $" \"{Ellipsis(label, 90)}\"";
-        if (role == "field") o += $" = \"{(n.IsPassword ? n.Value is { Length: > 0 } ? "•••" : "" : Ellipsis(Clean(n.Value), 300))}\"" + (n.IsPassword ? " (password)" : "");
+        if (role == "field") o += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Ellipsis(Clean(n.Value), 300))}\"" + (n.IsPassword ? " (password)" : "");
         if (role == "select")
         {
             var options = n.All().Where(x => x.Type == Node.ListItem).Select(x => Clean(x.Name)).ToList();
@@ -385,6 +385,8 @@ public sealed class Reading(bool isPage)
     /// <summary>A button with only a picture on it often says in its own name what it does.</summary>
     private static string Symbol(Node n) => Rx.Make("(trash|delete|remove|send|share)").Match(n.Id + " " + n.Class) is { Success: true } m ? m.Value : "";
     private static bool IsLong(Node n) => n.Aria is "textbox" or "" && (n.Type != Node.Edit || n.Rect.Height > 34 || (n.Value ?? "").Contains('\n')) || n.Type is Node.Document or Node.Group;
+    /// <summary>What isn't told: a password, and what a field for a card or an account has in it. What somebody writes about a card is.</summary>
+    private bool IsKept(Node n) => n.IsPassword || (n.Value ?? "").Any(char.IsDigit) && IsCard(string.Join(' ', Label(n), n.Id, n.Help));
     private static bool IsCard(string s) => Rx.Has(s, @"card.?(number|no\b)|\bcvv|\bcvc|\bcc-(number|csc|exp)|security.?code|\biban\b|routing.?number|account.?number|kartennummer|prüfziffer|num[eé]ro de carte|cryptogramme|n[uú]mero de (la )?tarjeta|n[uú]mero do cart|numero (della )?carta|kaartnummer|kortnummer|kontonummer|numer karty|číslo karty|kart numaras|номер карт|رقم البطاقة|מספר כרטיס|カード番号|卡号|卡號|카드 ?번호");
     private static bool IsMessage(string s) => Rx.Has(s, "message|comment|reply|post|chat|write|tweet|happening|e?mail|nachricht|kommentar|antwort|mensaje|comentario|respuesta|mensagem|comentário|messaggio|commento|risposta|bericht|reactie|besked|svar|meddelande|melding|viesti|komment|wiadomo|zpráv|správ|mesaj|yorum|üzenet|μήνυμα|σχόλι|сообщени|комментар|повідомлен|коментар|ответ|pesan|komentar|tin nhắn|bình luận|رسالة|تعليق|הודעה|תגובה|संदेश|टिप्पणी|ข้อความ|メッセージ|コメント|返信|消息|评论|評論|留言|訊息|메시지|댓글");
     private static Node? FormOf(Node n) => n.Up().FirstOrDefault(p => p.Aria is "form" or "search" || p.Aria is "dialog" or "alertdialog");

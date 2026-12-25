@@ -162,12 +162,17 @@ public sealed class Desk
         if (file == null) return;
         List<Job>? old = null;
         try { old = JsonSerializer.Deserialize<List<Job>>(File.ReadAllText(file)); } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+        var left = (old ?? []).Where(j => j.ByUser && !j.IsOver).Select(j => j.Id).ToList();
         // What the user has put on their list for later is still there.
         jobs = [.. (old ?? []).Select(j => j.IsOver ? j : j is { ByUser: true, Later: true, Started: null } ? j with { State = JobState.Paused } : j with { State = JobState.Stopped, Answer = "The app was closed before this was finished.", Ended = j.Ended ?? j.Started ?? j.Created, Cut = j.ByUser })];
         last = jobs.Select(j => j.Id).DefaultIfEmpty().Max();
         line = [.. jobs.Where(j => !j.IsOver).Select(j => j.Id)];
         paused = [.. line];
+        CutOff = [.. left.Where(i => Job(i) is { Cut: true } j && (DateTime.UtcNow - (j.Ended ?? j.Created)).TotalSeconds < 10_800)];
     }
+    /// <summary>What they had asked for that was still going when the app was last closed, or crashed, and that they haven't gone on with yet. Nothing goes on by itself.</summary>
+    public IReadOnlyList<int> CutOff { get; private set; } = [];
+    public void FurtherCutOff() { foreach (var i in CutOff) Further(i); CutOff = []; }
 
     private int Number() => ++last;
     public Job? Job(int id) => jobs.FirstOrDefault(j => j.Id == id);

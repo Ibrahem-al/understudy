@@ -23,10 +23,11 @@ It doesn't start when you sign in to Windows, unless you switch that on in Setti
 
 ## What it does
 
-- **At once and without a model:** open a site or an app by its name, close this tab, pause and play, volume, mute, "later", "in the background". "Stop" ends everything that is going on, or only the task that you have chosen in the box.
+- **At once and without a model:** open a site or an app by its name, a page of your own ("open localhost 3000"), close this tab, pause and play, volume, mute, "later", "in the background". "Stop" ends everything that is going on, or only the task that you have chosen in the box.
 - **Your tasks** in Edge, Chrome or Firefox, whichever is your default browser, each in a window of its own, and in your apps. It reads them as a screen reader does, through UI Automation, and presses their buttons the same way, mostly without moving the cursor. Nothing is added to your browser.
 - **Out of sight:** web pages in a WebView2 of its own, never on your screen, signed in nowhere.
 - **Agents:** `understudy mcp` is the MCP server, and `understudy help` lists the same as commands. In a turn that you allowed, an agent can use an app on your screen.
+- **After a crash** nothing goes on by itself. One card says what was cut off, with a button to go on.
 - **The pill** shows questions and results, up in the middle, and never takes the keyboard. Click its x or anywhere else to close it.
 - **Keyboard and screen readers:** everything in the box and the window works with the keys. F6 in the box goes to the question in the pill. Questions are also in the window under Tasks.
 - **Ctrl+Alt+Esc** takes your screen back while an agent has it. So does moving the mouse.
@@ -68,7 +69,7 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 275 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 282 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
 | Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, follow links, files to save, questions of a page, private windows |
 | Hidden pages | the same site in WebView2: never on the screen, never in front |

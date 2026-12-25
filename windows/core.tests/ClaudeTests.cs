@@ -113,10 +113,15 @@ public class ClaudeTests : Checks
             p.Add(0.6);
             p.Check();
             p.Add(0.5);
-            Expect(Try(p.Check) is Failure { Message: "today's spending limit of $1 is reached" });
+            Expect(Try(p.Check) is Failure { Message: "you’ve set it to spend at most $1 a day, and that’s used up. You can change that in Settings, under “What it costs”" });
             var again = new Purse(file, 5, 1); // after a restart
-            Expect(Near(again.ThisMonth, 1.1) && Try(again.Check) is Failure);
-            Expect(Try(new Purse(file, 1, 5).Check) is Failure { Message: "this month's spending limit of $1 is reached" } && Try(new Purse(file, 5, 5).Check) == null);
+            Expect(Near(again.ThisMonth, 1.1) && Near(again.SpentToday, 1.1) && Try(again.Check) is Failure);
+            Expect(Try(new Purse(file, 1, 5).Check) is Failure { Message: var why } && why.Contains("at most $1 a month") && Try(new Purse(file, 5, 5).Check) == null);
+            // Another limit counts at once, both ways.
+            again.Limit(5, 2);
+            Expect(Try(again.Check) == null);
+            again.Limit(1, 2);
+            Expect(Try(again.Check) is Failure && Purse.Dollars(10) == "$10" && Purse.Dollars(2.5) == "$2.50");
         }
         finally { File.Delete(file); }
     }

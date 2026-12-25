@@ -45,4 +45,13 @@ public class NamedTests : Checks
         Expect(Find("open the mail app", mail) == App("mail") && Find("open mail") == null);
     }
     [Fact] public void EverySiteInTheListMayBeOpened() { foreach (var (n, a) in OnlyNamed.sites) Expect(Links.Shown("https://" + a) != null && Find($"open the {n} website") == Page(a), n); }
+    /// <summary>What they are building on this PC. Only by their own words.</summary>
+    [Fact] public void TheirOwnPagesOnThisPC()
+    {
+        foreach (var (s, a) in new[] { ("open localhost 3000", "http://localhost:3000"), ("Open localhost:5173.", "http://localhost:5173"), ("go to localhost port 8080 please", "http://localhost:8080"), ("open http://localhost:3000/Admin/Users in a new tab", "http://localhost:3000/Admin/Users"), ("open 127.0.0.1:8000", "http://127.0.0.1:8000"), ("open localhost", "http://localhost"), ("show me https://localhost:8443", "https://localhost:8443") })
+            Expect(Find(s) == new OnlyNamed(new Uri(a)), $"{s}: {Find(s)}");
+        foreach (var s in new[] { "open localhost 3000 and log in", "open localhost:99999", "open localhost.evil.com:3000", "open http://localhost@evil.example", "is localhost 3000 up" }) Expect(Find(s) == null, $"{s}: {Find(s)}");
+        Expect(Links.Shown("http://localhost:3000") == null && Links.Shown("https://localhost:3000") == null, "no model opens one");
+        Expect(OnlyNamed.PageOf(Job(1, "open localhost 3000", page: "http://localhost:3000"))?.Port == 3000 && OnlyNamed.PageOf(Job(1, "x", byUser: false, page: "http://localhost:3000")) == null && OnlyNamed.PageOf(Job(1, "x", page: "http://192.168.1.1/")) == Session.ShownPage("http://192.168.1.1/") && OnlyNamed.PageOf(Job(1, "x", page: "http://127.0.0.1:8000/"))?.AbsoluteUri == "http://127.0.0.1:8000/");
+    }
 }

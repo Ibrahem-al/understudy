@@ -16,6 +16,11 @@ public static partial class Words
     /// <summary>The same text a little later: "5 seconds ago" says nothing about what it belongs to.</summary>
     public static string Timeless(string s) => Rx.Replace(s, @"\b(\d+|a few|an?|one) ?(s|secs?|seconds?|m|mins?|minutes?|moment) ago\b|\bjust now\b", "now");
 
+    /// <summary>What went wrong, as the user reads it.</summary>
+    public static string WhyNot(string problem) => problem == BrowserSurface.Gone ? "You closed the tab." : $"It didn't work: {ToThem(problem)}.";
+    /// <summary>What the models are told about "the user", said to them.</summary>
+    private static string ToThem(string s) => new[] { ("the user has ", "you have "), ("the user hasn't ", "you haven't "), ("the user hasn’t ", "you haven’t "), ("the user doesn't ", "you don't "), ("the user's ", "your "), ("the user’s ", "your "), ("the user ", "you ") }
+        .Aggregate(s, (t, w) => t.Replace(w.Item1, w.Item2, StringComparison.OrdinalIgnoreCase));
     /// <summary>Without characters that can't be seen or that turn the text around, and with single spaces.</summary>
     public static string Clean(string s)
     {

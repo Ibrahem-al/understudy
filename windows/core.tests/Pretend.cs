@@ -28,7 +28,9 @@ internal sealed class Fake(Dictionary<int, Control>? c = null) : ISurface
     public Task<View> Read() => Task.FromResult(new View([$"pressed [{string.Join(", ", Pressed)}]", .. Shows], [.. Controls.Keys.Select(k => new Item(k, default, true))]));
     public async Task Settle() { while (Waits) { IsAsked = true; await Task.Delay(5); } }
     public Task<Control?> About(Act a) => Task.FromResult(a.Id is { } i && Controls.TryGetValue(i, out var c) ? c : Anywhere);
-    public Task<string?> Do(Act a) { Pressed.Add(a.Id ?? 0); return Task.FromResult<string?>(null); }
+    /// <summary>What goes wrong with the next steps.</summary>
+    public string? Wrong { get; set; }
+    public Task<string?> Do(Act a) { if (Wrong != null) return Task.FromResult<string?>(Wrong); Pressed.Add(a.Id ?? 0); return Task.FromResult<string?>(null); }
     public Task<Box?> Spot(Act a) => Task.FromResult<Box?>(Takes > 0 ? new Box(10, 10, 50, 20) : null);
     public async Task<Picture> Shoot() { await Task.Delay(TimeSpan.FromSeconds(Takes)); throw new Failure("none"); }
     public Task Close() { Told("close"); return Task.CompletedTask; }

@@ -63,6 +63,8 @@ public sealed class Purse
     internal static string Today(DateTime? now = null) => (now ?? DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     public double Spent { get { lock (gate) return spent; } }
     public double ThisMonth { get { lock (gate) return book.GetValueOrDefault(Today()[..7]); } }
+    public double SpentToday { get { lock (gate) return book.GetValueOrDefault(Today()); } }
+    public static string Dollars(double d) => "$" + d.ToString(d == Math.Round(d) ? "0" : "0.00", CultureInfo.InvariantCulture);
 
     /// <summary>The user has changed their limits. They hold from the next step on.</summary>
     public void Limit(double month, double day) { lock (gate) (this.month, this.day) = (month, day); }
@@ -70,10 +72,10 @@ public sealed class Purse
     {
         lock (gate)
         {
-            string dollars(double d) => d.ToString("0", CultureInfo.InvariantCulture);
             if (spent >= total) throw new Failure($"spending limit of ${total.ToString(CultureInfo.InvariantCulture)} reached");
-            if (book.GetValueOrDefault(Today()[..7]) >= month) throw new Failure($"this month's spending limit of ${dollars(month)} is reached");
-            if (book.GetValueOrDefault(Today()) >= day) throw new Failure($"today's spending limit of ${dollars(day)} is reached");
+            // Said to the user as it is.
+            if (book.GetValueOrDefault(Today()[..7]) >= month) throw new Failure($"you’ve set it to spend at most {Dollars(month)} a month, and that’s used up. You can change that in Settings, under “What it costs”");
+            if (book.GetValueOrDefault(Today()) >= day) throw new Failure($"you’ve set it to spend at most {Dollars(day)} a day, and that’s used up. You can change that in Settings, under “What it costs”");
         }
     }
     public void Add(double d)

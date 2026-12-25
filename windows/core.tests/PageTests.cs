@@ -50,9 +50,11 @@ public sealed class PageTests : Checks
         Expect(The(e.Options(fine with { HasKey = false }), "claude") is { Secret: { Gives: true, Do: Do.Key } });
         var day = The(e.Options(fine), "day").List!.Value;
         Expect(day.Title == "$10" && day.Acts.Where(a => a.Gives).Select(a => a.Title).SequenceEqual(["$20", "$50"]), string.Join(' ', day.Acts.Select(a => a.Title)));
-        Expect(e.Press(day.Acts[0]) && e.Settings.DayLimit == 2 && The(e.Options(fine), "day").List!.Value.Title == "$2");
+        Expect(e.Press(day.Acts[1]) && e.Settings.DayLimit == 2 && The(e.Options(fine), "day").List!.Value.Title == "$2");
         e.Settings = e.Settings with { MonthLimit = 33.5 };
-        Expect(The(e.Options(fine), "month").List!.Value is { Title: "$33.5" } month && month.Acts[month.Now!.Value].Title == "$33.5");
+        Expect(The(e.Options(fine), "month").List!.Value is { Title: "$33.50" } month && month.Acts[month.Now!.Value].Title == "$33.50");
+        e.Purse.Add(2.5);
+        Expect(The(e.Options(fine), "spent").Title == "$2.50 so far this month, $2.50 of it today" && await Throws<Failure>(() => { e.Purse.Check(); return Task.CompletedTask; }));
         // What belongs to this PC is the app's.
         Expect(!e.Press(The(e.Options(fine), "login").Choice[0]) && !e.Press(The(e.Options(fine), "key").List!.Value.Acts[0]));
         e.ShutDown();

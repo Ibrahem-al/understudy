@@ -135,6 +135,43 @@ public class HiddenTests : Real
         }
         finally { await p.Close(); }
     });
+    /// <summary>What is in a message field is read, also where a page has made its own, so that the question comes once and after the typing.</summary>
+    [WebFact] public void AMessageIsTypedBeforeItIsAskedAbout() => OnWindows(async () =>
+    {
+        foreach (var kind in new[] { "plain", "own", "bare" })
+        {
+            var (p, web) = await Open("/message?k=" + kind);
+            try
+            {
+                var asked = 0;
+                var s = new Session(true, (_, _) => throw new Failure("nothing opens here"), (_, _) => { asked++; return Task.FromResult(true); });
+                s.Add(p);
+                await s.Look();
+                var send = await web.Id("Send", "button");
+                var first = await s.AskUser("Send it?", send);
+                Expect(first.Failed && first.Text.Contains("still empty") && asked == 0, $"{kind}: {first.Text}\n{await web.Text()}");
+                if (Rx.Make(@"\[(\d+)\]").Match(first.Text) is not { Success: true } m) continue;
+                var typed = await s.Do([new("set", "Hello Ada", int.Parse(m.Groups[1].Value))]);
+                Expect(!typed.Failed && (await web.Text()).Contains("= \"Hello Ada\""), $"{kind}: {typed.Text}\n{await web.Text()}");
+                Expect((await s.AskUser("Send “Hello Ada”?", send)).Yes == true && asked == 1, kind);
+                Expect(!(await s.Do([new("click", id: send)])).Failed, kind);
+            }
+            finally { await p.Close(); }
+        }
+    });
+    /// <summary>What is in a field for a card, or shows as dots, isn't told. What somebody writes about a card is.</summary>
+    [WebFact] public void WhatIsHiddenStaysHidden() => OnWindows(async () =>
+    {
+        var (p, web) = await Open("/kept");
+        try
+        {
+            var t = await web.Text();
+            Expect(!new[] { "4111", "4222", "4333", "4444", "4555", "4666", "4777", "4888" }.Any(t.Contains), t);
+            Expect(t.Split("= \"•••\"").Length == 9 && t.Contains("\"Empty card number\" = \"\"") && t.Contains("\"Town\" = \"Lisbon\""), t);
+            Expect(t.Contains("= \"My account number is on the letter\"") && t.Contains("= \"It is on the letter\""), t);
+        }
+        finally { await p.Close(); }
+    });
     /// <summary>Nothing is drawn while a page asks something. Whoever looks is told what it asks, also when that comes up in the middle of the look.</summary>
     [WebFact] public void LooksAtAPageThatAsks() => OnWindows(async () =>
     {

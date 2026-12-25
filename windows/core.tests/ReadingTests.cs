@@ -68,4 +68,18 @@ public sealed class ReadingTests : Checks
         Expect(Lines.Between(["a", "b", "c"], ["a", "c", "d"], 10) is ({ } gone, { } more) && gone.SequenceEqual(["b"]) && more.SequenceEqual(["d"]));
         Expect(Lines.Between(old, [], 5) == null, "too many");
     }
+    /// <summary>What is in a field for a card isn't told. What somebody writes about a card is.</summary>
+    [Fact] public void WhatIsHiddenStaysHidden()
+    {
+        static Node field(string name, string value, string id = "") => new() { Key = $"k{++count}", Type = Node.Edit, Name = name, Id = id, Value = value, Can = Can.Write, Rect = new(10, y += 50, 200, 44) };
+        var page = Doc(field("Card number", "4111 1111"), field("Code", "433", "cc-csc"), field("Empty card number", ""), field("Town", "Lisbon 1000"), field("Message, with your account number", "It is on the letter"));
+        foreach (var isPage in new[] { true, false })
+        {
+            var r = new Reading(isPage);
+            var window = new Node { Key = "w", Type = Node.Window, Name = "Notes", Rect = new(0, 0, 1000, 800) }.Add(page);
+            r.Take([isPage ? page : window]);
+            var t = isPage ? r.Page(page, page.Rect).Text : r.App([window], []).Text;
+            Expect(!t.Contains("4111") && !t.Contains("433") && t.Split("= \"•••\"").Length == 3 && t.Contains("\"Empty card number\" = \"\"") && t.Contains("\"Town\" = \"Lisbon 1000\"") && t.Contains("= \"It is on the letter\""), t);
+        }
+    }
 }

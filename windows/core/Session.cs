@@ -130,6 +130,9 @@ public sealed partial class Session
     /// <summary>Where something was entered, by window. From then on it isn't for the model to say that a button there sends nothing.</summary>
     private readonly Dictionary<int, string> entered = [];
     private bool isSending;
+    /// <summary>The same for a message, or where it can't be told what the field is for, once it really was entered. <c>writes</c>: where the step at hand does that.</summary>
+    private readonly Dictionary<int, string> wrote = [];
+    private string? writes;
     /// <summary>What was read that is the user's alone (<c>Read</c>). From then on another site that they haven't named is told nothing without their yes, because an address, or what is
     /// typed there, can carry it away. <c>MayHear</c>: those they have agreed to, for this task alone. <c>Seen</c>: every site and app that was read, of whatever kind.
     /// It belongs to the task: when that is moved out of sight, or goes on after it was cut off, the model is told what was done before, and so this goes with it.</summary>
@@ -185,7 +188,7 @@ public sealed partial class Session
         return null;
     }
     private int Last(int besides = -1) => windows.Keys.Where(k => k != besides).DefaultIfEmpty(0).Max();
-    private void Forget(int n) { seen.Remove(n); accounts.Remove(n); untouched.Remove(n); entered.Remove(n); fresh.Remove(n); }
+    private void Forget(int n) { seen.Remove(n); accounts.Remove(n); untouched.Remove(n); entered.Remove(n); wrote.Remove(n); fresh.Remove(n); }
     public const string TookBack = "The user took the question back, because they have just said something new. Read that first. If the step is still needed then, ask again.";
 
     /// <summary>Whether the user's own words already let this task in there, so that nobody asks them. Their mail and messages: when they have asked for those. Everything else in

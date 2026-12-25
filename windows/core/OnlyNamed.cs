@@ -35,7 +35,7 @@ public sealed record OnlyNamed(Uri? Page = null, string? App = null)
     public static OnlyNamed? Find(string goal, IEnumerable<Job>? before = null, Func<string, string?>? app = null)
     {
         if (Read(goal) is not { } w) return null;
-        if (w.Kind != Kind.App && Address(w.Name) is { } u) return new(u);
+        if (w.Kind != Kind.App && (Address(w.Name) ?? Local(w.Name, goal)) is { } u) return new(u);
         // A name, and nothing that could be a wish for more or be about what is there already.
         if (!Rx.Is(w.Name, @"^[\p{L}\p{N}&+'.-]+( [\p{L}\p{N}&+'.-]+){0,3}\z")) return null;
         var key = Plain(w.Name);
@@ -64,6 +64,18 @@ public sealed record OnlyNamed(Uri? Page = null, string? App = null)
         // An address with a path can have capital letters that count, and those are gone here.
         return m[3].Length > 1 ? null : Links.Shown("https://" + m[1]);
     }
+    /// <summary>"Open localhost 3000": a page that they are building on this PC themselves. Only their own words lead there, never a page or a model, because opening an address like
+    /// that can make something happen. It is only put before them: nothing without encryption is ever read.</summary>
+    private static Uri? Local(string name, string said)
+    {
+        if (Words.Matches(@"^(?:(https?)://)?(localhost|127\.0\.0\.1)(?:(?::| port | )(\d{2,5}))?(/\S*)?\z", name) is not [var m, ..] || m[3] != "" && int.Parse(m[3], System.Globalization.CultureInfo.InvariantCulture) > 65535) return null;
+        // Capital letters in the path count, and the name has lost them.
+        var at = said.IndexOf(m[4], StringComparison.OrdinalIgnoreCase);
+        return at >= 0 && Uri.TryCreate($"{(m[1] == "" ? "http" : m[1])}://{m[2]}{(m[3] == "" ? "" : ":" + m[3])}{said.Substring(at, m[4].Length)}", UriKind.Absolute, out var u) && IsLocal(u) ? u : null;
+    }
+    public static bool IsLocal(Uri u) => u is { Scheme: "http" or "https", Host: "localhost" or "127.0.0.1", UserInfo: "" };
+    /// <summary>The page that a task of theirs has ended with, for "open it".</summary>
+    public static Uri? PageOf(Job j) => j.ByUser && Uri.TryCreate(j.Page, UriKind.Absolute, out var u) && IsLocal(u) ? u : Session.ShownPage(j.Page);
     /// <summary>Apps whose names are everyday words: "open my mail" can be Gmail, and "open the news" a paper. The first time the model decides.</summary>
     private static readonly HashSet<string> everyday = Words.Set("mail email calendar maps map music news weather home contacts people tv movies books stocks clock phone phonelink games store player browser preview tips code passwords journal camera photos");
     /// <summary>Sites that everybody means by their name, each with the address the model gives for it.</summary>

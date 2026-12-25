@@ -13,7 +13,7 @@ public class MeantTests : Checks
     [Fact] public void NamesOfTheirOwn()
     {
         static Settings from(string s) => Settings.From((System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(s)!);
-        var s = from("""{"front": false, "names": {"my.example.edu": ["SchoolWeb", "weather", "my mail", "YouTube", "ab"]}}""");
+        var s = from("""{"front": false, "names": {"my.example.edu": ["SchoolWeb", "weather", "my mail", "YouTube", "ab", "homedepot", "Home-Depot", "NY Times"]}}""");
         Expect(!s.Front && s.Names.Count == 1);
         Expect(!from("""{"front": false, "names": ["schoolweb"]}""").Front, "a mistake there costs only the names");
         Expect(!Meant.Names("example.edu", "check the timetable on schoolweb"));
@@ -22,7 +22,7 @@ public class MeantTests : Checks
             Meant.Add(s.Names);
             Expect(Meant.Names("example.edu", "check the timetable on schoolweb") && Meant.Names("example.edu", "enter it at schoolweb", closely: true));
             Expect(!Meant.Names("example.edu", "check the timetable, but don't look at schoolweb"));
-            foreach (var w in new[] { "how is the weather", "look in my mail", "open youtube", "go to ab" }) Expect(!Meant.Names("example.edu", w), w);
+            foreach (var w in new[] { "how is the weather", "look in my mail", "open youtube", "go to ab", "open homedepot", "look on home-depot", "open the ny times" }) Expect(!Meant.Names("example.edu", w), w);
             foreach (var other in new[] { "example.com", "schoolweb.example", "notexample.edu" }) Expect(!Meant.Names(other, "check the timetable on schoolweb"), other);
             Expect(Meant.Names("youtube.com", "open youtube"));
             // "Open schoolweb" needs no model then, and goes to the very address.

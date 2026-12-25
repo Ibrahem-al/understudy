@@ -136,4 +136,5 @@ public class WordTests : Checks
         foreach (var (p, s) in new[] { ("about", "find a video about cats"), ("clock", "what time does the library close"), ("wallpaper", "find it in the background"), ("battery", "find out who is in power"), ("about", "tell me about this page") }) { Expect(!SettingsPage.Named(p)!.IsMeant(s), s); }
         Expect(Knob.Volume(Way.On).IsMeant("open Spotify and lower it") && !Knob.Volume(Way.On).IsMeant("find a lower price"));
     }
+    [Fact] public void WhatWentWrongIsToldToThem() => Expect(Words.WhyNot(BrowserSurface.Gone) == "You closed the tab." && Words.WhyNot("the user hasn't allowed Notepad") == "It didn't work: you haven't allowed Notepad." && Words.WhyNot("it took too long") == "It didn't work: it took too long.");
 }

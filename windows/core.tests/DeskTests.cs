@@ -640,4 +640,21 @@ public sealed class DeskTests : Checks
         c.StopAll();
         await Eventually("gone too", () => d.Question == null);
     });
+    /// <summary>After a crash one card says it, and nothing goes on by itself.</summary>
+    [Fact] public void WhatWasStillGoingIsOffered() => Loop.Run(async () =>
+    {
+        var f = Temp();
+        static Job job(int i, JobState state, double ago = 60, bool byUser = true, bool later = false) => new() { Id = i, Goal = $"wish {i}", From = byUser ? "You" : "Claude", ByUser = byUser, State = state, Started = later ? null : DateTime.UtcNow.AddSeconds(-ago), Later = later, Log = [$"step of {i}"] };
+        File.WriteAllText(f, System.Text.Json.JsonSerializer.Serialize(new[] { job(1, JobState.Working), job(2, JobState.Done), job(3, JobState.Asking), job(4, JobState.Working, ago: 20_000), job(5, JobState.Working, byUser: false), job(6, JobState.Waiting, later: true) }));
+        List<int> began = [];
+        var d = new Desk(f, (j, _, _) => { began.Add(j.Id); return Task.FromResult(new Finish(JobState.Done, "x")); });
+        Expect(d.CutOff.SequenceEqual([1, 3]) && d.Job(4)?.Cut == true && d.Job(6)?.State == JobState.Paused && d.Job(1)?.State == JobState.Stopped, string.Join(' ', d.CutOff));
+        await Task.Delay(50);
+        Expect(began.Count == 0);
+        d.FurtherCutOff();
+        await Eventually("both go on", () => began.Count == 2);
+        Expect(d.CutOff.Count == 0 && began.Select(i => d.Job(i)?.Follows ?? 0).Order().SequenceEqual([1, 3]) && d.Job(1)?.Cut == false);
+        Expect(new Desk(f, (_, _, _) => Task.FromResult(new Finish(JobState.Done, ""))).CutOff.All(i => i is not (1 or 3)), "once");
+        File.Delete(f);
+    });
 }

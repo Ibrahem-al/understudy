@@ -215,6 +215,31 @@ public sealed class EngineTests : Checks
         Expect(await Throws<Failure>(() => agent("queue", "goal", "read a page", "where", "web")) && await Throws<Failure>(() => agent("open", "address", "https://a.example/")) && pc.Hidings.Count == 0);
         e.ShutDown();
     });
+    [Fact] public void WhatWasCutOffIsOneCard() => Loop.Run(async () =>
+    {
+        await Task.Yield();
+        Directory.CreateDirectory(folder);
+        foreach (var n in new[] { 1, 2 })
+        {
+            File.WriteAllText(System.IO.Path.Combine(folder, "tasks.json"), System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(1, n).Select(i => new Job { Id = i, Goal = $"find a train to City {i}", From = "You", ByUser = true, State = JobState.Working, Started = DateTime.UtcNow })));
+            var e = Of();
+            var c = e.Cards([Out.CutOff]).Single();
+            Expect(c.Title == (n == 1 ? "A task was cut off" : "2 tasks were cut off") && c.Text.Contains($"City {n}") && c.Buttons.Select(b => b.Tag.Tap).SequenceEqual([Tap.FurtherCutOff, Tap.Dismiss]), $"{c}");
+            Expect(e.Cards([]).Count == 0, "the x, a click elsewhere, or its time is over");
+            e.Press(c.Buttons[0].Tag);
+            Expect(e.Desk.Jobs.Count(j => j.Follows != null) == n && e.Desk.CutOff.Count == 0);
+            e.ShutDown();
+        }
+    });
+    /// <summary>What they are building on this PC comes to the front like any page, only by their own words, and nothing is read there.</summary>
+    [Fact] public void TheirOwnServerIsOnlyShown() => Loop.Run(async () =>
+    {
+        var e = Of();
+        var j = await Over(e, e.Typed("open localhost 3000"));
+        Expect(j is { State: JobState.Done, Page: "http://localhost:3000/", Answer: "localhost:3000 is open in your browser." }, $"{j.State} {j.Page} {j.Answer}");
+        Expect(pc.Pages.All.Any(t => t.Address.StartsWith("http://localhost:3000")) && claude.Asked == 0);
+        e.ShutDown();
+    });
 }
 
 public sealed class CardTests : Checks

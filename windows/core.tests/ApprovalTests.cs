@@ -284,4 +284,69 @@ public sealed class ApprovalTests : Checks
         Expect(Session.PlainQuestion("Click the second Delete button (id 7) [7]?") == "Click the second Delete button?");
         Expect(Session.PlainQuestion("Delete report (2023) and 3 files (12)?") == "Delete report (2023) and 3 files (12)?");
     }
+    /// <summary>One question for one message, with the text in it: it isn't asked while the message is still empty, and never held up twice.</summary>
+    [Fact] public void TheMessageIsTypedBeforeTheQuestion() => Loop.Run(async () =>
+    {
+        var chat = new Fake(new Dictionary<int, Control>
+        {
+            [1] = C("button", "Send"), [2] = C("field", "Message", message: true), [3] = C("field", "To"), [4] = C("field", "Search messages", message: true), [5] = C("textbox", "Reply", message: true), [6] = C("field", "A message for the seller (optional)", message: true),
+        });
+        async Task<(Session, Func<int>)> fresh()
+        {
+            var n = 0;
+            var s = new Session(true, (_, _) => throw new Failure("no"), (_, _) => { n++; return Task.FromResult(true); });
+            s.Add(chat);
+            await s.Look();
+            return (s, () => n);
+        }
+        static Act[] set(int i, string t = "Hello") => [new("set", t, i)];
+        const string empty = "[2 field \"Message\" = \"\"]";
+        foreach (var lines in new string[][] { [empty], [$"[3 field \"To\" = \"Ada\"] {empty}"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"] })
+        {
+            chat.Shows = [.. lines];
+            var (t, count) = await fresh();
+            var r = await t.AskUser("Send it to Ada?", 1);
+            Expect(r.Failed && r.Yes == null && r.Text.Contains("still empty") && count() == 0, $"{lines[0]}: {r.Text}");
+            Expect((await t.Do(Click(1))).Failed, "nothing was agreed to");
+            Expect((await t.AskUser("Send it to Ada?", 1)).Yes == true && count() == 1, $"told once: {lines[0]}");
+        }
+        // Typed after that, it is asked once, and the next message is a new one.
+        chat.Shows = [empty];
+        var (s, asked) = await fresh();
+        foreach (var n in new[] { 1, 2 })
+        {
+            Expect(!(await s.Do(set(3, "Ada"))).Failed, "whom it is for is no message");
+            Expect((await s.AskUser("Send it to Ada?", 1)).Failed && asked() == n - 1);
+            chat.Shows = ["[2 field \"Message\" = \"Hello\"]"];
+            Expect(!(await s.Do(set(2))).Failed);
+            Expect((await s.AskUser("Send “Hello” to Ada?", 1)).Yes == true && asked() == n);
+            chat.Shows = [empty];
+            Expect(!(await s.Do(Click(1))).Failed);
+            Expect((await s.Do(Click(1))).Failed, "one yes, one message");
+        }
+        // As strict as before: another text after the yes ends it.
+        chat.Shows = ["[2 field \"Message\" = \"Hello\"]"];
+        Expect(!(await s.Do(set(2))).Failed && (await s.AskUser("Send “Hello” to Ada?", 1)).Yes == true && !(await s.Do(set(2, "Bye"))).Failed && (await s.Do(Click(1))).Failed);
+        // Asked at once: a field that says nothing about itself, none at all, one with a text besides an empty one, and one that looks empty after typing.
+        foreach (var (lines, types) in new (string[], bool)[] { (["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), ([$"Message (Optional) {empty}"], false), ([empty], true) })
+        {
+            chat.Shows = [.. lines];
+            var (t, count) = await fresh();
+            if (types) await t.Do(set(2));
+            Expect((await t.AskUser("Send it to Ada?", 1)).Yes == true && count() == 1, lines[0]);
+        }
+        // What was refused or went wrong is not in the field.
+        chat.Shows = [empty];
+        foreach (var isWrong in new[] { false, true })
+        {
+            var (t, count) = await fresh();
+            chat.Wrong = isWrong ? "[2] can't be typed into" : null;
+            Expect((await t.Do([new("type", isWrong ? "Hello" : "Hello\n", 2)])).Failed);
+            chat.Wrong = null;
+            Expect((await t.AskUser("Send it to Ada?", 1)).Text.Contains("still empty") && count() == 0, $"{isWrong}");
+        }
+        // The text is in the step itself.
+        var (last, heard) = await fresh();
+        Expect((await last.AskUser("Send “Hello” to Ada?", null, new("type", "Hello\n", 2))).Yes == true && heard() == 1);
+    });
 }

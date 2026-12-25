@@ -145,6 +145,7 @@ internal sealed class Controller : IDisposable
         pc.Programs.Read(0).Go();
         LookUp();
         Update();
+        if (engine.Desk.CutOff.Count > 0) { come.Add(Out.CutOff); Soon(); Hide(Out.CutOff, 60).Go(); }
         if (isSeen) { window.Open(First); window.Come(); }
     }
     /// <summary>What the window opens with. In the beginning there is something to set up.</summary>
@@ -214,7 +215,7 @@ internal sealed class Controller : IDisposable
             // All that came out, and nothing older after it.
             case Tap.Dismiss: come.Close(); break;
             case Tap.Unfold: if (pill.Cards.Any(c => c.Kind is CardKind.Waits or CardKind.Held)) come.Unfold(); else entry.Open(); break;
-            case Tap.Page: engine.Press(t); come.Drop(t.Id); break;
+            case Tap.Page or Tap.Further or Tap.FurtherCutOff: engine.Press(t); come.Drop(t.Id); break;
             default: engine.Press(t); break;
         }
         Soon();

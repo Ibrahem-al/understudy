@@ -79,7 +79,7 @@ public static class Meant
     /// A name only counts for the site it stands beside. One that is said about all kinds of things, or that a well-known site has, doesn't count.</summary>
     public static void Add(IReadOnlyDictionary<string, string[]> names)
     {
-        var taken = calls.Values.SelectMany(c => c).ToHashSet();
+        var taken = calls.Values.SelectMany(c => c).Select(OnlyNamed.Plain).ToHashSet();
         Own all = new([], []);
         foreach (var (place, some) in names)
         {
@@ -88,7 +88,7 @@ public static class Meant
             {
                 var words = Words.Parts(n);
                 var key = OnlyNamed.Plain(n);
-                if (n.Length <= 2 || taken.Contains(n) || OnlyNamed.sites.ContainsKey(key) || words.Count == 0 || words.All(w => everyday.Contains(w) || usual.Contains(w))) continue;
+                if (n.Length <= 2 || taken.Contains(key) || OnlyNamed.sites.ContainsKey(key) || words.Count == 0 || words.All(w => everyday.Contains(w) || usual.Contains(w))) continue;
                 (all.Sites.TryGetValue(Logins.Site(host), out var s) ? s : all.Sites[Logins.Site(host)] = []).Add(n);
                 (all.Places.TryGetValue(key, out var p) ? p : all.Places[key] = []).Add(host);
             }

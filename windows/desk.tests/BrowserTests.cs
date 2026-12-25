@@ -125,6 +125,10 @@ public class BrowserTests : Real
         Process.Start(new ProcessStartInfo(b.File, [file switch { "msedge.exe" => "--inprivate", "chrome.exe" => "--incognito", _ => "-private-window" }, "https://practice.example/there"]))?.Dispose();
         Expect(await Until(async () => (await b.Tabs()).Any(t => t.IsPrivate), 15), string.Join(", ", await b.Tabs()));
         Expect((await b.Tabs()).Count(t => !t.IsPrivate) == 1, string.Join(", ", await b.Tabs()));
+        // What somebody builds on this PC is put before them, and not read.
+        var own = await BrowserSurface.Open(U($"http://localhost:{Site.Own}/there"), b, pass: pass);
+        Expect(own.WasShown && await Until(async () => (await b.At(own.Tab)) is { IsShown: true } t && t.Address.StartsWith($"http://localhost:{Site.Own}/")), $"{await b.At(own.Tab)}");
+        Expect(!(await own.Read()).Text.Contains("secret"));
     }, "/links"));
     [WebTheory, InlineData("msedge.exe"), InlineData("chrome.exe"), InlineData("firefox.exe")]
     public void StaysBehindAndSeesLoading(string file) => Go(async () =>

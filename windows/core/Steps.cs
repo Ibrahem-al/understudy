@@ -118,7 +118,8 @@ public sealed partial class Session
                         try { wrong = await w.Do(a with { Guarded = isCovered }); }
                         catch (NeedsHands) when (!isReal) { (isReal, yes) = (true, y); continue; }
                         catch (Failure e) { wrong = e.ToString(); }
-                        if (isSending && wrong == null) entered.Remove(n);
+                        if (writes != null && wrong == null) wrote[n] = writes;
+                        if (isSending && wrong == null) { entered.Remove(n); wrote.Remove(n); }
                     }
                 }
                 handsDone();
@@ -170,7 +171,7 @@ public sealed partial class Session
     /// <summary>Why an action must not be done now, or null.</summary>
     private async Task<string?> Refusal(Act a, int n, ISurface w)
     {
-        (covered, fillsIn, isOther, isSending) = (null, false, false, false);
+        (covered, fillsIn, isOther, isSending, writes) = (null, false, false, false, null);
         if (!steps.Contains(a.Kind)) return null;
         var c = await w.About(a);
         if (w.IsApp && c == null && a.Id is { } i) return $"[{i}] is no longer in the window";
@@ -183,7 +184,7 @@ public sealed partial class Session
         var on = w.IsTheirApp ? await w.Under(a) : null;
         if (on is { } o) verdict = verdict.Or(o.IsDrop ? Rules.Drop(o.Text) : Rules.Start(o.Text));
         if (verdict is { Is: Is.Unsure, Kind: Kind.Send } && entered.GetValueOrDefault(n) == place) verdict = Verdict.Ask(Kind.Send);
-        if (Rules.Enters(a, c)) entered[n] = place;
+        if (Rules.Enters(a, c)) { entered[n] = place; if (c?.Message != false) writes = place; }
         var loads = await w.Loads();
         if (yes is { } y0 && y0.Window == n && y0.Place == place) fillsIn = a.Kind is "set" or "type" && y0.IsFollowUp(a, c);
         async Task<bool> allowed(Kind k)
@@ -294,6 +295,21 @@ public sealed partial class Session
     }
 
     /// <summary><paramref name="id"/> is the control that will be pressed after a yes. <paramref name="action"/> is for a step that is something else, such as a shortcut.</summary>
+    private bool isToldToType;
+    /// <summary>The field for a message, when it can be read, is empty and may not stay that, and no other one has a text in it.</summary>
+    private static async Task<int?> Unwritten(IReadOnlyList<string> lines, ISurface w)
+    {
+        int? empty = null;
+        foreach (var (l, m) in lines.SelectMany(l => Words.Matches(@"\[(\d+) (?:field|textbox)(?: ""(.*?)"")? = ""([\s\u200B\uFEFF]*""(?=[\] ]))?", l).Select(m => (l, m))).Take(12))
+        {
+            if (!int.TryParse(m[1], out var i) || m[2].Contains("search", StringComparison.OrdinalIgnoreCase) || await w.About(new("click", id: i)) is not { Message: true } c) continue;
+            if (m[3] == "") return null;
+            // What it is called can be cut off in the line, and can stand beside the field.
+            if (!Rx.Has(l + " " + c.Name, @"\b(optional|opcional|optionnel|facultati|facoltativ|fakultativ|freiwillig|optioneel)")) empty ??= i;
+        }
+        return empty;
+    }
+
     public async Task<Result> AskUser(string question, int? id, Act? action = null, int? window = null)
     {
         if (windows.GetValueOrDefault(window ?? Current) is not BrowserSurface) return await Patient(() => Question(question, id, action, window));
@@ -359,6 +375,15 @@ public sealed partial class Session
         var (hand, turn) = (Front?.Touches ?? 0, Front?.Returns ?? 0);
         List<string> shows = now ?? [];
         if (now == null || turn != returns.GetValueOrDefault(n) || isTheirs && (hand != touches.GetValueOrDefault(n) || fresh.Contains(n)) && !shows.SequenceEqual(seen.GetValueOrDefault(n)?.Lines ?? [])) return new("Not asked: something else may be open or selected here since you last looked. Look, and ask about what is there now.", true);
+        // They read the text they agree to, and are asked once: typed after the yes, it would use that up. Told only once, or a field that stays empty would hold it up for ever,
+        // and not after typing, because a field that doesn't tell what is in it looks empty too, and would get the text twice.
+        if (kind == Kind.Send && press.Kind is not ("set" or "type") && !isToldToType && wrote.GetValueOrDefault(n) != place && await Unwritten(isTheirs ? shows : seen.GetValueOrDefault(n)?.Lines ?? [], w) is { } bare)
+        {
+            isToldToType = true;
+            Log.Add("not asked yet: the message is still empty");
+            return new($"Not asked yet: the message field [{bare}] is still empty. Type the text there first, and then ask once, with exactly that text in the question. If nothing belongs in that field for this step, leave it empty and ask again.", true);
+        }
+        isToldToType = false;
         Asked.Add(q);
         Log.Add($"ask_user \"{q.Cut(120)}\"");
         var start = Awake.Now;

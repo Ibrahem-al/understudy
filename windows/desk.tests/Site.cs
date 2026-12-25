@@ -22,6 +22,8 @@ internal static class Site
     public static bool IsThere => certificate != null;
     internal static string? Missing => IsThere ? null : "the practice site isn't set up on this machine (site.ps1)";
     private static readonly Lazy<Task> running = new(Start);
+    /// <summary>The same without encryption, as somebody has it who builds a site: http://localhost.</summary>
+    public const int Own = 8321;
     public static Task Run() => running.Value;
     /// <summary>What was asked for, without pictures.</summary>
     public static List<string> Asked { get; } = [];
@@ -33,7 +35,7 @@ internal static class Site
     {
         var b = WebApplication.CreateSlimBuilder();
         b.Logging.ClearProviders();
-        b.WebHost.UseKestrelCore().UseKestrelHttpsConfiguration().ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 443, l => l.UseHttps(certificate!)));
+        b.WebHost.UseKestrelCore().UseKestrelHttpsConfiguration().ConfigureKestrel(k => { k.Listen(IPAddress.Loopback, 443, l => l.UseHttps(certificate!)); k.Listen(IPAddress.Loopback, Own); });
         var app = b.Build();
         app.Run(Answer);
         return app.StartAsync();
@@ -75,6 +77,11 @@ internal static class Site
                 + string.Concat(Enumerable.Range(1, 100).Select(n => $"<div style=height:30px><button>Row {n}</button></div>")) + "</div>" + string.Concat(Enumerable.Range(1, 120).Select(n => $"<p style=height:30px>Entry {n}</p>"))
                 + "<p>The end of the page</p><script>const at=document.getElementById('at'),l=document.getElementById('l'),say=()=>{at.textContent=`page at ${Math.round(scrollY)}, list at ${Math.round(l.scrollTop)}`};addEventListener('scroll',say);l.addEventListener('scroll',say)</script>"); return;
             // Forms with buttons that need a yes. The last field passes the keyboard on when it is full.
+            case "/message": await html("<title>Chat</title><h1>Chat with Ada</h1>" + r.HttpContext.Request.Query["k"].ToString() switch { "own" => "<div contenteditable role=textbox aria-label='Type a message'><br></div>", "bare" => "<div contenteditable aria-label=Reply><p>\uFEFF</p></div>", _ => "<textarea aria-label=Message></textarea>" } + "<button onclick='this.dataset.n=1'>Send</button>"); return;
+            case "/kept": await html("<title>Kept</title><input role=textbox aria-label='Card number' value=4111><input aria-label='Card number' value=4222><input autocomplete=cc-csc aria-label=Code value=4333><input type=password role=textbox aria-label=Word value=4444>"
+                + "<input style='-webkit-text-security:disc' aria-label=Pin value=4555><input role=textbox style='-webkit-text-security:disc' aria-label=Pin value=4666><div contenteditable role=textbox style='-webkit-text-security:disc'>4777</div>"
+                + "<div contenteditable style='-webkit-text-security:square'>4888</div><input aria-label='Empty card number'><input role=textbox aria-label=Town value=Lisbon>"
+                + "<div contenteditable>My account number is on the letter</div><textarea aria-label='Message, with your account number'>It is on the letter</textarea>"); return;
             case "/cart": await html("<title>Cart</title><h1>Cart</h1><p id=said role=status>Nothing yet</p><form data-does=ordered><label>Coupon <input></label> <button>Place order</button></form><form data-does=deleted><label>Name again <input></label> <button>Delete project</button></form>"
                 + "<form data-does='signed in'><label>Username <input></label> <label>Password <input type=password></label> <button>Continue</button></form><form data-does=found><label>City <input id=city></label> <button id=find>Find</button></form>"
                 + "<div><label>Voucher <input id=loose></label> <button type=button id=buy>Buy now</button></div><p>" + string.Concat(Enumerable.Repeat("A long page is none where people sign in. ", 90)) + "</p>"

@@ -230,7 +230,7 @@ public sealed class Engine
     private readonly Dictionary<int, Trail> behind = [];
     /// <summary>The same for those that are still at work.</summary>
     private readonly Dictionary<int, Func<Task>> working = [];
-    private static string Bare(Uri u) => Links.Host(u) is { Length: > 0 } h ? h.StartsWith("www.") ? h[4..] : h : "The page";
+    private static string Bare(Uri u) => Links.Host(u) is { Length: > 0 } h ? (h.StartsWith("www.") ? h[4..] : h) + (u.IsDefaultPort ? "" : $":{u.Port}") : "The page";
 
     /// <summary>What needs no model: "pause", "close all tabs". Null when that did nothing and more is needed: "play this video" on a page where nothing has played yet.</summary>
     private async Task<Finish?> Quick(Words.Order q, Job j, CancellationToken stop)
@@ -249,7 +249,7 @@ public sealed class Engine
         }
         catch (OperationCanceledException) { return new(JobState.Stopped, "Stopped."); }
         catch (Withdrawn) { return null; }
-        catch (Exception e) when (e is Failure or Busy or Understudy.Quit) { return new(JobState.Failed, $"It didn't work: {e.Message}."); }
+        catch (Exception e) when (e is Failure or Busy or Understudy.Quit) { return new(JobState.Failed, Words.WhyNot(e.Message)); }
         finally { Scene.Left(j.Id); }
     }
     /// <summary>"Open YouTube", "open Blender": nothing but a name, so no model has to look at it. Null when that isn't for here or didn't work, and then the model does it.</summary>
@@ -363,11 +363,11 @@ public sealed class Engine
             var done = log();
             if (o.Problem != "" && !isStopped) done.Add($"problem: {o.Problem}");
             var isMissing = o.IsDirect && !isOpen && isFront && !behind.ContainsKey(id);
-            var answer = o.IsDirect && !isOpen ? isMissing ? "The page didn’t open." : "It’s ready behind “Open page”." : o.Answer != "" ? o.Answer : o.Problem == "" ? "It ended without an answer." : $"It didn't work: {o.Problem}.";
+            var answer = o.IsDirect && !isOpen ? isMissing ? "The page didn’t open." : "It’s ready behind “Open page”." : o.Answer != "" ? o.Answer : o.Problem == "" ? "It ended without an answer." : Words.WhyNot(o.Problem);
             return (new(isStopped ? JobState.Stopped : o.Claimed == true && !isMissing ? JobState.Done : JobState.Failed, answer, wanted?.AbsoluteUri ?? page, isOpen, o.IsCut, o.Dollars, o.Steps, done), false);
         }
         catch (OperationCanceledException) { return (new(JobState.Stopped, "Stopped."), false); }
-        catch (Exception e) when (e is Failure or Busy or Understudy.Quit) { return (new(JobState.Failed, $"It didn't work: {e.Message}."), false); }
+        catch (Exception e) when (e is Failure or Busy or Understudy.Quit) { return (new(JobState.Failed, Words.WhyNot(e.Message)), false); }
         finally
         {
             if (s != null) await s.Close();
@@ -382,7 +382,7 @@ public sealed class Engine
     /// the screen; then the pill has the button for it.</summary>
     private async Task<bool> Show(Uri? page, Job j, CancellationToken stop)
     {
-        if (!j.ByUser || page is not { Scheme: "https" }) return false;
+        if (!j.ByUser || page == null || page.Scheme != "https" && !OnlyNamed.IsLocal(page)) return false;
         try { await Desk.Gate(j.Id, stop); } catch (OperationCanceledException) { return false; }
         if (Desk.Job(j.Id) is not { IsOver: false, Background: not true } || Desk.HasOtherNews(j.Id) || Desk.Turn != null && !Desk.IsTurnAside) return false;
         if (!IsInFront(j)) return await pc.InBrowser(page);
@@ -405,7 +405,7 @@ public sealed class Engine
         {
             // It is still open where the task has left it. If not, it is opened anew.
             if (behind.Remove(id, out var way) && await way.Bring()) { Scene.Visits(id, way); Desk.WasOpened(id); return; }
-            if (Session.ShownPage(j.Page) is { } page && await Anew(page, id)) Desk.WasOpened(id);
+            if (OnlyNamed.PageOf(j) is { } page && await Anew(page, id)) Desk.WasOpened(id);
         }
         go().Go();
     }
@@ -463,6 +463,7 @@ public sealed class Engine
             case Tap.No: Desk.Answer(t.Id, false); break;
             case Tap.Page: Visit(t.Id); break;
             case Tap.Further: Desk.Further(t.Id); break;
+            case Tap.FurtherCutOff: Desk.FurtherCutOff(); break;
             case Tap.Show: BringUp(t.Id).Go(); break;
         }
     }
@@ -510,6 +511,9 @@ public sealed class Engine
         }
         else if (others.Count > 0) all.Add(new(CardKind.Hidden, $"{others[0].Who} is using a hidden window", "", others.Count > 1 ? $"+{others.Count - 1} more" : "") { Buttons = [others.Count > 1 ? new("Stop all", new(Tap.StopAll)) : new("Stop", new(Tap.StopAgent, Text: others[0].Session))] });
         else if (held.Count > 0) all.Add(new(CardKind.Hidden, held.Count == 1 ? "Paused" : $"{held.Count} tasks are paused", (held[0].ByUser ? "" : $"{held[0].From}: ") + held[0].Goal) { Buttons = [new("Go on", new(Tap.Resume)), held.Count > 1 ? new("Stop all", new(Tap.StopAll)) : new("Stop", new(Tap.Stop, held[0].Id))] });
+        var cut = Desk.CutOff.Select(Desk.Job).OfType<Job>().Where(j => j.Cut).ToList();
+        if (unread.Contains(Out.CutOff) && cut.Count > 0) all.Add(new(CardKind.Bad, cut.Count == 1 ? "A task was cut off" : $"{cut.Count} tasks were cut off", cut.Count == 1 ? cut[0].Title : string.Join('\n', cut.Take(3).Select(j => "• " + j.Title)) + (cut.Count > 3 ? $"\nand {cut.Count - 3} more" : ""))
+            { Buttons = [new("Go on", new(Tap.FurtherCutOff, Out.CutOff), true), new("", new(Tap.Dismiss, Out.CutOff))] });
         foreach (var j in unread.Select(Desk.Job).OfType<Job>().TakeLast(3).Where(j => j.State != JobState.Stopped))
         {
             List<CardButton> b = [j.Cut ? new("Go on", new(Tap.Further, j.Id), true) : new("Copy", new(Tap.Copy, j.Id))];

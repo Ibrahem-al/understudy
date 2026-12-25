@@ -33,7 +33,7 @@ public sealed class Pc : IPlatform, IDisposable
     public async Task<ISurface> Hidden(Uri u, bool askedByUser, CancellationToken stop) => await HiddenPage.Open(u, askedByUser, null, stop);
     public Task<bool> InBrowser(Uri u)
     {
-        if (u.Scheme != "https") return Task.FromResult(false);
+        if (u.Scheme != "https" && !OnlyNamed.IsLocal(u)) return Task.FromResult(false);
         try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })?.Dispose(); return Task.FromResult(true); }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException) { return Task.FromResult(false); }
     }

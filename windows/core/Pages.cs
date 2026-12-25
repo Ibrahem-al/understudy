@@ -50,7 +50,6 @@ public sealed record Ready(bool HasKey, bool Shortcut, string Browser, bool IsBr
 /// <summary>The sections of the window.</summary>
 public static class Pages
 {
-    private static string Dollars(double d, string how = "0.##") => "$" + d.ToString(how, CultureInfo.InvariantCulture);
     private static string First(string s) => s.Trim().Split('\n')[0].Trim();
     private static string Large(string s) => s == "" ? s : char.ToUpperInvariant(s[0]) + s[1..];
 
@@ -84,7 +83,7 @@ public static class Pages
         string answer = j.Answer.Trim(), first = First(answer), who = j.ByUser ? "" : $"{j.From}: ";
         List<PageAct> more = [PageAct.Of("Copy", Tap.Copy, j.Id)];
         if (j.ByUser) more.Add(new("Do it again", Do.Again, j.Id));
-        List<PageAct> acts = Session.ShownPage(j.Page) != null ? [PageAct.Of(j.Opened ? "Open again" : "Open page", Tap.Page, j.Id)] : [];
+        List<PageAct> acts = OnlyNamed.PageOf(j) != null ? [PageAct.Of(j.Opened ? "Open again" : "Open page", Tap.Page, j.Id)] : [];
         if (j is { ByUser: true, Cut: true }) acts.Insert(0, PageAct.Of("Go on", Tap.Further, j.Id));
         return new($"task {j.Id}", First(j.Title), who + j.State switch { JobState.Stopped => "Stopped.", JobState.Failed => first.StartsWith("It didn") ? first : $"Didn’t work. {first}".Trim(), _ => first == "" ? "Done." : first }, j.State == JobState.Done ? Mark.Good : Mark.Bad)
         {
@@ -126,7 +125,7 @@ public static class Pages
     /// <summary>The command that tells an agent about this app.</summary>
     public static string Connect(string agent, string command) => $"{agent} mcp add {(agent == "claude" ? "--scope user " : "")}understudy -- {command} mcp";
 
-    public static readonly int[] Days = [2, 5, 10, 20, 50], Months = [20, 50, 100, 150, 300];
+    public static readonly int[] Days = [1, 2, 5, 10, 20, 50], Months = [10, 25, 50, 100, 150, 200, 300];
     public static Page Options(this Engine e, Ready r)
     {
         var s = e.Settings;
@@ -134,7 +133,7 @@ public static class Pages
         {
             // One that was written into the file by hand stands there too.
             var some = all.Select(n => (double)n).Append(now).Distinct().Order().ToList();
-            return new(id, title, text) { List = (Dollars(now), [.. some.Select(n => new PageAct(Dollars(n), what, Text: n.ToString("R", CultureInfo.InvariantCulture)) { Gives = n > now })], some.IndexOf(now)) };
+            return new(id, title, text) { List = (Purse.Dollars(now), [.. some.Select(n => new PageAct(Purse.Dollars(n), what, Text: n.ToString("R", CultureInfo.InvariantCulture)) { Gives = n > now })], some.IndexOf(now)) };
         }
         return new("Settings")
         {
@@ -145,9 +144,9 @@ public static class Pages
                 new("This PC", [new("login", "Open when you sign in", "It waits out of sight and uses next to no power.") { Choice = [new("On", Do.AtLogin, 1), new("Off", Do.AtLogin)], Chosen = r.AtLogin ? 0 : 1 }]),
                 new("What it costs",
                 [
-                    new("spent", $"{Dollars(e.Purse.ThisMonth, "0.00")} this month", "Only your own tasks cost something. What agents do themselves is free here."),
-                    limit("day", "At most in a day", "Your tasks stop there until the next day.", Do.Day, Days, s.DayLimit),
-                    limit("month", "At most in a month", "Your tasks stop there until the next month.", Do.Month, Months, s.MonthLimit),
+                    new("spent", string.Create(CultureInfo.InvariantCulture, $"${e.Purse.ThisMonth:0.00} so far this month, ${e.Purse.SpentToday:0.00} of it today"), "Only your own tasks cost something. What agents do themselves is free here."),
+                    limit("day", "At most in a day", "Then your tasks stop until tomorrow.", Do.Day, Days, s.DayLimit),
+                    limit("month", "At most in a month", "Then they stop until the next one.", Do.Month, Months, s.MonthLimit),
                 ]),
             ],
         };
