@@ -338,7 +338,7 @@ public static partial class Rules
             return In(maybe, label) is { } m ? Verdict.Unsure(m) : Verdict.Fine;
         }
         if (Has(label, innocent)) return Verdict.Fine;
-        if (role is "field" or "textbox" && label == "comment") return Verdict.Fine;
+        if (role is "field" or "textbox" && Has(label, @"^(add (a |your )?)?comment(\.\.\.|…)?$")) return Verdict.Fine;
         if (Has(around, "already exists|already contains|already has a file|same names?|overwrit|" + Languages.Exists) && Has(label, @"^(replace|overwrite|save|yes|ok|continue|upload)\b") || Languages.Risk(label) == Kind.Replace && Has(around, "already exists|overwrit|" + Languages.Exists)) return Verdict.Ask(Kind.Replace);
         // A page that wants to let somebody into the account can mention cookies too, mostly in a link at the bottom.
         bool isNotice = Has(around, cookieNotice + "|" + Languages.CookieNotice), letsIn = Has(around, lettingIn + "|" + Languages.LettingIn) || !isNotice && Has(around, mayLetIn);

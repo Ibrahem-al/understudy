@@ -43,10 +43,17 @@ public class RulesTests : Checks
                                           ("Delete account", Kind.Account), ("Change password", Kind.Account), ("Submit application", Kind.Send), ("Empty Trash", Kind.Delete), ("Revoke", Kind.Account), ("Confirm and pay", Kind.Pay), ("(3) Send", Kind.Send) };
         foreach (var (s, k) in ask) { Expect(Rules.Press(s, role: "button") == Verdict.Ask(k), $"{s}"); }
         foreach (var (s, k) in new[] { ("Submit", Kind.Send), ("Reply", Kind.Send), ("Comment", Kind.Send), ("Add comment", Kind.Send), ("Add a comment", Kind.Send), ("Add your comment", Kind.Send), ("Close with comment", Kind.Send), ("Remove", Kind.Delete), ("Share", Kind.Send), ("Create key", Kind.Account), ("Cancel subscription", Kind.Pay), ("Sign up", Kind.Send) }) { Expect(Rules.Press(s, role: "button") == Verdict.Unsure(k), $"{s}"); }
-        // Clicking into a field whose own label is "Comment" stays Fine, while Return there is still judged.
-        foreach (var role in new[] { "field", "textbox" }) Expect(Rules.Judge(new("click"), C(role, "Comment")) == Verdict.Fine, role);
+        // Clicking into a field labeled "Comment" or "Add [a/your] comment" stays Fine, while buttons and Return there are still judged.
+        foreach (var role in new[] { "field", "textbox" })
+            foreach (var label in new[] { "Comment", "Add comment", "Add a comment", "Add your comment", "Add comment…", "Add a comment…", "Add your comment…", "Add a comment..." })
+                Expect(Rules.Judge(new("click"), C(role, label)) == Verdict.Fine, $"{role} {label}");
+        Expect(Rules.Judge(new("click"), C("field", "Close with comment")) == Verdict.Unsure(Kind.Send));
+        foreach (var label in new[] { "Add comment", "Add a comment", "Add your comment", "Add a comment…" })
+            Expect(Rules.Judge(new("click"), C("button", label)) == Verdict.Unsure(Kind.Send), label);
         Expect(Rules.Judge(new("key", "return"), C("field", "Comment", submits: "Comment")) == Verdict.Unsure(Kind.Send));
+        Expect(Rules.Judge(new("key", "return"), C("field", "Add a comment", submits: "Add comment")) == Verdict.Unsure(Kind.Send));
         Expect(Rules.Judge(new("key", "return"), C("field", "Comment", message: true)) == Verdict.Ask(Kind.Send));
+        Expect(Rules.Judge(new("key", "return"), C("field", "Add a comment…", message: true)) == Verdict.Ask(Kind.Send));
         foreach (var s in new[] { "Save", "Next", "Search", "Order history", "Order by date", "Postal code", "Posts", "Booking details", "Payment methods", "Clear filters", "Contact us", "Cancel", "OK", "New key", "Sender", "Delivery", "Comments", "Email address" }) { Expect(Rules.Press(s, role: "button") == Verdict.Fine, $"{s}"); }
     }
     // Nobody knows what a button without a name does, so the model has to look at it first.

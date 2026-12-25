@@ -76,8 +76,9 @@ internal sealed class PretendApp : IApp
     private void Popup(string key, List<Thing> items) => Windows.Add(new($"popup {key}", Node.Menu, "", [.. items]) { Rect = new(100, 70, 200, 200) });
     private void Shut() => Windows.RemoveAll(w => w.Key.StartsWith("popup "));
 
+    public Func<Node?>? LiveFocused { get; set; }
     public Task<List<Node>> Look() { var all = Windows.Select(w => w.Of(Keyboard)).ToList(); Reading.GiveKeyboard(all, Keyboard); return Task.FromResult(all); }
-    public Task<Node?> Focused() => Task.FromResult(Look().Result.SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard));
+    public Task<Node?> Focused() => Task.FromResult(LiveFocused != null ? LiveFocused() : Look().Result.SelectMany(w => w.All()).FirstOrDefault(n => n.Key == Keyboard));
     public Task<List<Node>> Others() => Task.FromResult(Behind.Select(b => new Node { Key = $"behind {b}", Type = Node.Window, Name = b }).ToList());
     public Task<bool> ComeForward() => Task.FromResult(IsInFront = true);
     public Picture? Picture { get; set; }

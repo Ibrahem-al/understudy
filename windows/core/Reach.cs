@@ -131,12 +131,14 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
         if ((a.ToX != null || a.Id == null && a.X != null) && pictured is { } p && (Math.Abs(p.Width - Size.Width) > 1 || Math.Abs(p.Height - Size.Height) > 1)) return "NOT DONE: the window in front has another size than in the picture you have seen, so something else is at that place. Look again";
         // A moment has gone by since then.
         if (a.Guarded && agreed is { } was && reading.Row(a) != was || a is { Kind: "drag", ToX: { } dx, ToY: { } dy } && dropped is { } onto && reading.Drop(dx, dy) != onto) return Session.Changed;
+        var judgedRole = (string?)null;
         if (judged is { } j && j.Step with { Guarded = false } == a with { Guarded = false })
         {
             if (j.Keyboard is { } had && reading.Focused is { } has && has.Key != had) return Elsewhere;
             var now = reading.About(a, app.Title, marked);
             if (now?.Name != j.Control?.Name || now?.Role != j.Control?.Role) return "what it says changed, so nothing was pressed. Look again";
             if (Rules.IsReturn(a) && now?.Submits != j.Control?.Submits) return "what Return would press here changed, so nothing was typed. Look again";
+            judgedRole = j.Control?.Role;
         }
         var role = n == null ? "" : reading.Role(n) ?? "";
         // A real click goes to whatever lies there, and only this control was judged.
@@ -166,7 +168,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
                 if (Refusal is { } r) return r;
                 await app.Drag(at().X, at().Y, reading.Origin.X + tx, reading.Origin.Y + ty, a.Right, Math.Clamp(a.Seconds ?? 0.4, 0.1, 5));
                 return null;
-            case "set": return n == null || a.Text == null ? "set needs an id and text" : await Set(n, role, a.Text, a.Id!.Value, click);
+            case "set": return n == null || a.Text == null ? "set needs an id and text" : await Set(n, role, a.Text, a.Id!.Value, click, judgedRole == "select");
             case "type" or "key": return a.Text == null ? $"{a.Kind} needs text" : await Press(a, n);
             case "scroll":
                 var isUp = Rx.Has(a.Text, "up");
@@ -184,7 +186,7 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
 
     private const string Elsewhere = "NOT DONE: something else has got the keyboard just now. Look again";
     private static readonly HashSet<string> yes = Words.Set("on true yes 1 checked");
-    private async Task<string?> Set(Node n, string role, string text, int i, Func<int, bool, Task<string?>> click)
+    private async Task<string?> Set(Node n, string role, string text, int i, Func<int, bool, Task<string?>> click, bool choose)
     {
         if (role is "checkbox" || n.IsOn != null && role is not ("field" or "select" or "menu button" or "slider" or "stepper"))
         {
@@ -195,11 +197,12 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
             return reading.Same(n)?.IsOn is { } now && now != on ? $"[{i}] did not change" : null;
         }
         if (role is "select" or "menu button") return await Choose(n, role, text, i);
-        // An editable dropdown chooses its entry when exactly one has that name, and otherwise writes text.
+        // An editable dropdown chooses its entry only when that was judged, and otherwise writes text.
         if (n.Type == Node.ComboBox)
         {
-            var pool = Items(reading.Same(n) is { } x ? [x] : []).Concat(n.IsOpen == true ? Items(reading.Roots.Skip(1)) : []).DistinctBy(x => x.Key).Where(o => Said(o) == Menus.Bare(text)).ToList();
-            if (pool is [var one])
+            var found = reading.Option(n, text);
+            if (choose != (found != null)) return "what it says changed, so nothing was pressed. Look again";
+            if (found is { } one)
             {
                 if (Refusal is { } stop) return stop;
                 if (await app.Select(one) || await app.Press(one))
@@ -334,7 +337,8 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
                 : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and try again, or use set";
         }
         var known = reading.Same(f) ?? f;
-        if ((known.IsPassword || reading.Role(known) == "field" && Rules.IsCard(string.Join(' ', known.Name, known.Id, known.Help))) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
+        bool isSecret(Node x) => x.IsPassword || reading.Role(x) == "field" && Rules.IsCard(string.Join(' ', x.Name, x.Id, x.Help));
+        if ((isSecret(f) || isSecret(known)) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
         if (e == null || f.Key == e.Key) return null;
         // A shortcut is for the whole window, but Return and delete are for what has the keyboard or is selected.
         if (key != null && Keys.Read(key) is var k2 && k2.Mods.Contains("ctrl") && k2.Key is not ("return" or "delete")) return null;
