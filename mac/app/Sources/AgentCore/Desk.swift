@@ -245,7 +245,9 @@ package final class Desk {
     @discardableResult package func answer(_ id: Int, _ text: String, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
         guard let j = job(id), j.byUser, [.done, .failed].contains(j.state), (j.ended ?? j.created).timeIntervalSinceNow > -600 else { return nil }
         edit(id) { $0.cut = nil }
-        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, with: with, later: later, background: background ?? Words.background(text) ?? j.background, added: (j.added ?? []) + [text], follows: id, answers: true)
+        // "Don't open anything yet" was said until now.
+        let still = ([j.goal] + (j.added ?? [])).last { Words.background($0) != nil }.map(Words.isOnlyYet) == true ? nil : j.background
+        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, with: with, later: later, background: background ?? Words.background(text) ?? still, added: (j.added ?? []) + [text], follows: id, answers: true)
     }
     /// "Go on", when the last thing of theirs that ended wasn't finished.
     package var lastCut: Int? {

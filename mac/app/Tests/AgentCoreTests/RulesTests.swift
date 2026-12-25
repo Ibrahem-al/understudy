@@ -85,6 +85,39 @@ import Testing
         #expect(Rules.judge(Action(["do": "click"]), Control(role: "dialog", name: "Dele\u{200B}te 3 files?")) == .ask(.delete))
         #expect(Rules.press("ยืนยันการชำระเงิน", role: "button") != .fine)
     }
+    @Test func payingIsAskedAboutWhereverItStands() {
+        let ask = ["Save and pay", "Confirm and pay", "Save & Pay", "Review and pay", "Agree and pay", "Accept, then pay", "Slide to pay", "Tap to pay", "Apple Pay", "One-click buy", "Yes, buy it", "Quick buy", "Pay later with Klarna", "Save and place order", "Continue and subscribe", "Make payment", "Make a donation", "Finalize purchase", "Pay", "Pay $12.00",
+                   "Speichern und bezahlen", "Guardar y pagar", "Salvar e pagar", "Salva e paga", "Opslaan en betalen", "Spara och betala", "Zapisz i zapłać", "Kaydet ve öde", "Сохранить и оплатить", "حفظ والدفع", "שמור ושלם", "保存して支払う", "保存并支付", "저장 후 결제", "Lưu và thanh toán"]
+        for s in ask { for role in ["button", "menu item"] { #expect(Rules.press(s, role: role) == .ask(.pay), "\(s): \(Rules.press(s, role: role))") }; #expect(Rules.press(s, role: "link") != .fine, "\(s)") }
+        let quiet = ["Payment history", "Pay later options", "Paypal settings", "PayPal", "Pay attention", "Continue to payment", "Proceed to payment", "Pay history", "Pay stubs", "Pay period", "Weekly pay", "Sick pay", "How to pay", "How do I pay?", "Can I pay with cash?", "Ways to pay", "Where to buy", "Things to buy", "Remember to buy milk", "Best Buy", "Best buys", "Payments", "Payment methods", "Add payment method",
+                     "Payroll", "Payer details", "Buyers", "Buying guide", "Save", "Save and continue", "Sort and order", "Don't pay", "Billing", "Total: $48", "Display", "Repay", "Zahlungsverlauf", "Zahlungsmethoden", "Historique des paiements", "Métodos de pago"]
+        for s in quiet { for role in ["button", "link", "menu item"] { #expect(Rules.press(s, role: role) != .ask(.pay) && (s == "Payer details" || Rules.press(s, role: role) != .unsure(.pay)), "\(s): \(Rules.press(s, role: role))") } }
+        // A picture or a box that isn't known as a control, and a row, stay as strict as they were.
+        for (s, role) in [("Pay now", ""), ("Save and pay", ""), ("Buy now", "row"), ("Agree and pay", "row")] { #expect(Rules.press(s, role: role) == .ask(.pay), "\(s) \(role)") }
+        #expect(Rules.press("Notes about pay", role: "row") == .unsure(.pay) && Rules.press("Weekly pay", role: "row") == .fine)
+        // These only lead there, or they are French on a page that isn't. The model has to say so.
+        for s in ["Continue to pay", "Proceed to pay", "Commander", "Edit payer", "Select payer", "Wing Commander", "Enregistrer et payer"] { #expect(Rules.press(s, role: "button") == .unsure(.pay), "\(s)") }
+        #expect(Rules.press("Enregistrer et payer", role: "button", language: "fr") == .ask(.pay) && Rules.press("Bezahlen mit Apple Pay", role: "row", language: "de") == .ask(.pay))
+        for s in ["Sort by pay", "Filter by pay", "Sorted by pay"] { #expect(Rules.press(s, role: "button") == .fine, "\(s)") }
+    }
+    /// What has always been asked about, whatever it stands on. A harmless word at the start says nothing about the rest.
+    @Test func payingIsNeverAskedAboutLess() {
+        let names = ["Pay", "Pay $50", "Pay now", "Pay it", "Pay $50?", "Buy it now?", "Pay rates", "Pay rates $1,204.00", "Pay day pass", "Pay daycare", "Pay slip", "Pay attention and buy now", "Pay later with Klarna", "Pay later $20", "Pay grades and send", "Pay stubs fee", "Pay period 3", "Pay dates and close", "Buy", "Buy it", "Buy now", "Buy milk", "Buy list",
+                     "Purchase", "Order", "Order now", "Place order", "Place my order", "Submit payment", "Confirm booking", "Complete purchase", "Donate", "Subscribe", "Confirm and pay", "Confirm & buy", "Book", "Reserve", "Transfer $20", "Withdraw", "Send money", "Top up", "Add funds", "Start free trial", "Rent", "Checkout and pay"]
+        for n in names {
+            for s in [n, "🛒 " + n] {
+                for role in ["button", "menuitem", "menu item", "clickable", "row", "option", "radio", "tree item", "cell", "menu button", ""] { if case .ask = Rules.press(s, role: role) {} else { Issue.record("\(s) as \(role): \(Rules.press(s, role: role))") } }
+                for role in ["link", "tab"] { #expect(Rules.press(s, role: role) != .fine, "\(s) as \(role)") }
+            }
+            #expect(Rules.risky([n]) == n && Rules.risky([n], inForm: true) == n, "\(n)")
+        }
+        // A yes that says to what, also in a row that can be chosen.
+        for n in ["pay $50", "pay now", "pay rates $1,204.00", "pay it", "buy it", "buy now", "purchase it", "order now", "pay it?", "place my order", "place order", "complete purchase", "send money"] {
+            for yes in ["Yes, ", "OK, ", "Confirm: ", "I'm sure, "] {
+                for role in ["button", "menuitem", "clickable", "row", "option", "radio", "tree item", "cell", ""] { if case .ask = Rules.press(yes + n, role: role) {} else { Issue.record("\(yes + n) as \(role): \(Rules.press(yes + n, role: role))") } }
+            }
+        }
+    }
     @Test func otherLanguages() {
         let german = "Warenkorb mit zwei Artikeln. Die Lieferung dauert drei bis fünf Werktage, und Sie können die Ware innerhalb von 30 Tagen zurückgeben."
         let ask: [(String, Rules.Kind)] = [("Jetzt kaufen", .pay), ("Zahlungspflichtig bestellen", .pay), ("Konto löschen", .account), ("Datei löschen", .delete), ("Nachricht senden", .send), ("LÖSCHEN", .delete), ("Acheter", .pay), ("Passer la commande", .pay), ("Supprimer", .delete), ("Envoyer", .send),

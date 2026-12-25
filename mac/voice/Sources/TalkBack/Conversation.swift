@@ -64,7 +64,7 @@ actor Conversation {
         /// It asks which file they mean, or goes on asking. `note`: what the models see of it, because file names stay here.
         var asksForFile = false, asksForName = false, note: String?
         /// It didn't get what they answered to a task's question, and asks for that with these words.
-        var asksAgain: String?
+        var asksAgain: (words: String, task: Int)?
         /// Why Claude couldn't be asked, until they have finished speaking.
         var problem: String?
         /// What it changes about the question for a name. Not before they have finished speaking: "No" can still become "No, that one".
@@ -539,9 +539,10 @@ actor Conversation {
     private func isOver(_ r: Reply, _ said: String) {
         guard r.news == nil else { return }
         // It has asked for the answer to a task's question once more, so that one stays open. After the second time they say all of it anew.
-        let open = r.asksAgain == nil ? nil : errands.results.firstIndex { $0.task == errands.openQuestion?.task }
+        let open = r.asksAgain.flatMap { a in errands.results.firstIndex { $0.task == a.task } }
         for i in errands.results.indices where errands.results[i].told { if i == open ? errands.results[i].isLastTry : !r.started.isEmpty { errands.results[i].settled = true }; errands.results[i].since += 1 }
-        if let open { errands.results[open].askedAgain = true }
+        // Next to a question about a file or a name it has told them to say all of it anew, so that one is closed.
+        if let open { if r.asksForFile || r.asksForName { errands.results[open].settled = true } else { errands.results[open].askedAgain = true; errands.hasAsked(open) } }
         leftAlone = false
         if r.mine == true { noteTalker(r) }
         if r.carriedOut, !r.asksForFile, !r.done.isEmpty, !KeepListening.endsInQuestion(said) {
@@ -731,7 +732,7 @@ actor Conversation {
         let instant = answers.isEmpty && !begun.isEmpty && ask.isEmpty && put == nil && doubt == nil && errands.front && begun.allSatisfy { g in g.state != .waiting && g.state != .paused && !g.background && errands.open.first { $0.task == g.task }.map { Self.isInstant($0.goal) } ?? false }
         if !begun.isEmpty, !instant { answers.insert(Understudy.taken(begun, after: after, later: late, front: errands.front, r.id), at: 0) }
         // One question at a time.
-        if reply!.asksAgain != nil, reply!.asksForFile || doubt != nil && !kept.isEmpty { answers.append("I didn't get your answer to my other question, so please tell me that afterwards.") }
+        if reply!.asksAgain != nil, reply!.asksForFile || doubt != nil && !kept.isEmpty { answers.append("I didn't get your answer to my other question, so please tell me the whole thing again afterwards.") }
         if !ask.isEmpty { answers.append(ask) }
         if let put, !begun.isEmpty { if answers[0] == "Okay." { answers[0] = "Okay, \(put)." } else { answers.insert(put + ".", at: 0) } }
         if let doubt, !kept.isEmpty {
@@ -786,7 +787,8 @@ actor Conversation {
     }
     /// A task that goes on with one about a file ("go on", or the button for that on the screen) is about the same file: where it is stands in its wish.
     private func sameFile(_ task: Int, _ goal: String) {
-        if filed[task].map({ Files.isIn(goal, $0.file) }) != true, let a = filed.values.first(where: { Files.isIn(goal, $0.file) }) { filed[task] = a }
+        let own = filed[task]?.file, f = Files.named(in: goal, [own].compactMap(\.self) + filed.values.map(\.file))
+        if let f, f.path != own?.path, let a = filed.values.first(where: { $0.file.path == f.path }) { filed[task] = a }
     }
     /// Where a file is isn't for the models, nor nice to listen to.
     private func hidden(_ job: Understudy.Job) -> Understudy.Job {
@@ -853,8 +855,8 @@ actor Conversation {
             let wanted = job?.goal ?? goal
             if errands.front, shown == .opened, !Understudy.wantsToSee(wanted) { shown = nil }
             let long = (shown != .background || state != "done") && (answer.count > 200 || answer.contains("\n"))
-            // "The same with Berlin": the first list needn't be read out any more.
-            if state == "done" { news.removeAll { if case .done(let old, _, let goal, _, _) = $0.what, Understudy.includes(wanted, $0.job?.goal ?? goal) { haveHeard(old); return true } else { return false } } }
+            // "The same with Berlin": the first list needn't be read out any more. What that one asks nobody has heard, so it isn't open.
+            if state == "done" { news.removeAll { if case .done(let old, _, let goal, _, _) = $0.what, Understudy.includes(wanted, $0.job?.goal ?? goal) { if let i = errands.results.firstIndex(where: { $0.task == old }) { errands.results[i].told = true; errands.results[i].settled = true }; return true } else { return false } } }
             note(t, wanted, state, answer); news.append(News(what: .done(task: t, state: state, goal: goal, answer: answer, shown: shown), job: job ?? .init(task: t, goal: goal, state: .done, name: names[t]), at: now, waits: long, came: real))
             if long {
                 Task {
@@ -944,10 +946,15 @@ actor Conversation {
         guard r.fromTask, r.news == nil, !r.carriedOut else { return }
         let words = Set(SpokenText.words(said)); func shared(_ e: Errands.Result) -> Int { words.intersection(SpokenText.words(e.answer)).count }
         let known = errands.results.filter { r.knew.contains($0.task) }
-        for it in known where known.max(by: { shared($0) < shared($1) }) == it && shared(it) > 0 || Understudy.isIn(said, it.answer) { news.removeAll { if case .done(it.task, _, _, _, _) = $0.what { true } else { false } }; haveHeard(it.task) }
+        for it in known where known.max(by: { shared($0) < shared($1) }) == it && shared(it) > 0 || Understudy.isIn(said, it.answer) { news.removeAll { if case .done(it.task, _, _, _, _) = $0.what { true } else { false } }; haveHeard(it.task, inOtherWords: true) }
     }
     /// `byItself`: it came up by itself. Otherwise it was a part of an answer, and that one isn't over yet.
-    private func haveHeard(_ task: Int, byItself: Bool = false) { if let i = errands.results.firstIndex(where: { $0.task == task }), !errands.results[i].told { errands.results[i].told = true; errands.results[i].since = byItself ? 0 : -1 } }
+    /// `inOtherWords`: a model told it, maybe without its question. So the open question of a newer task stays the open one.
+    private func haveHeard(_ task: Int, byItself: Bool = false, inOtherWords: Bool = false) {
+        guard let i = errands.results.firstIndex(where: { $0.task == task }), !errands.results[i].told else { return }
+        errands.results[i].told = true; errands.results[i].since = byItself ? 0 : -1
+        if !inOtherWords || !errands.results[(i + 1)...].contains(where: \.isOpen) { errands.hasAsked(i) }
+    }
     private func haveHeard(_ told: [News], byItself: Bool = false) { for n in told { if case .done(let t, _, _, _, _) = n.what { haveHeard(t, byItself: byItself) } } }
     private func about(_ n: News) -> String? { if case .done = n.what { n.job.map(Understudy.called) } else { nil } }
     /// They talk with each other. It remembers what was said, for when somebody asks it something.
@@ -1087,7 +1094,7 @@ actor Conversation {
         case .notMeant: reply!.mine = false; reply!.orders = []; if reply!.committed != nil { await letBe() }
         case .fromTask: reply!.fromTask = true
         case .ends(let said): if reply!.asksAgain == nil { reply!.ends = true; reply!.bye = said }
-        case .asksAgain(let q): reply!.asksAgain = q; reply!.ends = false
+        case .asksAgain(let q, let task): reply!.asksAgain = (q, task); reply!.ends = false
         }
     }
 
@@ -1098,7 +1105,7 @@ actor Conversation {
         if !r.orders.isEmpty { await carryOut(); return }
         if r.onlyActs { await dropAnswer(id); return }
         // Behind "Okay" for the rest of what they said.
-        if let q = r.asksAgain, !r.asksForFile, !r.asksForName { reply!.silent = false; await say(q, id) }
+        if let q = r.asksAgain, !r.asksForFile, !r.asksForName { reply!.silent = false; await say(q.words, id) }
         if r.ends, !r.bye { reply!.bye = true; await say(Goodbye.words(errands.open, id), id) }
         if await mouth.said.isEmpty, reply?.silent != true { await say("Sorry, I couldn't come up with an answer.", id) }
         if reply?.id == id { reply!.generated = true }
@@ -1212,6 +1219,8 @@ actor Conversation {
     }
     /// They go on with an earlier conversation.
     func remember(_ m: Memory) async {
+        // Whatever was asked in this call came later.
+        let before = m.results.map(\.asked).max() ?? 0; for i in errands.results.indices { errands.results[i].asked += before }
         history = m.history + history; errands.results = (m.results + errands.results).suffix(5); names.merge(m.names) { $1 }; recent = (m.recent + recent).suffix(12); ended.formUnion(m.ended)
         filed.merge(m.filed.mapValues { ($0.goal, $0.file) }) { $1 }; given = given.mapValues { $0 + m.history.count }; confirmed = m.confirmed + confirmed; refused = m.refused + refused
         for i in errands.open.indices { let t = errands.open[i].task; errands.open[i].name = names[t]; if let f = filed[t] { errands.open[i].goal = f.goal } }

@@ -614,38 +614,80 @@ package final class AppSurface: Surface, @unchecked Sendable {
         guard Self.lines.contains(n.role), n.subrole != "AXSearchField", !Rules.searches(label) else { return nil }
         // Its boxes, the forms and dialogs among them, and otherwise the nearest named part.
         var path = [e], forms: [Int] = [], part: Int?, isPage = false, isDialog = false
-        while !isPage, path.count <= 40, let up = eyes.get(path.last!, kAXParentAttribute) as? Piece, case let n = read(up), !["", "AXWindow", "AXApplication"].contains(n.role) {
+        while !isPage, path.count <= 100, let up = eyes.get(path.last!, kAXParentAttribute) as? Piece, case let n = read(up), !["", "AXWindow", "AXApplication"].contains(n.role) {
             path.append(up)
             isPage = n.role == "AXWebArea"
             if n.subrole == "AXLandmarkSearch", !isDialog { return nil }
             isDialog = isDialog || n.subrole.contains("Dialog")
             if n.subrole == "AXLandmarkForm" || n.subrole.contains("Dialog") { forms.append(path.count) } else if n.subrole.hasPrefix("AXLandmark") { part = part ?? path.count }
         }
-        guard isPage else { return nil }
-        var names: [String] = [], count = 0
-        func gather(_ all: some Sequence<Piece>, _ most: Int) {
-            var left = Array(all.reversed())
+        // So deep in other boxes that nobody knows what is around it.
+        guard isPage else { return path.count > 100 ? "" : nil }
+        var count = 0
+        func name(_ n: Node) -> String { [n.title, n.detail, n.help].first { !$0.isEmpty } ?? "" }
+        func buttons(_ all: some Sequence<Piece>, _ most: Int = .max) -> [String] {
+            var left = Array(all.reversed()), names: [String] = []
             while names.count < most, count < 200, let p = left.popLast() {
-                let n = read(p), name = [n.title, n.detail, n.help].first { !$0.isEmpty } ?? ""
+                let n = read(p)
                 count += 1
-                if n.role == "AXButton" { if !name.isEmpty { names.append(name) } } else if !Self.lists.contains(n.role) { left += n.children.reversed() }
+                if n.role == "AXButton" { if !name(n).isEmpty { names.append(name(n)) } } else if !Self.lists.contains(n.role) { left += n.children.reversed() }
             }
+            return names
         }
-        // The other rows of its own list only count in a form, which can be laid out like that.
-        if forms.isEmpty {
+        guard !forms.isEmpty else {
+            var names: [String] = []
             for (inner, outer) in zip(path, path.prefix(part ?? path.count).dropFirst()) {
                 let n = read(outer)
-                if n.role == "AXRow" || !Self.lists.contains(n.role) { gather(n.children.drop { $0 != inner }.dropFirst(), 3) }
+                if n.role == "AXRow" || !Self.lists.contains(n.role) { names += buttons(n.children.drop { $0 != inner }.dropFirst(), 3 - names.count) }
             }
+            return Rules.risky(names)
         }
-        // A form can have its buttons outside, in the dialog it is in.
-        for end in forms where names.isEmpty {
-            let around = zip(path, path.prefix(end).dropFirst()).map { inner, outer in (inner, read(outer).children) }
+        /// As with the others, no more than 200 are read, because a table can have thousands of rows.
+        func next(_ p: Piece) -> Node? {
+            guard count < 200 else { return nil }
+            count += 1
+            return read(p)
+        }
+        /// All buttons in there. Of a list that isn't the field's own, rows that have the same button are things in a list, and what is in them is for those.
+        func all(in n: Node) -> [String] {
+            if n.role == "AXButton" { return name(n).isEmpty ? [] : [name(n)] }
+            guard !Self.skipped.contains(n.role) else { return [] }
+            let each = n.children.map { next($0).map(all) ?? [] }
+            guard Self.lists.contains(n.role), n.role != "AXRow" else { return each.flatMap { $0 } }
+            let again = Rules.repeated(each)
+            return each.filter { again.isDisjoint(with: $0) }.flatMap { $0 }
+        }
+        func inLists(_ n: Node) -> [String] {
+            if n.role == "AXButton" || Self.skipped.contains(n.role) { return [] }
+            return Self.lists.contains(n.role) ? all(in: n) : n.children.flatMap { next($0).map(inLists) ?? [] }
+        }
+        for end in forms {
+            // Of each box what comes after the field, and what is before it.
+            let around = zip(path, path.prefix(end).dropFirst()).map { inner, outer in let n = read(outer); return (n.role, Array(n.children.drop { $0 != inner }.dropFirst()), Array(n.children.prefix { $0 != inner })) }
             count = 0
-            for (inner, all) in around { gather(all.drop { $0 != inner }.dropFirst(), .max) }
-            for (inner, all) in around { gather(all.prefix { $0 != inner }, .max) }
+            let names = around.flatMap { buttons($0.1) } + around.flatMap { buttons($0.2) }
+            if let s = Rules.risky(names, inForm: true) { return s }
+            // A form can be laid out as a list or a table. That only counts when nothing beside it takes what is in the field, and it is read only when there was an end to the others.
+            if count < 200, !names.contains(where: { Rules.takes($0, alone: true) }) {
+                count = 0
+                for (role, after, before) in around {
+                    // In the field's own one the other rows belong to the form as well, but where several have Delete it is for each of them. In another one only what costs money counts.
+                    var rows: [[String]] = [], others: [String] = []
+                    for p in after + before {
+                        guard let n = next(p) else { break }
+                        if n.role == "AXRow", role != "AXRow", Self.lists.contains(role) { rows.append(all(in: n)) } else { others += inLists(n) }
+                    }
+                    // Of what isn't read to its end nobody knows whether it is a list of things.
+                    guard count < 200 else { break }
+                    let again = Rules.repeated(rows)
+                    if let s = Rules.risky(rows.flatMap { $0 }.filter { !again.contains($0) || Rules.risk($0)?.kind != .delete }, inForm: true) { return s }
+                    if let s = others.first(where: { Rules.risk($0)?.kind == .pay }) { return s }
+                }
+            }
+            // A form can have its buttons outside, in the dialog it is in.
+            guard names.allSatisfy(Rules.isAside) else { return nil }
         }
-        return Rules.risky(names)
+        return nil
     }
 
     package func about(_ a: Action) async throws -> Control? {
@@ -888,6 +930,8 @@ package final class AppSurface: Surface, @unchecked Sendable {
         let a = read(e), b = read(now), label = [b.title, b.detail, b.help].first { !$0.isEmpty } ?? ""
         return a.role == "AXTextArea" && b.role == "AXTextArea" && now != before && follower(e) == now && (!Rules.isMessage(label, app: name) || Rules.isMessage(a.title + " " + a.detail + " " + a.help, app: name))
     }
+    /// The two ways to write a line break are the same one.
+    private static func plain(_ s: String) -> String { s.replacingOccurrences(of: "\r\n", with: "\n") }
     /// What is in a text, or in its paragraphs.
     private func value(_ parts: [Piece]) -> String? { parts.count == 1 ? value(parts[0]) : parts.map { (value($0) ?? "").trimmingCharacters(in: .newlines) }.joined(separator: "\n") }
 
@@ -1057,21 +1101,21 @@ package final class AppSurface: Surface, @unchecked Sendable {
                     hasBegun = true
                 }
             }
-            if a.kind == "type", case let wanted = text.trimmingCharacters(in: .newlines), !wanted.isEmpty, let field, let was = value(field) {
+            if a.kind == "type", case let text = Self.plain(text), case let wanted = text.trimmingCharacters(in: .newlines), !wanted.isEmpty, let field, let was = value(field).map(Self.plain) {
                 try press()
                 // What there is of it so far, when that is the beginning of the text. Then the app is only slow to show it.
                 func begun(_ now: String) -> String? {
                     let head = now.commonPrefix(with: was).count, tail = zip(now.dropFirst(head).reversed(), was.dropFirst(head).reversed()).prefix { $0 == $1 }.count
-                    let new = String(now.dropFirst(head).dropLast(tail)).replacingOccurrences(of: "\r\n", with: "\n")
-                    return !new.isEmpty && text.replacingOccurrences(of: "\r\n", with: "\n").hasPrefix(new) ? new : nil
+                    let new = String(now.dropFirst(head).dropLast(tail))
+                    return !new.isEmpty && text.hasPrefix(new) ? new : nil
                 }
                 for n in 0..<120 {
-                    guard let now = value(parts), !now.contains(wanted) else { return nil }
+                    guard let now = value(parts).map(Self.plain), !now.contains(wanted) else { return nil }
                     if n >= 20, begun(now) == nil { break }
                     usleep(25_000)
                 }
                 // Some apps correct what is typed.
-                guard let now = value(parts), now != was, !now.contains(wanted) else { return nil }
+                guard let now = value(parts).map(Self.plain), now != was, !now.contains(wanted) else { return nil }
                 if let new = begun(now) { return "typed, but only the beginning of it shows so far: \"\(new.prefix(200))\". The app may be slow to show the rest, or take no more of it: look before you type any of it again" }
                 return "typed, but the app changed the text. From there on it shows \"\(now.dropFirst(now.commonPrefix(with: was).count).prefix(200))\""
             }

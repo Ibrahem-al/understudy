@@ -1235,9 +1235,12 @@ package final class Session {
         if w.isApp, c == nil, let i = a.id { return "[\(i)] is no longer in the window" }
         let button = c.flatMap { ($0.role == "field" || $0.message) && !$0.isGuess ? $0.submits : nil }
         // For a shortcut its own name: the control that has the keyboard says nothing about it.
-        let named = (button ?? (w.isApp && (a.kind == "menu" || a.kind == "key" && c?.role != "button" || a.kind == "right_click" || a.kind == "set" && c?.role == "menu button") ? a.text : c?.name)).map { "\"\($0.prefix(60))\"" } ?? "this", what = c.flatMap { $0.isGuess && ["key", "type"].contains(a.kind) ? $0.submits : nil }.map { "Return may press \"\($0.prefix(60))\", and that" } ?? named
+        let named = (button ?? (w.isApp && (a.kind == "menu" || a.kind == "key" && c?.role != "button" || a.kind == "right_click" || a.kind == "set" && c?.role == "menu button") ? a.text : c?.name)).map { "\"\($0.prefix(60))\"" } ?? "this"
         let place = await w.place
         var verdict = Rules.judge(a, c, app: w.isApp, theirs: w.isTheirApp, place: place)
+        // In a field for a message the reason is that Return sends it, but what it may press is never left out: a postal code can look like a message.
+        let guess = c.flatMap { $0.isGuess && ["key", "type"].contains(a.kind) ? $0.submits : nil }.map { "Return may press " + ($0.isEmpty ? "a button that isn't known here" : "\"\($0.prefix(60))\"") }
+        let isReason = c.map(Rules.submits) == verdict, what = guess.map { isReason ? $0 + ", and that" : named } ?? named, also = isReason ? "" : guess.map { ", and " + $0 } ?? ""
         let on = w.isTheirApp ? try await w.under(a) : nil
         if let on { verdict = Rules.stricter(verdict, on.isDrop ? Rules.drop(on: on.text) : Rules.start(on.text)) }
         if case .unsure(.send) = verdict, entered[n] == place { verdict = .ask(.send) }
@@ -1260,12 +1263,12 @@ package final class Session {
             if try await allowed(k) { return nil }
             if isOther { return Self.changed }
             if w.isTheirApp, a.kind == "double_click" { return "NOT DONE: \(what) \(k.words), so the user has to agree first. Click it once, call ask_user with key cmd+o, and press exactly that right after a yes" }
-            return "NOT DONE: \(what) \(k.words), so the user has to agree first. Set everything else, then call ask_user with \(a.kind == "click" && a.id != nil ? "the id of this control" : front == nil ? "this action" : ["menu", "key"].contains(a.kind) ? "this in \(a.kind)" : "exactly this in action"), and do exactly that right after a yes: a yes is for one step, and ends when anything else is done first"
+            return "NOT DONE: \(what) \(k.words)\(also), so the user has to agree first. Set everything else, then call ask_user with \(a.kind == "click" && a.id != nil ? "the id of this control" : front == nil ? "this action" : ["menu", "key"].contains(a.kind) ? "this in \(a.kind)" : "exactly this in action"), and do exactly that right after a yes: a yes is for one step, and ends when anything else is done first"
         case .unsure(let k):
             if a.harmless { return nil }
             if try await allowed(k) { return nil }
             if isOther { return Self.changed }
-            return "NOT DONE: \(what) possibly \(k.words). If it really does, call ask_user first. If it can easily be undone or only opens something, repeat the action with \"harmless\": true"
+            return "NOT DONE: \(what) possibly \(k.words)\(also). If it really does, call ask_user first. If it can easily be undone or only opens something, repeat the action with \"harmless\": true"
         }
     }
     private static let changed = "NOT DONE: the user said yes, but the text around this control has changed since, so it may be about something else now. Look, and call ask_user again if it is still the right one. If something there changes all the time, such as a countdown, say so instead of asking over and over"
@@ -1348,11 +1351,13 @@ package final class Session {
     /// The field for a message, when it can be read, is empty and may not stay that, and no other one has a text in it.
     private func unwritten(_ lines: [String], _ w: Surface) async throws -> Int? {
         var empty: Int?
-        for (l, m) in lines.flatMap({ l in Words.matches(#"\[(\d+) (?:field|textbox)(?: "(.*?)")? = "([\s\x{200B}]*"(?=[\] ]))?"#, l).map { (l, $0) } }).prefix(12) {
-            guard let i = Int(m[1]), !m[2].lowercased().contains("search"), let c = try await w.about(Action(["do": "click", "id": i])), c.message else { continue }
-            if m[3].isEmpty { return nil }
+        // Each with the text right before it and right after it: what stands around another field is about that one.
+        for m in lines.flatMap({ Words.matches(#"(?:^|[\[\]])([^\[\]]*)\[(\d+) (?:field|textbox)(?: "(.*?)")? = "([\s\x{200B}]*"(?=[\] ])(?=(?:[^\[\]]*\]([^\[\]]{0,20}))?))?"#, $0) }).prefix(12) {
+            guard let i = Int(m[2]), !m[3].lowercased().contains("search"), let c = try await w.about(Action(["do": "click", "id": i])), c.message else { continue }
+            if m[4].isEmpty { return nil }
             // What it is called can be cut off in the line, and can stand beside the field.
-            if Words.matches(#"\b(optional|opcional|optionnel|facultati|facoltativ|fakultativ|freiwillig|optioneel)"#, l + " " + c.name).isEmpty { empty = empty ?? i }
+            let may = "(?:optional|opcional|optionnel|facultati|facoltativ|fakultativ|freiwillig|optioneel)"
+            if Words.matches(#"\b"# + may, m[1] + " " + m[3] + " " + c.name).isEmpty, Words.matches(#"^\W*"# + may, m[5]).isEmpty { empty = empty ?? i }
         }
         return empty
     }
@@ -1407,7 +1412,7 @@ package final class Session {
         else if action != nil, press.kind == "set" || press.kind == "type" { detail = "enters \(step) \(thing.isEmpty ? "" : "into \(thing)")in \(place)" }
         else if !c.name.isEmpty { detail = c.role == "field" || c.role == "textbox" ? (c.isGuess ? "" : c.submits.map { "presses \(Words.quote($0)) with Return, " } ?? "") + "in \(Words.quote(c.name)) on \(place)" : "presses \(Words.quote(c.name)) on \(place)" }
         // Nobody knows it for sure, and it is said like that.
-        if c.isGuess, let s = c.submits { detail += (press.kind == "key" ? ", and that may press " : ", where Return may press ") + Words.quote(s) }
+        if c.isGuess, let s = c.submits { detail += (press.kind == "key" ? ", and that may press " : ", where Return may press ") + (s.isEmpty ? "a button that isn't known" : Words.quote(s)) }
         // The question has to be about what is there now, and the yes about what was there when they read it. So it only comes up once a slow app has shown what they
         // opened there last: later, a yes would be for something they haven't seen.
         let isTheirs = w.isTheirApp

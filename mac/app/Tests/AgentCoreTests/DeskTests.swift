@@ -359,7 +359,9 @@ import Testing
         }
         func set(_ i: Int, _ t: String = "Hello") -> [Action] { [Action(["do": "set", "id": i, "text": t])] }
         let send = [Action(["do": "click", "id": 1])], empty = "[2 field \"Message\" = \"\"]"
-        for lines in [[empty], ["[3 field \"To\" = \"Ada\"] \(empty)"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"]] {
+        for lines in [[empty], ["[3 field \"To\" = \"Ada\"] \(empty)"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"],
+                      // What may be left out is another one.
+                      ["[3 field \"Phone (optional)\" = \"\"] \(empty)"], ["Phone (optional) [3 field = \"\"] Message [2 field = \"\"]"], ["\(empty) Phone (optional) [3 field = \"555\"]"]] {
             chat.text = lines
             let (s, asked) = fresh()
             _ = try await s.look()
@@ -389,7 +391,7 @@ import Testing
         #expect(try await !s.act(set(2, "Bye")).failed)
         #expect(try await s.act(send).failed)
         // Asked at once: a field that says nothing about itself, none at all, one with a text besides an empty one, and one that looks empty after typing.
-        for (lines, types) in [(["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), (["Message (Optional) \(empty)"], false), ([empty], true)] {
+        for (lines, types) in [(["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), (["Message (Optional) \(empty)"], false), (["\(empty) (optional) [1 button \"Send\"]"], false), ([empty], true)] {
             chat.text = lines
             let (s, asked) = fresh()
             _ = try await s.look()
@@ -410,6 +412,17 @@ import Testing
         let (t, heard) = fresh()
         _ = try await t.look()
         #expect(try await t.askUser("Send “Hello” to Ada?", id: nil, action: Action(["do": "type", "id": 2, "text": "Hello\n"])).yes == true && heard() == 1)
+    }
+    /// "Not yet" ends with the answer to what the task has asked, and "in the background" doesn't.
+    @Test func notYetIsUntilTheyHaveAnswered() async throws {
+        for (goal, text, isBehind) in [("find two hotels in Oslo, do not open anything yet", "the second one", nil), ("find two hotels in Oslo but don’t open them yet", "the second one", nil), ("find two hotels in Oslo, don't open anything yet", "the second one, in the background", true),
+                                       ("find two hotels in the background and don't open anything yet", "the second one", true), ("find two hotels in Oslo, don't open them", "the second one", true), ("find two hotels in the background, nothing is booked yet", "the second one", true)] as [(String, String, Bool?)] {
+            let d = Desk(file: nil) { _, _ in .init(state: .done, answer: "Which one?") }
+            let a = d.add(goal, from: "You", byUser: true)
+            #expect(a.background == true, "\(goal)")
+            _ = await d.wait(a.id, seconds: 5)
+            #expect(try #require(d.answer(a.id, text)).background == isBehind, "\(goal): \(text)")
+        }
     }
     @Test func aNoIsFinal() async throws {
         let s = session(false)

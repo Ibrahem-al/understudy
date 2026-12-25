@@ -261,7 +261,7 @@ enum Simulation {
                                 case .acting: break
                                 case .ends: v.kinds.append("end")
                                 case .order(.settings): v.kinds.append("settings")
-                                case .asksAgain(let q): v.kinds.append("asks again"); v.text += " " + q
+                                case .asksAgain(let q, _): v.kinds.append("asks again"); v.text += " " + q
                                 case .notMeant: v.kinds.append("quiet")
                                 case .order(.start(let goal, let name, let after, let previous, let later, let file, let hidden)): v.kinds.append("task" + (file == nil ? "" : " with file") + (after.map { " after \($0)" } ?? "") + (previous ? " after that" : "") + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(goal) (\(name))\(file.map { " file “\($0.name)” in “\($0.folder)” kind “\($0.kind)”" } ?? "")>"
                                 case .order(.answer(let t, let words, let whole, let later, let hidden)): v.kinds.append("answers \(t)" + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(words)> or else <\(whole)>"
