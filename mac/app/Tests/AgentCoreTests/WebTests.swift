@@ -170,6 +170,50 @@ import WebKit
             await w.close()
         }
     }
+    /// The same name opens the box and later posts what was written there. Looking at what others wrote never asks.
+    @Test func aCommentIsPostedOnlyWithAYes() async throws {
+        let press = "onclick='event.preventDefault();if(box.hidden)box.hidden=false;else said.textContent+=\" Posted: \"+note.value'"
+        for button in ["<button \(press)>Comment</button>", "<a href='#x' \(press)>Comment</a>", "<div role=menuitem tabindex=0 \(press)>Comment</div>", "<button \(press)>Add a comment</button>", "<button \(press)>Close with comment</button>"] {
+            let name = try #require(Words.matches(">([^<]+)<", button).first)[1]
+            let w = try await page("<p id=said>Otters</p><a href='#n'>12 comments</a> <a href='#n'>Comments</a> <button>Comments (12)</button> <p id=n>Ada: Nice</p>\(button)<div id=box hidden><textarea id=note aria-label='Your thoughts'></textarea></div>")
+            var asked = 0
+            let s = Session(askedByUser: true, opener: { _ in w }, ask: { _, _ in asked += 1; return true })
+            _ = try await s.open("https://a.example")
+            func press(_ n: String, harmless: Bool = false) async throws -> Session.Result { try await s.act([Action(["do": "click", "id": try await id(w, n + "\""), "harmless": harmless])]) }
+            func read() async throws { for n in ["12 comments", "Comments", "Comments (12)"] { let r = try await press(n); #expect(!r.failed, "\(n): \(r.text)") } }
+            try await read()
+            #expect(try await press(name).text.contains("repeat the action with \"harmless\": true"), "\(button)")
+            #expect(try await !press(name, harmless: true).failed, "opens the box: \(button)")
+            #expect(try await !s.act([Action(["do": "set", "id": try await id(w, "Your thoughts"), "text": "Lovely"])]).failed)
+            try await read()
+            let r = try await press(name, harmless: true), before = try await text(w)
+            #expect(r.failed && r.text.contains("sends or publishes something") && r.text.contains("the user has to agree first") && !before.contains("Posted") && asked == 0, "\(button): \(r.text)")
+            #expect(try await s.askUser("Post “Lovely”?", id: id(w, name + "\"")).yes == true && asked == 1)
+            #expect(try await !press(name).failed)
+            #expect(try await text(w).contains("Posted: Lovely"), "\(button)")
+            await s.close()
+        }
+        // Return in a field of its form does the same.
+        let w = try await page("<p id=said>Otters</p><form onsubmit='event.preventDefault();said.textContent+=\" Posted: \"+note.value'><input id=note aria-label='Your thoughts'><button>Comment</button></form>")
+        let s = Session(askedByUser: true, opener: { _ in w }, ask: { _, _ in true })
+        _ = try await s.open("https://a.example")
+        let field = try await id(w, "Your thoughts"), key = Action(["do": "key", "id": field, "text": "return", "harmless": true])
+        #expect(try await !s.act([Action(["do": "set", "id": field, "text": "Lovely"])]).failed)
+        let r = try await s.act([key]), before = try await text(w)
+        #expect(r.failed && r.text.contains("\"Comment\" sends or publishes something, so the user has to agree first") && !before.contains("Posted"), "\(r.text)")
+        #expect(try await s.askUser("Post “Lovely”?", id: nil, action: key).yes == true)
+        #expect(try await !s.act([key]).failed)
+        #expect(try await text(w).contains("Posted: Lovely"))
+        await s.close()
+        // A click into the field itself asks nothing, also after another one was filled in.
+        for name in ["Comment", "Add a comment…"] {
+            let w = try await page("<form><input aria-label=Name><textarea aria-label='\(name)'></textarea><button>Post comment</button></form>"), s = Session(askedByUser: true, opener: { _ in w }, ask: { _, _ in false })
+            _ = try await s.open("https://a.example")
+            #expect(try await !s.act([Action(["do": "set", "id": try await id(w, "Name"), "text": "Ada"]), Action(["do": "click", "id": try await id(w, name)])]).failed, "\(name)")
+            #expect(try await s.act([Action(["do": "key", "id": try await id(w, name), "text": "return", "harmless": true])]).failed, "Return there is something else")
+            await s.close()
+        }
+    }
     /// What is in a field for a card, or shows as dots, isn't told. What somebody writes about a card is.
     @Test func whatIsHiddenStaysHidden() async throws {
         let w = try await page("""

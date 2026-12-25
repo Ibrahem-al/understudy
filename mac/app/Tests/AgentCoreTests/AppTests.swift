@@ -378,6 +378,44 @@ private final class PretendBackstage: @unchecked Sendable {
         #expect(reply[0].r.text.contains("\"Reply\" sends or publishes something") && reply[0].r.text.contains(", and Return may press \"Delete\", so") && reply[1].r.text.contains("Return may press \"Delete\", and that deletes something"), "\(reply)")
         for r in try await steps([("type", "x\n", "@Coupon"), ("key", "return", "@Coupon")], isTheirs: false, harmless: true, { self.put([Self.deep(120, .field("Coupon")), Self.order], on: $0) }) { #expect(r.r.text.contains("Return may press a button that isn't known here, and that may be hard to undo") && r.keys.isEmpty, "\(r)") }
     }
+    /// In an app as well: the same name opens the box and later posts what was written there, also as a link, from a menu, and with Return where the window says that this is its button.
+    @Test(arguments: [false, true]) func aCommentIsPostedOnlyWithAYes(isTheirs: Bool) async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: isTheirs), quiet = ["Comments", "Comments (12)", "12 comments"]
+        put([.field("Your thoughts")] + (quiet + ["Comment", "Comment", "Add comment"]).map { .button($0) }, on: b)
+        let all = b.controls.filter { ["Comment", "Add comment"].contains($0.value["title"] as? String) }.keys.sorted(), last = try #require(b.controls.first { $0.value["title"] as? String == "12 comments" }).key
+        for i in [all[1], last] { b.controls[i]!["role"] = "AXLink" }
+        let s = Session(askedByUser: isTheirs, opener: { _ in w }, ask: { _, _ in true }, login: { _, _, _ in true }), t = try await s.open("Shop").text
+        func at(_ name: String, _ role: String = "[a-z]+") throws -> Int { Int(try #require(Words.matches(#"\[(\d+) "# + role + " \"" + NSRegularExpression.escapedPattern(for: name) + "\"", t).first, "no \(name) in \(t)")[1])! }
+        func act(_ d: [String: Any], harmless: Bool = false) async throws -> Session.Result { try await s.act([Action(d.merging(["harmless": harmless]) { x, _ in x })]) }
+        // Looking at what others wrote never asks.
+        func read() async throws {
+            for n in quiet { let r = try await act(["do": "click", "id": at(n)]); #expect(!r.failed, "\(n): \(r.text)") }
+            #expect(try await !act(["do": "menu", "text": "View > Comments"]).text.contains("NOT DONE"))
+        }
+        let field = try at("Your thoughts"), pick: [String: Any] = ["do": "menu", "text": "Message > Comment"], key: [String: Any] = ["do": "key", "id": field, "text": "return"]
+        let clicks: [[String: Any]] = [["do": "click", "id": try at("Comment", "button")], ["do": "click", "id": try at("Comment", "link")], ["do": "click", "id": try at("Add comment")]]
+        func pressed() -> [Int] { all.filter { b.calls.contains("AXPress \($0)") } }
+        try await read()
+        for d in clicks + [pick] { #expect(try await act(d).text.contains("repeat the action with \"harmless\": true") && pressed() == [], "\(d)") }
+        for d in clicks { #expect(try await !act(d, harmless: true).failed, "opens the box: \(d)") }
+        #expect(try await !act(pick, harmless: true).text.contains("NOT DONE") && pressed() == all)
+        #expect(try await !act(["do": "set", "id": field, "text": "Lovely"]).failed)
+        try await read()
+        b.preset = all[0]
+        #expect(try await !act(["do": "click", "id": field]).failed, "a click into the field asks nothing")
+        for d in clicks + [pick, key] {
+            let count = b.calls.filter { $0.hasPrefix("AXPress") || $0.hasPrefix("key") }.count, r = try await act(d, harmless: true)
+            #expect(r.failed && r.text.contains("sends or publishes something, so the user has to agree first") && b.calls.filter { $0.hasPrefix("AXPress") || $0.hasPrefix("key") }.count == count, "\(d): \(r.text)")
+        }
+        // Their own app is only worked in with their screen around it, which isn't here.
+        if !isTheirs {
+            #expect(try await s.askUser("Post it?", id: nil, action: Action(key)).yes == true)
+            #expect(try await !act(key).failed && b.calls.last == "key return")
+        }
+        await s.close()
+    }
     @Test func everydayFormsStayQuiet() async throws {
         let rows = [row([.button("Buy milk"), .button("Delete")]), row([.button("Pay rent"), .button("Delete")])]
         let pages: [(String, [Part])] = [

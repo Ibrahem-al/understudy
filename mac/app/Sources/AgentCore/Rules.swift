@@ -310,13 +310,14 @@ package enum Rules {
     static func takes(_ name: String, alone: Bool = false) -> Bool {
         let s = Words.plain(name)
         if Languages.takes(s) { return true }
-        guard case .fine = press(s, role: "button") else { return false }
+        // Return adds a comment as it adds any other text, so what it may press is found as with those.
+        guard case .fine = press(s.replacingOccurrences(of: "comment", with: "message", options: .caseInsensitive), role: "button") else { return false }
         return has(s, #"^\W*(add|save|ok(ay)?|create|done)\b"# + (alone ? #"\W*$"# : "")) && !has(s, #"&|\b(and|then|send|pay(ment)?|orders?|publish|post|submit|buy|purchase|bid|book(ing)?|delete|remove|release|invoice)\b"#)
     }
 
     // MARK: Buttons
 
-    private static let innocent = #"^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|pay (attention|later (options?|settings|info|details)|stubs?|periods?|scales?|grades?|dates?)$|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments?$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))"#
+    private static let innocent = #"^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|pay (attention|later (options?|settings|info|details)|stubs?|periods?|scales?|grades?|dates?)$|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))"#
     private static let must: [(Kind, String)] = [
         (.account, #"^(yes,? )?(allow|approve)( (access|app|this app|once|always|(and|&) continue))?[.!]?$"#),
         (.account, #"^((change|reset|update|save) (my |your |the )?password|(deactivate|close|delete|disable) (my |your |this |the )?account|revoke|grant|authori[sz]e|allow access|make (it |this )?(public|private|admin|owner)|transfer ownership|(turn off|disable|remove) (two|2|passkey)|sign out (of )?(all|everywhere)|(add|create|save) (an? |the |new |this )*([\w-]+ ){0,2}(ssh|gpg|deploy|api|access|signing) key|add (an? |the |new |this )*(web ?hook|collaborators?|members?|admins?|owners?|maintainers?|delegates?)|(add|enable|turn on) (a |the |mail |email |automatic )*forwarding( address)?)\b|^add (key|people|.* to this repository)$"#),
@@ -333,7 +334,7 @@ package enum Rules {
     /// What only tells about it: "Weekly pay", "How to pay", "Things to buy", "Can I pay with cash?". "Slide to pay" does it.
     private static let paysNothing = #"\b(pay|buy)[ -](history|details?|info(rmation)?|methods?|(later )?(options?|settings|preferences)|later (info|details)|attention|stubs?|slips?|che(ck|que)s?|periods?|rates?|scales?|grades?|ranges?|bands?|gap|dates?|days?|schedules?|guides?|lists?|reports?|runs?|rise|cut|equity)\b|(?<!\b(slide|swipe|tap|click|press|hold|agree|confirm) )\bto (pay|buy)\b|\b(sort|filter)(ed|s)? by (pay|buy)\b|[?？]$|\b(best|good|equal|sick|holiday|vacation|base|basic|gross|net|total|home|overtime|severance|maternity|paternity|parental|weekly|monthly|hourly|average|merit|don.?t|do not|never|without) (pay|buy)\b"#
     private static let maybe: [(Kind, String)] = [
-        (.send, #"^(submit|reply|forward|comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"#),
+        (.send, #"^(submit|reply|forward|comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"#), (.send, #"^(add (a |your )?|close with )comment\W*$"#),
         (.pay, #"^((continue|proceed|go|next)( on)? to (pay|buy)|upgrade|downgrade|renew|cancel (my |your |the |this )?(subscription|membership|order|booking|plan|reservation))\b"#),
         (.delete, #"^(remove|discard|clear|reset|void|trash|unpublish|disconnect|leave|archive)\b"#),
         (.replace, #"^replace\b"#),
@@ -385,7 +386,8 @@ package enum Rules {
             }
             return role == "link" || role == "tab" ? .unsure(k) : .ask(k)
         }
-        if let k = maybe.first(where: { has(label, $0.1) })?.0 { return .unsure(k) }
+        // A click into the field for a comment only goes there.
+        if let k = maybe.first(where: { has(label, $0.1) })?.0, !(["field", "textbox"].contains(role) && has(label, #"^(comment|add (a |your )?comment\W*)$"#)) { return .unsure(k) }
         // "Yes, delete it" says itself what it does.
         if has(label, #"^(ok(ay)?|yes|yep|confirm|i.?m sure|i understand)\b.*\p{L}{3}"#), case .ask(let k) = dialog(label), !(k == .agree && has(around, "cookie") && !has(around, terms)) { return role == "link" || role == "tab" ? .unsure(k) : .ask(k) }
         // "OK" means what the question next to it asks.

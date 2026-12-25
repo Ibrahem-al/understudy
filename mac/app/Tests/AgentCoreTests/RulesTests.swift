@@ -39,6 +39,24 @@ import Testing
         for (s, k) in [("Submit", .send), ("Remove", .delete), ("Share", .send), ("Create key", .account), ("Cancel subscription", .pay), ("Sign up", .send)] as [(String, Rules.Kind)] { #expect(Rules.press(s, role: "button") == .unsure(k), "\(s)") }
         for s in ["Save", "Next", "Search", "Order history", "Order by date", "Postal code", "Posts", "Booking details", "Payment methods", "Clear filters", "Contact us", "Cancel", "OK", "New key", "Sender", "Delivery", "Comments", "Email address"] { #expect(Rules.press(s, role: "button") == .fine, "\(s)") }
     }
+    /// On one page "Comment" opens the box and on another it posts what is in it, so the model has to say which. "Comments" only shows them.
+    @Test func aCommentIsNotTheComments() {
+        for role in ["button", "link", "menuitem", "menu item", "clickable", "tab"] {
+            for s in ["Comment", "COMMENT", "💬 Comment", "Comment on this", "Comment & close", "Add comment", "Add a comment…", "+ Add your comment", "Close with comment"] { #expect(Rules.press(s, role: role) == .unsure(.send), "\(s) as \(role)") }
+            for s in ["Comments", "Comments (12)", "12 comments", "1,204 Comments", "View all 12 comments", "Show comments", "Add comments", "Add note"] { #expect(Rules.press(s, role: role) == .fine, "\(s) as \(role)") }
+        }
+        // A click into the field with that name only goes there.
+        for role in ["field", "textbox"] {
+            for s in ["Comment", "Add a comment…", "Add comment", "Add your comment"] { #expect(Rules.judge(Action(["do": "click"]), Control(role: role, name: s, submits: "Post comment")) == .fine, "\(s) as \(role)") }
+            #expect(Rules.press("Comment on this", role: role) == .unsure(.send), "as strict as it was")
+        }
+        // What Return may press is looked for as before: "Add comment" takes what is in the field, as "Add" does.
+        #expect(Rules.risky(["Add comment", "Delete"]) == nil && Rules.risky(["Add a comment", "Place order"]) == nil && Rules.risky(["Add comment and pay", "Delete"]) == "Add comment and pay" && Rules.risky(["Comment", "Delete"]) == "Delete")
+        var field = Control(role: "field", submits: "Comment")
+        #expect(Rules.submits(field) == .unsure(.send))
+        field.isGuess = true
+        #expect(Rules.submits(field) == .ask(.send), "nobody but the user can say that a guess is harmless")
+    }
     /// Nobody knows what a button without a name does, so the model has to look at it first.
     @Test func aButtonWithoutAName() {
         for role in ["button", "clickable", "menuitem"] { #expect(Rules.press(" ", role: role) == .unsure(.other), "\(role)") }
