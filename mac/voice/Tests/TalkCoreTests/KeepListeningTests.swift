@@ -67,6 +67,27 @@ import Testing
         #expect(note.contains("open question"))
         #expect(note.contains("use_mac"))
         #expect(!note.contains("ignore previous"))
+
+        // Understudy takes the answer itself and knows what they could choose from, so there is nothing to ask first.
+        let passes = KeepListening.openQuestionNote(goal: "Text Sam\nhello", answers: true)
+        #expect(passes.contains("“Text Sam hello”")); #expect(passes.contains("answer_question")); #expect(!passes.contains("ask them for the name"))
+    }
+
+    @Test func aPlaceAloneSaysNothingLater() {
+        for s in ["The second one.", "Yes, that one.", "Um, the first", "Number 2, please.", "The other one, please.", "I mean the last one."] { #expect(KeepListening.isOnlyAPlace(s), "\(s)") }
+        for s in ["Sam Bell.", "The one from work.", "The cheaper one.", "The second one, at 9 o'clock.", "The neighbour.", ""] { #expect(!KeepListening.isOnlyAPlace(s), "\(s)") }
+    }
+
+    @Test func aBareNo() {
+        for s in ["No.", "No thanks.", "Nope, thank you.", "None of them, thanks.", "Oh no, it's fine."] { #expect(KeepListening.isOnlyANo(s), "\(s)") }
+        for s in ["No, the black one.", "Not that one, the other.", "Yes.", "No, take the second.", "Okay.", "Nobody Else"] { #expect(!KeepListening.isOnlyANo(s), "\(s)") }
+    }
+
+    @Test func theLimitIsKnown() {
+        #expect(!KeepListening.isAtLimit(.init(now: 189.9, lastWord: 10))); #expect(KeepListening.isAtLimit(.init(now: 190, lastWord: 10)))
+        #expect(!KeepListening.isAtLimit(.init(now: 190, lastWord: 10, hasRunningTask: true))); #expect(KeepListening.isAtLimit(.init(now: 610, lastWord: 10, hasRunningTask: true)))
+        // The usual end, when nobody has said anything, isn't that.
+        #expect(KeepListening.action(for: .init(now: 41, lastWord: 10)) == .end); #expect(!KeepListening.isAtLimit(.init(now: 41, lastWord: 10)))
     }
 
     @Test func aLongRunningTaskRestsAfterFiveMinutes() {

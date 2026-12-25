@@ -153,6 +153,38 @@ import WebKit
         #expect(blue > 700 && amber > 200, "\(blue) \(amber)")
         await w.close()
     }
+    /// What is in a message field is read, also where a page has made its own, so that the question comes once and after the typing.
+    @Test func aMessageIsTypedBeforeItIsAskedAbout() async throws {
+        for field in ["<textarea aria-label=Message></textarea>", "<div contenteditable role=textbox aria-label='Type a message'><br></div>", "<div contenteditable aria-label=Reply><p>\u{FEFF}</p></div>"] {
+            let w = try await page("\(field)<button onclick='this.dataset.n=1'>Send</button>")
+            var asked = 0
+            let s = Session(askedByUser: true, opener: { _ in w }, ask: { _, _ in asked += 1; return true })
+            _ = try await s.open("https://a.example")
+            let send = try await id(w, "Send"), first = try await s.askUser("Send it?", id: send)
+            #expect(first.failed && first.text.contains("still empty") && asked == 0, "\(field) \(first.text)")
+            let i = try #require(Int(Words.matches(#"\[(\d+)\]"#, first.text).first?[1] ?? ""))
+            let typed = try await s.act([Action(["do": "set", "id": i, "text": "Hello Ada"])])
+            #expect(!typed.failed && typed.text.contains("= \"Hello Ada\""), "\(typed.text)")
+            #expect(try await s.askUser("Send “Hello Ada”?", id: send).yes == true && asked == 1, "\(field)")
+            #expect(try await !s.act([Action(["do": "click", "id": send])]).failed)
+            await w.close()
+        }
+    }
+    /// What is in a field for a card, or shows as dots, isn't told. What somebody writes about a card is.
+    @Test func whatIsHiddenStaysHidden() async throws {
+        let w = try await page("""
+        <input role=textbox aria-label="Card number" value=4111><input aria-label="Card number" value=4222><input autocomplete=cc-csc aria-label=Code value=4333><input type=password role=textbox aria-label=Word value=4444>
+        <input style='-webkit-text-security:disc' aria-label=Pin value=4555><input role=textbox style='-webkit-text-security:disc' aria-label=Pin value=4666><div contenteditable role=textbox style='-webkit-text-security:disc'>4777</div>
+        <div contenteditable style='-webkit-text-security:square'>4888</div><input aria-label="Empty card number"><input role=textbox aria-label=Town value=Lisbon>
+        <div contenteditable>My account number is on the letter</div><textarea aria-label="Message, with your account number">It is on the letter</textarea>
+        """)
+        let t = try await text(w)
+        #expect(!["4111", "4222", "4333", "4444", "4555", "4666", "4777", "4888"].contains { t.contains($0) }, "\(t)")
+        #expect(t.components(separatedBy: "= \"•••\"").count == 9 && t.contains("\"Empty card number\" = \"\"") && t.contains("\"Town\" = \"Lisbon\""), "\(t)")
+        #expect(t.contains("= \"My account number is on the letter\"") && t.contains("= \"It is on the letter\""), "\(t)")
+        #expect(try await w.about(Action(["do": "set", "id": try await id(w, "Card number"), "text": "4"]))?.card == true)
+        await w.close()
+    }
     /// The mark is never around something else than what a yes presses: then there is no picture.
     @Test func noPictureOfAButtonThatIsNotToBeSeen() async throws {
         let w = try await page("""

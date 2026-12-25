@@ -54,6 +54,35 @@ private final class PretendClaude: URLProtocol {
         // Neither yes nor no.
         for a in [PretendClaude.Answer.fails(.notConnectedToInternet), .says(529, "busy")] { await #expect(throws: (any Error).self) { try await works(a) } }
     }
+    /// Where a pasted key is kept, with a Keychain made up here. `security` looks for `Ids.key` and must not come upon it, and one from before is still found.
+    @Test func aPastedKeyHasAPlaceOfItsOwn() throws {
+        var items: [[String]: Data] = [:], isLocked = false
+        func at(_ q: CFDictionary) -> [String] { let d = q as! [CFString: Any]; return [d[kSecAttrService] as! String, d[kSecAttrAccount] as? String ?? ""] }
+        let c = ApiKey.Chain(find: { q, out in
+            guard let i = items.first(where: { k, _ in k[0] == at(q)[0] && ["", k[1]].contains(at(q)[1]) }) else { return errSecItemNotFound }
+            if (q as! [CFString: Any])[kSecReturnData] != nil { if isLocked { return errSecAuthFailed }; out?.pointee = i.value as CFData }
+            return errSecSuccess
+        }, add: { q, _ in items[at(q)] = (q as! [CFString: Any])[kSecValueData] as? Data; return errSecSuccess }, change: { q, v in
+            guard items[at(q)] != nil else { return errSecItemNotFound }
+            items[at(q)] = (v as! [CFString: Any])[kSecValueData] as? Data
+            return errSecSuccess
+        }, remove: { q in items.removeValue(forKey: at(q)) == nil ? errSecItemNotFound : errSecSuccess })
+        #expect(try ApiKey.load(c) == nil && !ApiKey.isThere(c) && ApiKey.service != Ids.key)
+        // Put there by hand: it is there, and `security` reads it, not this app, for which macOS would ask.
+        items[[Ids.key, "me"]] = Data("by hand".utf8)
+        #expect(try ApiKey.load(c) == nil && ApiKey.isThere(c))
+        // Pasted before this had a place of its own.
+        items[[Ids.key, "anthropic-api-key"]] = Data("before".utf8)
+        #expect(try ApiKey.load(c) == "before" && ApiKey.isThere(c))
+        for k in ["new", "newer"] {
+            try ApiKey.save(k, c)
+            #expect(try ApiKey.load(c) == k && items == [[Ids.key, "me"]: Data("by hand".utf8), [ApiKey.service, "anthropic-api-key"]: Data(k.utf8)], "the one put there by hand stays")
+        }
+        isLocked = true
+        #expect(throws: Failure.self) { try ApiKey.load(c) }
+        (items, isLocked) = ([[ApiKey.service, "anthropic-api-key"]: Data("only".utf8)], false)
+        #expect(ApiKey.isThere(c))
+    }
     @Test func aLimitCanBeChanged() async throws {
         let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), p = Purse(file: f, month: 20, day: 2)
         defer { try? FileManager.default.removeItem(at: f) }

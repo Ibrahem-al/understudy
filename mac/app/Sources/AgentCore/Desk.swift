@@ -38,12 +38,14 @@ package struct Job: Codable, Identifiable, Sendable {
     package var cut: Bool?
     /// The task that this one goes on with.
     package var follows: Int?
+    /// It does so because the user has answered what that one asked, and not because it was cut off.
+    package fileprivate(set) var answers: Bool?
     /// The sites and apps it has read, and of these the ones where that was the user's alone. A task that goes on with it begins with them.
     package var seen: [String]?, read: [String]?
     /// What it does right now, and why it waits. In our own words, never a page's.
     package var doing = "", why = ""
 
-    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place, cut, follows, seen, read }
+    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place, cut, follows, answers, seen, read }
     init(id: Int, goal: String, from: String, byUser: Bool) { (self.id, self.goal, self.from, self.byUser) = (id, goal, from, byUser) }
     /// What it is called where it shows: a change is part of what was asked for.
     package var title: String { ([goal] + (added ?? [])).joined(separator: " · ") }
@@ -157,12 +159,17 @@ package final class Desk {
         (self.file, self.atOnce, self.away, self.locked, self.worker) = (file, atOnce, away, locked, worker)
         if let file, let d = try? Data(contentsOf: file), let old = try? JSONDecoder().decode([Job].self, from: d) {
             // What the user has put on their list for later is still there.
+            let left = old.filter { $0.byUser && !$0.state.over }.map(\.id)
             jobs = old.map { var j = $0; if !j.state.over { if j.byUser, j.later == true, j.started == nil { j.state = .paused } else { (j.state, j.answer, j.ended, j.cut) = (.stopped, "The app was closed before this was finished.", j.ended ?? j.started ?? j.created, j.byUser ? true : nil) } }; return j }
             last = jobs.map(\.id).max() ?? 0
             line = jobs.filter { !$0.state.over }.map(\.id)
             paused = Set(line)
+            cutOff = left.filter { i in job(i).map { $0.cut == true && ($0.ended ?? $0.created).timeIntervalSinceNow > -10_800 } == true }
         }
     }
+    /// What they had asked for that was still going when the app was last closed, or crashed, and that they haven't gone on with yet. Nothing goes on by itself.
+    package private(set) var cutOff: [Int] = []
+    package func furtherCutOff() { for i in cutOff { further(i) }; cutOff = [] }
 
     private func number() -> Int { last += 1; return last }
     package func job(_ id: Int) -> Job? { jobs.first { $0.id == id } }
@@ -200,9 +207,9 @@ package final class Desk {
     /// What the user asks for begins at once, before agents' work, and side by side with what they asked for earlier: where both need the same thing, such as one app,
     /// the earlier one steps aside and goes on by itself afterwards. Only their own words put it off: `after` a task that has to be done first, or `later` than
     /// everything else of theirs. `with` is the task they asked for in the same breath, which goes first where only one can.
-    @discardableResult package func add(_ goal: String, from: String, byUser: Bool, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later isLater: Bool = false, background: Bool? = nil, owner: String? = nil, place: Place? = nil, isUnnamed: Bool = false, isPaused: Bool = false, added: [String]? = nil, follows: Int? = nil) -> Job {
+    @discardableResult package func add(_ goal: String, from: String, byUser: Bool, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later isLater: Bool = false, background: Bool? = nil, owner: String? = nil, place: Place? = nil, isUnnamed: Bool = false, isPaused: Bool = false, added: [String]? = nil, follows: Int? = nil, answers: Bool = false) -> Job {
         var j = Job(id: number(), goal: goal, from: from, byUser: byUser)
-        (j.added, j.follows) = (added, follows)
+        (j.added, j.follows, j.answers) = (added, follows, answers ? true : nil)
         (j.spoken, j.after, j.owner) = (spoken ? true : nil, after, owner)
         (j.place, j.isUnnamed) = (place, isUnnamed)
         if isPaused { j.state = .paused; paused.insert(j.id) } // it begins when the user lets it
@@ -223,13 +230,22 @@ package final class Desk {
     /// The same once more, with everything they had changed about it.
     @discardableResult package func again(_ id: Int) -> Job? {
         guard let j = job(id), j.byUser, j.state.over else { return nil }
-        return add(j.goal, from: "You", byUser: true, background: j.background, added: j.added)
+        // "The second one" only means something together with what was asked, also when the task was cut off after that and went on.
+        let asked = (before(id) + [j]).last { $0.answers == true }?.follows
+        return add(j.goal, from: "You", byUser: true, background: j.background, added: j.added, follows: asked, answers: asked != nil)
     }
     /// Goes on with one that ended before it was finished. The new one is told what was done already.
     @discardableResult package func further(_ id: Int, spoken: Bool = false) -> Job? {
         guard let j = job(id), j.byUser, j.state.over, j.cut == true else { return nil }
         edit(id) { $0.cut = nil }
         return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, background: j.background, added: j.added, follows: id)
+    }
+    /// The user answers what a task of theirs has asked at its end: "which one?", "the second one". A new one goes on with it. It has the same wish, and their answer
+    /// as what they have added; what was asked is only told as something that was done (`past`), because it can have text from pages in it.
+    @discardableResult package func answer(_ id: Int, _ text: String, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
+        guard let j = job(id), j.byUser, [.done, .failed].contains(j.state), (j.ended ?? j.created).timeIntervalSinceNow > -600 else { return nil }
+        edit(id) { $0.cut = nil }
+        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, with: with, later: later, background: background ?? Words.background(text) ?? j.background, added: (j.added ?? []) + [text], follows: id, answers: true)
     }
     /// "Go on", when the last thing of theirs that ended wasn't finished.
     package var lastCut: Int? {
@@ -241,6 +257,15 @@ package final class Desk {
         guard let o = job(id)?.follows, o < id, let j = job(o) else { return [] }
         return before(o) + [j]
     }
+    /// What they have done, the oldest first, and what the user answered to. Never the user's words: pages have a say in an answer.
+    package func past(_ id: Int) -> [String] {
+        guard let j = job(id), let o = before(id).last else { return [] }
+        var all = past(o.id) + o.log
+        if let p = o.page { all.append("the last page was \(p)") }
+        if j.answers == true { all.append(Self.ended(o.answer)) }
+        return all
+    }
+    package static func ended(_ answer: String) -> String { "it ended with this answer, and the user added something: \(answer.prefix(1500))" }
 
     /// Gives a task that hasn't begun another place in line, counted from 1. Returns the place it got.
     @discardableResult package func move(_ id: Int, to place: Int) -> Int? {

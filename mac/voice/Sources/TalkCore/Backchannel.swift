@@ -21,15 +21,38 @@ public enum Echo {
     /// `asking`: it has just asked something, and they may answer already. "The morning train" is an answer then, and only a longer piece is an echo.
     /// "Stop it" is always taken for the person's: at worst it goes quiet too early.
     public static func isOwn(_ heard: String, spoken: String, asking: Bool) -> Bool {
-        !StopWord.matches(heard) && (asking && SpokenText.words(heard).count < 4 ? asksItself(heard, spoken: spoken) : matches(heard, spoken: spoken))
+        if StopWord.matches(heard) { return false }
+        guard asking else { return matches(heard, spoken: spoken) }
+        let h = SpokenText.words(heard)
+        // "The one from work, please": only somebody who answers says that.
+        if h.contains(where: answering.contains), Set(h).intersection(answering).isDisjoint(with: SpokenText.words(spoken)) { return false }
+        return h.count < 6 ? asksItself(heard, spoken: spoken) : matches(heard, spoken: spoken)
     }
+    private static let answering: Set<String> = ["yes", "yeah", "yep", "no", "nope", "please", "thanks", "okay", "ok"]
     /// A short piece of its own question, word for word, with something in it that only the one who asks says: "should I book". "Sam Bell" can be the answer, although it has just said that name.
+    /// So can "the trash can", "World War I" or a title: such a word only counts where it asks.
     private static func asksItself(_ heard: String, spoken: String) -> Bool {
-        let h = SpokenText.words(heard), s = SpokenText.words(spoken)
-        guard h.count >= 2, s.count >= h.count, h.contains(where: asking.contains) else { return false }
-        return (0...(s.count - h.count)).contains { Array(s[$0..<($0 + h.count)]) == h }
+        // A title is something to choose.
+        let h = SpokenText.words(heard), s = SpokenText.words(spoken.replacing(#/“[^”]*”|"[^"]*"/#, with: " … "))
+        guard h.count >= 2, s.count >= h.count else { return false }
+        let runs = (0...(s.count - h.count)).filter { Array(s[$0..<($0 + h.count)]) == h }
+        // Four or five words are its own, too, unless they name one thing: "the one from work".
+        if h.count > 3, runs.isEmpty || !["the", "a", "an", "my"].contains(h[0]) || h.contains(where: links.contains) { return matches(heard, spoken: spoken) }
+        func asks(_ i: Int) -> Bool {
+            let before = i > 0 ? s[i - 1] : "", after = i + 1 < s.count ? s[i + 1] : ""
+            switch s[i] {
+            case "should", "shall", "does", "did", "would", "could", "want", "mean": return true
+            case "can", "do": return people.contains(before) || people.contains(after)
+            case "i", "you": return verbs.contains(before) || verbs.contains(after)
+            case "which", "what", "who", "whose", "when", "where", "how": return !["", "or", "and"].contains(after) && !["the", "a", "an"].contains(before)
+            default: return false
+            }
+        }
+        return runs.contains { a in (a..<(a + h.count)).contains(where: asks) }
     }
-    private static let asking: Set<String> = ["i", "you", "should", "shall", "which", "what", "who", "whose", "when", "where", "how", "do", "does", "did", "would", "could", "can", "want", "mean"]
+    private static let links: Set<String> = ["or", "and", "is", "are", "was", "were", "has", "have", "had", "will", "would", "should", "can't", "isn't", "there"]
+    private static let people: Set<String> = ["i", "you", "we", "it", "they", "he", "she"]
+    private static let verbs: Set<String> = ["should", "shall", "do", "does", "did", "would", "could", "can", "want", "wanted", "mean", "meant", "am", "are", "was", "were", "will", "have", "had", "may", "might", "must"]
     public static func matches(_ heard: String, spoken: String) -> Bool {
         let h = SpokenText.words(heard), s = SpokenText.words(spoken)
         guard h.count >= 2, s.count >= h.count else { return false }

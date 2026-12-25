@@ -98,7 +98,7 @@ enum Simulation {
                     // A real room is never fully silent.
                     var f = Array(a[i..<min(i + 320, a.count)]); f += [Float](repeating: 0, count: 320 - f.count); for j in 0..<320 { f[j] += Float.random(in: -0.0008...0.0008) }
                     // With the microphone off, they press the key half a second before they go on.
-                    if !CommandLine.arguments.contains(where: { $0.hasPrefix("elsewhere") }), log.resting.withLock({ $0 }), a[i..<min(i + 8_000, a.count)].contains(where: { abs($0) > 0.03 }) { log.resting.withLock { $0 = false }; await talk.wake() }
+                    if !CommandLine.arguments.contains(where: { $0.hasPrefix("elsewhere") || $0 == "staysoff" }), log.resting.withLock({ $0 }), a[i..<min(i + 8_000, a.count)].contains(where: { abs($0) > 0.03 }) { log.resting.withLock { $0 = false }; await talk.wake() }
                     user += f; if log.resting.withLock({ $0 }) { await talk.idle(0.02) } else { await talk.hear(f) }; tape.advance(480); fed += 320
                     let early = time - Date().timeIntervalSince(began); if early > 0 { try await Task.sleep(for: .seconds(early)) }
                 }
@@ -243,11 +243,11 @@ enum Simulation {
                     }
                 }
             case "errands":      // text only, with Haiku: what people want from Understudy. WAY=careful: always thinks first. Nothing is handed over. The files of bench/people/errands*.json, by name
-                struct Case: Codable { let say: String, want: String; var history: [[String]]?, running: String?, tasks: [Understudy.Job]?, result: String?, several: Bool?, can: Set<Understudy.Can>?, missing: String? }
+                struct Case: Codable { let say: String, want: String; var history: [[String]]?, running: String?, tasks: [Understudy.Job]?, result: String?, asks: String?, several: Bool?, can: Set<Understudy.Can>?, missing: String? }
                 for n in args.dropFirst(3).filter({ $0.hasPrefix("errands") }) + (args.count == 3 ? ["errands"] : []) {
                     var right = 0, slow: [Double] = []; let all = try JSONDecoder().decode([Case].self, from: Data(contentsOf: audio.appendingPathComponent(n + ".json")))
                     for c in all {
-                        var e = Errands(); e.full = true; e.opens = true; e.can = c.can ?? []; e.missing = c.missing; e.open = c.tasks ?? c.running.map { [.init(task: 7, goal: $0)] } ?? []; if let r = c.result { e.results = [.init(task: 5, goal: c.history?.first?[0] ?? "", state: "done", answer: r, told: true)] }
+                        var e = Errands(); e.full = true; e.opens = true; e.can = c.can ?? []; e.missing = c.missing; e.open = c.tasks ?? c.running.map { [.init(task: 7, goal: $0)] } ?? []; if let r = c.result { e.results = [.init(task: 5, goal: c.history?.first?[0] ?? "", state: c.asks ?? "done", answer: r, told: true, asks: c.asks != nil)] }
                         struct Got { var kinds: [String] = [], text = "", by = "" }
                         let got = Mutex(Got()), history = (c.history ?? []).map { Turn(user: $0[0], agent: $0[1], byHaiku: true, fromTask: $0.count > 2 && $0[2] != "note" && !$0[2].hasPrefix("done: "), done: $0.count > 2 && $0[2].hasPrefix("done: ") ? String($0[2].dropFirst(6)) : nil, note: $0.count > 2 && $0[2] == "note" ? $0[1] : nil) }, t = Date()
                         try await brain.reply(to: c.say, history: history, several: c.several ?? false, errands: e) { x in
@@ -263,6 +263,7 @@ enum Simulation {
                                 case .order(.settings): v.kinds.append("settings")
                                 case .notMeant: v.kinds.append("quiet")
                                 case .order(.start(let goal, let name, let after, let previous, let later, let file, let hidden)): v.kinds.append("task" + (file == nil ? "" : " with file") + (after.map { " after \($0)" } ?? "") + (previous ? " after that" : "") + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(goal) (\(name))\(file.map { " file “\($0.name)” in “\($0.folder)” kind “\($0.kind)”" } ?? "")>"
+                                case .order(.answer(let t, let words, let whole, let later, let hidden)): v.kinds.append("answers \(t)" + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(words)> or else <\(whole)>"
                                 case .order(.change(let t, let what)): v.kinds.append("change \(t)"); v.text += " <\(what)>"
                                 case .order(.pause(let t)): v.kinds.append("pause" + all(t))
                                 case .order(.resume(let t)): v.kinds.append("resume" + all(t))

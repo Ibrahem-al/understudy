@@ -31,7 +31,7 @@ extension Engine {
         let text = who + (j.state == .stopped ? j.cut == true ? first : "Stopped." : j.state == .failed ? first.isEmpty ? "Didn’t work." : first.hasPrefix("It didn") ? first : "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
         var acts: [Page.Act] = [.init(title: "Copy", tag: .card(.copy(j.id)))]
         if j.byUser { acts.append(.init(title: "Do it again", tag: .again(j.id))) }
-        let page = j.page.flatMap(Session.shown) != nil
+        let page = Named.page(of: j) != nil
         return .init(id: "task \(j.id)", mark: j.state == .done ? .good : .bad, title: j.title.split(separator: "\n").first.map(String.init) ?? j.title, text: text,
                      acts: j.cut == true ? [.init(title: "Go on", tag: .card(.further(j.id)))] : page ? [.init(title: j.opened == true ? "Open again" : "Open page", tag: .card(.page(j.id)))] : [], whole: answer.isEmpty ? "" : who + answer, moreActs: answer.isEmpty ? [] : acts)
     }
@@ -52,7 +52,7 @@ extension Engine {
         // It belongs right beside "Ask each time".
         if s.agentsMayUse { mac.append(.init(id: "away", title: "When you’re away for 5 minutes", text: "Agents may use them until you’re back, unless a video plays or it’s locked.", choice: [.init(title: "Allow", tag: .away(true)), .init(title: "Wait for me", tag: .away(false))], chosen: s.whileAway ? 0 : 1)) }
         if !Access.isAllowed { mac.append(.init(id: "accessibility", title: Access.pageName, text: "macOS doesn’t allow it yet. \(Home.name) needs it to press play and pause for you, and for its steps in apps on your screen.", acts: [.init(title: "Open Settings", tag: .card(.settings))])) }
-        mac.append(FileManager.default.fileExists(atPath: s.backstage)
+        mac.append(!s.apps || FileManager.default.fileExists(atPath: s.backstage)
             ? .init(id: "apps", title: "Mac apps, hidden", text: "Each in a copy of its own. An app that is signed in as you is asked for first.", choice: [.init(title: "Allow", tag: .apps(true)), .init(title: "Off", tag: .apps(false))], chosen: s.apps ? 0 : 1)
             : .init(id: "apps", title: "Mac apps, hidden", text: "Off. It needs Backstage, a separate app that isn’t on this Mac. Web pages work out of sight without it."))
         for a in commands.apps { mac.append(.init(id: "app \(a.session) \(a.app)", mark: .working, title: a.app, text: "Open for \(a.who), \(a.isOnScreen ? "on your screen" : "hidden"). All windows of \(a.who) close with it.", acts: [.init(title: "Close without saving", tag: .closeApp(a.session))])) }
@@ -73,7 +73,7 @@ extension Engine {
         return Page(title: "What it may use", act: .init(title: "Take everything back", tag: .everything), parts: [.init(title: "Your Mac", rows: mac), .init(title: "Signed in for you", rows: sites), .init(title: "Your own tasks", rows: mine), .init(title: "Agents", rows: agents)])
     }
 
-    func options(shortcutWorks: Bool, spent: Double) -> Page {
+    func options(shortcutWorks: Bool, spent: Spent) -> Page {
         let keys = Hotkey.choices, atLogin = SMAppService.mainApp.status == .enabled
         // Without a key that is the first thing to do.
         let costs = Page.Part(title: "What it costs", rows: costs(spent: spent)), isThere = ApiKey.isThere

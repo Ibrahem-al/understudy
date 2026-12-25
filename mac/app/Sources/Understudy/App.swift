@@ -6,7 +6,11 @@ import ServiceManagement
 /// Everything behind the app: the queue, the browser and the connection for agents. Also runs without a menu or pill, for tests.
 @MainActor
 final class Engine {
-    var settings = Settings.load() { didSet { if settings != oldValue { settings.save() } } }
+    var settings = Settings.load() { didSet {
+        guard settings != oldValue else { return }
+        settings.save()
+        if settings.monthLimit != oldValue.monthLimit || settings.dayLimit != oldValue.dayLimit { Task { [purse, s = settings] in await purse.limit(month: s.monthLimit, day: s.dayLimit) } }
+    } }
     let purse: Purse
     private(set) var desk: Desk!, commands: Commands!
     private var claude: Claude?, stage: Task<Stage, Error>?, helper: SafariHelper?, resting: Task<Void, Never>?
@@ -317,7 +321,7 @@ final class Engine {
         defer { if isFront { rest(); scene.left(j.id) } }
         switch n {
         case .page(let u):
-            let name = u.host()?.replacingOccurrences(of: "www.", with: "") ?? "The page"
+            let name = u.host().map { $0.replacingOccurrences(of: "www.", with: "") + (u.port.map { ":\($0)" } ?? "") } ?? "The page"
             desk.doing(j.id, "opening \(name)")
             var isOpen = await show(u, for: j)
             if Task.isCancelled { return .init(state: .stopped, answer: "Stopped.") }
@@ -338,7 +342,7 @@ final class Engine {
         guard j.byUser else { return .init(state: .failed, answer: "Agents do their work themselves.") } // the models here work only for the user
         // Also "pause", "open X", a typed one and one in the background, which never ask for what was begun.
         ahead.taskBegan()
-        var tried = desk.before(j.id).flatMap { $0.log + ($0.page.map { ["the last page was \($0)"] } ?? []) }
+        var tried = desk.past(j.id)
         let told = tried.count
         func isOver(_ f: Desk.Finish) -> Bool {
             guard f.state != .stopped, desk.hasOtherNews(j.id) else { return true }
@@ -360,7 +364,7 @@ final class Engine {
             all = .init(state: f.state, answer: f.answer, page: f.page, isOpen: f.isOpen, isCut: f.isCut, dollars: all.dollars + f.dollars, steps: all.steps + f.steps, log: all.log + f.log)
             if isMoved { continue }
             guard f.state != .stopped, !f.isCut, desk.hasOtherNews(j.id) else { break }
-            all.log.append("it ended with this answer, and the user added something: \(f.answer.prefix(1500))")
+            all.log.append(Desk.ended(f.answer))
         }
         // What was done before stays with the task that did it.
         all.log = Array(all.log.dropFirst(told))
@@ -412,7 +416,7 @@ final class Engine {
             var log = Array(s.log.dropFirst(before.count))
             if o.problem != "", o.problem != "stopped" { log.append("problem: \(o.problem)") }
             let isMissing = o.isDirect && !isOpen && isFront && behind[j.id] == nil
-            let answer = o.isDirect && !isOpen ? isMissing ? "The page didn’t open." : "It’s ready behind “Open page”." : !o.answer.isEmpty ? o.answer : o.problem.isEmpty ? "It ended without an answer." : "It didn't work: \(o.problem)."
+            let answer = o.isDirect && !isOpen ? isMissing ? "The page didn’t open." : "It’s ready behind “Open page”." : !o.answer.isEmpty ? o.answer : o.problem.isEmpty ? "It ended without an answer." : Words.whyNot(o.problem)
             return (.init(state: o.problem == "stopped" ? .stopped : o.claimed == true && !isMissing ? .done : .failed, answer: answer, page: wanted?.absoluteString ?? page, isOpen: isOpen, isCut: o.isCut, dollars: o.dollars, steps: o.steps, log: log), false)
         } catch { return (.init(state: .failed, answer: "It didn't work: \(error)."), false) }
     }
@@ -420,7 +424,7 @@ final class Engine {
     /// Opens what the user asked to see, in front of them. Only at the end of a task of theirs that worked, and not over an agent that is just using
     /// the screen; then the pill has the button for it.
     private func show(_ page: URL?, for j: Job) async -> Bool {
-        guard j.byUser, let page, page.scheme == "https", (try? await desk.gate(j.id)) != nil, desk.job(j.id)?.state.over == false, desk.job(j.id)?.background != true, !desk.hasOtherNews(j.id), desk.turn == nil || desk.isTurnAside else { return false }
+        guard j.byUser, let page, page.scheme == "https" || Named.isLocal(page), (try? await desk.gate(j.id)) != nil, desk.job(j.id)?.state.over == false, desk.job(j.id)?.background != true, !desk.hasOtherNews(j.id), desk.turn == nil || desk.isTurnAside else { return false }
         guard isInFront(j) else { return await inBrowser(page) }
         do {
             let (isThere, way) = try await front(j).show(page)
@@ -440,7 +444,7 @@ final class Engine {
     /// The page of a task that is over, when the user presses the button or says "open it".
     func visit(_ id: Int) {
         guard let j = desk.job(id) else { return }
-        let way = behind.removeValue(forKey: id), page = j.page.flatMap(Session.shown)
+        let way = behind.removeValue(forKey: id), page = Named.page(of: j)
         Task {
             // It is still open where the task has left it. If not, it is opened anew.
             if let way { let isThere = await way.bring(); rest(); if isThere { scene.visits(id, way); return desk.wasOpened(id) } }
@@ -542,6 +546,11 @@ final class Engine {
         } else if let first = held.first {
             out.append(Card(kind: .hidden, title: held.count == 1 ? "Paused" : "\(held.count) tasks are paused", text: (first.byUser ? "" : "\(first.from): ") + first.goal, buttons: [.init(title: "Go on", tag: .resume), held.count > 1 ? .init(title: "Stop all", tag: .stopAll) : .init(title: "Stop", tag: .stop(first.id))]))
         }
+        let cut = desk.cutOff.compactMap(desk.job).filter { $0.cut == true }
+        if unread.contains(Out.cutOff), let first = cut.first {
+            out.append(Card(kind: .bad, title: cut.count == 1 ? "A task was cut off" : "\(cut.count) tasks were cut off", text: cut.count == 1 ? first.title : cut.prefix(3).map { "• " + $0.title }.joined(separator: "\n") + (cut.count > 3 ? "\nand \(cut.count - 3) more" : ""),
+                            buttons: [.init(title: "Go on", tag: .furtherCutOff, strong: true), .init(title: "", tag: .dismiss(Out.cutOff))]))
+        }
         for j in unread.compactMap(desk.job).suffix(3) where j.state != .stopped {
             var b: [Card.Button] = [j.cut == true ? .init(title: "Go on", tag: .further(j.id), strong: true) : .init(title: "Copy", tag: .copy(j.id))]
             // What was done in front of them needs no second click.
@@ -556,7 +565,7 @@ final class Engine {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let engine = Engine(), pill = Pill(), box = CommandBox()
     private var island: Island? // made only in the copy that runs: making it clears the island
-    private var item: NSStatusItem!, hotkey: Hotkey!, takeBack: Hotkey!, takesBack = false, shortcutWorks = true, spent = 0.0, out = Out(), open: Set<Int> = []
+    private var item: NSStatusItem!, hotkey: Hotkey!, takeBack: Hotkey!, takesBack = false, shortcutWorks = true, spent = Engine.Spent(), out = Out(), open: Set<Int> = []
     private let outside = Outside()
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -605,6 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         island?.changed = { [weak self] in self?.update() }
         engine.desk.changed = { [weak self] in self?.update() }
         engine.commands.changed = { [weak self] in self?.update() }
+        if !engine.desk.cutOff.isEmpty { out.add(Out.cutOff); hide(Out.cutOff, after: 60) }
         update()
     }
     private func hear() {
@@ -688,7 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .conversations: return conversations.page()
         case .access: return engine.access()
         case .settings:
-            Task { let n = await engine.purse.thisMonth; if n != spent { spent = n; window.refresh() } }
+            Task { let n = await Engine.Spent(engine.purse); if n != spent { spent = n; window.refresh() } }
             return engine.options(shortcutWorks: shortcutWorks, spent: spent)
         }
     }
@@ -721,12 +731,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .connect(let a):
             let me = Bundle.main.executablePath ?? "understudy"
             copy(a == "Codex" ? "codex mcp add understudy -- \"\(me)\" mcp" : "claude mcp add --scope user understudy -- \"\(me)\" mcp")
-        case .shortcut(let k): shortcutWorks = hotkey.set(k); e.settings.shortcut = k
-        case .atLogin(let on): do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { NSLog("opening at login: \(error)") }
         case .key: if let w = window.window { e.askForKey(in: w) { [weak self] in self?.window.refresh() } }
         case .checkKey: e.checkKey { [weak self] in self?.window.refresh() }
-        case .monthLimit(let n): e.limit(month: n)
-        case .dayLimit(let n): e.limit(day: n)
+        case .monthLimit(let n): e.settings.monthLimit = n
+        case .dayLimit(let n): e.settings.dayLimit = n
+        case .shortcut(let k): shortcutWorks = hotkey.set(k); e.settings.shortcut = k
+        case .atLogin(let on): do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { NSLog("opening at login: \(error)") }
         case .delete(let n): conversations.delete(n); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.window.refresh() }
         }
         window.refresh()
@@ -764,6 +774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .copy(let i): copy(engine.desk.job(i)?.answer ?? "")
         case .page(let i): engine.visit(i); read(i)
         case .further(let i): engine.desk.further(i); read(i)
+        case .furtherCutOff: engine.desk.furtherCutOff(); read(Out.cutOff)
         case .show(let i): engine.bringUp(i)
         case .dismiss: out.close(); update() // all that came out, and nothing older after it
         case .unfold: out.unfold(); update()

@@ -80,6 +80,7 @@ uninstall() {
                 gone "transcripts of what you said" "$HOME/Library/Application Support/Talk Back/Transcripts"
                 rmdir "$HOME/Library/Application Support/Talk Back" 2>/dev/null || true
             fi
+            delete_keychain_items "the API key in your Keychain ($APP_ID)" -s "$APP_ID" -a anthropic-api-key
             delete_keychain_items "the API key in your Keychain ($KEY_ITEM)" -s "$KEY_ITEM"
             [[ -z "$had_voice" ]] || delete_keychain_items "the API key in your Keychain ($VOICE_KEY_ITEM)" -s "$VOICE_KEY_ITEM"
             delete_keychain_items "the key for the saved logins" -s understudy-logins -a "$APP_ID"

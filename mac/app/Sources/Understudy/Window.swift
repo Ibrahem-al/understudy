@@ -13,7 +13,7 @@ struct Page: Equatable {
         /// Agrees to something. Then no click that was on its way may count.
         var isYes: Bool { switch tag { case .goOn: true; default: false } }
         /// Allows something from now on.
-        var gives: Bool { switch tag { case .apps(true), .agents(true), .microphone(true), .away(true): true; case .screen(let n): n > 0; case .monthLimit, .dayLimit, .listensFor: true; default: false } }
+        var gives: Bool { switch tag { case .apps(true), .agents(true), .microphone(true), .away(true), .key, .monthLimit, .dayLimit: true; case .screen(let n): n > 0; case .listensFor: true; default: false } }
     }
     struct Row: Equatable {
         let id: String

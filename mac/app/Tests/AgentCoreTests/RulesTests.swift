@@ -227,5 +227,11 @@ import Testing
         let again = Purse(file: f, month: 5, day: 1) // after a restart
         #expect(abs(await again.thisMonth - 1.1) < 1e-9)
         await #expect(throws: Failure.self) { try await again.check() }
+        // Another limit counts at once, both ways.
+        await again.limit(month: 5, day: 2)
+        try await again.check()
+        await again.limit(month: 1, day: 2)
+        do { try await again.check(); Issue.record("over the month's limit") } catch { #expect("\(error)".contains("at most $1 a month") && "\(error)".contains("Settings")) }
+        #expect(Purse.dollars(10) == "$10" && Purse.dollars(2.5) == "$2.50")
     }
 }

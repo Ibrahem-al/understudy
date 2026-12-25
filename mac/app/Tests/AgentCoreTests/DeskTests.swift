@@ -19,7 +19,8 @@ import Testing
     func settle() async throws { while waits { isAsked = true; try? await Task.sleep(for: .milliseconds(5)) } }
     var anywhere: Control?
     func about(_ a: Action) async throws -> Control? { a.id.flatMap { controls[$0] } ?? anywhere }
-    func act(_ a: Action) async throws -> String? { pressed.append(a.id ?? 0); return nil }
+    var wrong: String?
+    func act(_ a: Action) async throws -> String? { if let wrong { return wrong }; pressed.append(a.id ?? 0); return nil }
     /// A picture that can't be hurried.
     var takes = 0.0
     func spot(_: Action) async throws -> CGRect? { takes > 0 ? CGRect(x: 10, y: 10, width: 50, height: 20) : nil }
@@ -347,6 +348,69 @@ import Testing
             #expect((try? await t.value)?.failed ?? true, "\(how)")
         }
     }
+    /// One question for one message, with the text in it: it isn't asked while the message is still empty, and never held up twice.
+    @Test func theMessageIsTypedBeforeTheQuestion() async throws {
+        let chat = Fake([1: Control(role: "button", name: "Send"), 2: Control(role: "field", name: "Message", message: true), 3: Control(role: "field", name: "To"), 4: Control(role: "field", name: "Search messages", message: true), 5: Control(role: "textbox", name: "Reply", message: true), 6: Control(role: "field", name: "A message for the seller (optional)", message: true)])
+        func fresh() -> (Session, () -> Int) {
+            var n = 0
+            let s = Session(askedByUser: true, opener: { _ in throw Failure("no") }, ask: { _, _ in n += 1; return true })
+            s.add(chat)
+            return (s, { n })
+        }
+        func set(_ i: Int, _ t: String = "Hello") -> [Action] { [Action(["do": "set", "id": i, "text": t])] }
+        let send = [Action(["do": "click", "id": 1])], empty = "[2 field \"Message\" = \"\"]"
+        for lines in [[empty], ["[3 field \"To\" = \"Ada\"] \(empty)"], ["[4 field \"Search messages\" = \"Ada\"]", empty], ["[2 field = \" \"]"], ["[5 textbox \"Reply\" = \"\" (disabled)]"]] {
+            chat.text = lines
+            let (s, asked) = fresh()
+            _ = try await s.look()
+            let r = try await s.askUser("Send it to Ada?", id: 1)
+            #expect(r.failed && r.yes == nil && r.text.contains("still empty") && asked() == 0, "\(lines)")
+            #expect(try await s.act(send).failed, "nothing was agreed to")
+            #expect(try await s.askUser("Send it to Ada?", id: 1).yes == true && asked() == 1, "told once: \(lines)")
+        }
+        // Typed after that, it is asked once, and the next message is a new one.
+        chat.text = [empty]
+        let (s, asked) = fresh()
+        _ = try await s.look()
+        for n in 1...2 {
+            #expect(try await s.act(set(3, "Ada")).failed == false, "whom it is for is no message")
+            #expect(try await s.askUser("Send it to Ada?", id: 1).failed && asked() == n - 1)
+            chat.text = ["[2 field \"Message\" = \"Hello\"]"]
+            #expect(try await !s.act(set(2)).failed)
+            #expect(try await s.askUser("Send “Hello” to Ada?", id: 1).yes == true && asked() == n)
+            chat.text = [empty]
+            #expect(try await !s.act(send).failed)
+            #expect(try await s.act(send).failed, "one yes, one message")
+        }
+        // As strict as before: another text after the yes ends it.
+        chat.text = ["[2 field \"Message\" = \"Hello\"]"]
+        #expect(try await !s.act(set(2)).failed)
+        #expect(try await s.askUser("Send “Hello” to Ada?", id: 1).yes == true)
+        #expect(try await !s.act(set(2, "Bye")).failed)
+        #expect(try await s.act(send).failed)
+        // Asked at once: a field that says nothing about itself, none at all, one with a text besides an empty one, and one that looks empty after typing.
+        for (lines, types) in [(["[2 field \"Message\"]"], false), (["Chat with Ada"], false), ([empty, "[5 textbox \"Reply\" = \"Hello\"]"], false), (["[4 field \"Search messages\" = \"\"]"], false), (["[6 field \"A message for the sel…\" = \"\"]"], false), (["Message (Optional) \(empty)"], false), ([empty], true)] {
+            chat.text = lines
+            let (s, asked) = fresh()
+            _ = try await s.look()
+            if types { _ = try await s.act(set(2)) }
+            #expect(try await s.askUser("Send it to Ada?", id: 1).yes == true && asked() == 1, "\(lines)")
+        }
+        // What was refused or went wrong is not in the field.
+        chat.text = [empty]
+        for how in ["refused", "failed"] {
+            let (s, asked) = fresh()
+            _ = try await s.look()
+            chat.wrong = how == "failed" ? "[2] can't be typed into" : nil
+            #expect(try await s.act([Action(["do": "type", "id": 2, "text": how == "failed" ? "Hello" : "Hello\n"])]).failed)
+            chat.wrong = nil
+            #expect(try await s.askUser("Send it to Ada?", id: 1).text.contains("still empty") && asked() == 0, "\(how)")
+        }
+        // The text is in the step itself.
+        let (t, heard) = fresh()
+        _ = try await t.look()
+        #expect(try await t.askUser("Send “Hello” to Ada?", id: nil, action: Action(["do": "type", "id": 2, "text": "Hello\n"])).yes == true && heard() == 1)
+    }
     @Test func aNoIsFinal() async throws {
         let s = session(false)
         #expect(try await s.askUser("Send?", id: 1).text.contains("said no"))
@@ -390,6 +454,29 @@ import Testing
         d.stopAll()
         #expect(d.active.isEmpty && d.job(a[3])?.state == .stopped && d.job(a[1])?.state == .stopped && !d.isTurn(a[2]))
     }
+    @Test func whatWentWrongIsToldToThem() {
+        #expect(Words.whyNot(SafariSurface.gone) == "You closed the tab." && Words.whyNot("the user hasn't allowed Notes") == "It didn't work: you haven't allowed Notes." && Words.whyNot("it took too long") == "It didn't work: it took too long.")
+    }
+    /// After a crash one card says it, and nothing goes on by itself.
+    @Test func whatWasStillGoingIsOffered() async throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("us-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        func job(_ i: Int, _ state: Job.State, ago: Double = 60, byUser: Bool = true, later: Bool = false) -> Job {
+            var j = Job(id: i, goal: "wish \(i)", from: byUser ? "You" : "Claude", byUser: byUser)
+            (j.state, j.started, j.later, j.log) = (state, later ? nil : Date(timeIntervalSinceNow: -ago), later ? true : nil, ["step of \(i)"])
+            return j
+        }
+        try JSONEncoder().encode([job(1, .working), job(2, .done), job(3, .asking), job(4, .working, ago: 20_000), job(5, .working, byUser: false), job(6, .waiting, later: true)]).write(to: f)
+        var began: [Int] = []
+        let d = Desk(file: f) { j, _ in began.append(j.id); return .init(state: .done, answer: "x") }
+        #expect(d.cutOff == [1, 3] && d.job(4)?.cut == true && d.job(6)?.state == .paused && d.job(1)?.state == .stopped)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(began.isEmpty)
+        d.furtherCutOff()
+        await eventually("both go on") { began.count == 2 }
+        #expect(d.cutOff.isEmpty && began.compactMap { d.job($0)?.follows }.sorted() == [1, 3] && d.job(1)?.cut == nil)
+        #expect(Desk(file: f) { _, _ in .init(state: .done, answer: "") }.cutOff.allSatisfy { ![1, 3].contains($0) }, "once")
+    }
     /// "Go on" and "Do it again": with everything they had changed about it, and "go on" also with what was done.
     @Test func aCutOffTaskGoesOnFromThere() async throws {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("us-\(UUID()).json")
@@ -410,12 +497,13 @@ import Testing
         await eventually("again") { d.job(b.id)?.cut == true }
         isCut = false
         let c = try #require(d.further(b.id))
+        #expect(d.tell(c.id, "two seats"))
         #expect(d.before(c.id).map(\.log) == [["step of \(a)"], ["step of \(b.id)"]])
         #expect(d.before(c.id).map(\.read) == [["\(a).example"], ["\(b.id).example"]])
         await eventually("done") { d.job(c.id)?.state == .done }
         #expect(d.job(c.id)?.cut == nil && d.lastCut == nil && d.further(c.id) == nil)
         let e = try #require(d.again(c.id))
-        #expect(e.wish == c.wish && e.follows == nil && e.spoken == nil && d.before(e.id).isEmpty, "from the beginning")
+        #expect(e.wish == d.job(c.id)?.wish && e.added?.last == "two seats" && e.follows == nil && e.answers == nil && e.spoken == nil && d.before(e.id).isEmpty, "from the beginning")
         await eventually("done again") { d.job(e.id)?.state == .done }
         // The app is closed in the middle of one.
         let s = d.add("slow", from: "You", byUser: true).id, x = d.add("theirs", from: "Codex", byUser: false).id

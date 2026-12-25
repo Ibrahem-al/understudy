@@ -7,6 +7,7 @@ import Testing
     @Test func orders() {
         #expect(sent(.task("Find \"it\"\nnow")) == "{\"do\":\"task\",\"goal\":\"Find \\\"it\\\"\\nnow\",\"id\":3}\n")
         #expect(sent(.task("g", after: 12)) == "{\"after\":12,\"do\":\"task\",\"goal\":\"g\",\"id\":3}\n")
+        #expect(sent(.task("the second one", answers: 12)) == "{\"answers\":12,\"do\":\"task\",\"goal\":\"the second one\",\"id\":3}\n")
         #expect(sent(.task("g", background: true)) == "{\"background\":true,\"do\":\"task\",\"goal\":\"g\",\"id\":3}\n")
         #expect(sent(.task("g", later: true)) == "{\"do\":\"task\",\"goal\":\"g\",\"id\":3,\"later\":true}\n"); #expect(sent(.task("g", with: 12)) == "{\"do\":\"task\",\"goal\":\"g\",\"id\":3,\"with\":12}\n")
         #expect(sent(.go) == "{\"do\":\"resume\",\"id\":3,\"later\":true}\n")
@@ -270,8 +271,8 @@ import Testing
 
     @Test func withTheMicrophoneOff() {
         #expect(Understudy.Showing(.resting).state.rawValue == "resting")
-        guard case .reply(1, let r) = Understudy.read(#"{"id":1,"version":5,"can":["front","rest","later"],"tasks":[]}"#) else { Issue.record("not read"); return }
-        #expect(r.can == [.front, .rest])
+        guard case .reply(1, let r) = Understudy.read(#"{"id":1,"version":5,"can":["front","rest","later","answers"],"tasks":[]}"#) else { Issue.record("not read"); return }
+        #expect(r.can == [.front, .rest, .answers])
         let ask = Understudy.News.question(3, task: 1, .switch, who: "", text: "Accessibility\nIt’s in System Settings.")
         #expect(Understudy.spoken(ask, nil, clear: true)?.hasSuffix("Shall I open that page?") == true)
         #expect(Understudy.spoken(ask, nil, clear: true, deaf: true)?.contains("?") == false)

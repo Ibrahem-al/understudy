@@ -47,6 +47,8 @@ public enum Understudy {
         case volume, brightness, dark
         /// It can get ready for a task that may come in a moment, without anything to be seen of it.
         case maybe
+        /// It takes the answer to a question that a task ended with, in the user's own words, and knows itself what was asked.
+        case answers
     }
     /// How a result is there already, so that it isn't read out: its page is on their screen, or they wanted it to stay in the background.
     public enum Shown: String, Codable, Sendable { case opened, background
@@ -80,7 +82,8 @@ public enum Understudy {
         case maybe(String)
         /// It starts at once, and an earlier one that is in its way steps aside. `after`: not before that one is over. `with`: said in the same breath as that one, so it
         /// comes right behind it and doesn't push it away. `later`: at the end of the line, and if nothing else runs, when they say go.
-        case task(String, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool = false)
+        /// `answers`: this is only what they say to the question that task ended with, word for word. It goes on with the wish of that one.
+        case task(String, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool = false, answers: Int? = nil)
         case tell(Int, String), pause(Int?), resume(Int?), move(Int, line: Int), stop(Int?)
         /// Go for all that were kept for later, one after the other.
         case go
@@ -124,7 +127,7 @@ public enum Understudy {
         case .warm: d["do"] = "warm"
         case .maybe(let goal): d["do"] = "maybe"; d["goal"] = goal
         case .status: d["do"] = "status"
-        case .task(let goal, let after, let with, let later, let background): d["do"] = "task"; d["goal"] = goal; d["after"] = after; d["with"] = with; if later { d["later"] = true }; if background { d["background"] = true }
+        case .task(let goal, let after, let with, let later, let background, let answers): d["do"] = "task"; d["goal"] = goal; d["after"] = after; d["with"] = with; d["answers"] = answers; if later { d["later"] = true }; if background { d["background"] = true }
         case .tell(let task, let text): d["do"] = "tell"; d["task"] = task; d["text"] = text
         case .pause(let task): d["do"] = "pause"; d["task"] = task
         case .resume(let task): d["do"] = "resume"; d["task"] = task

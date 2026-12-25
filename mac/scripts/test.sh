@@ -287,6 +287,7 @@ exit 0
 EOF
     chmod +x "$U/fakebin/"*
     echo 2 > "$U/kc-understudy-anthropic"
+    echo 1 > "$U/kc-dev.understudy.app"
     echo 1 > "$U/kc-dev.understudy.voice"
     echo 1 > "$U/kc-stuck-svc"
     # Run in a separate bash process so set -e stays active (not disabled by ||).
@@ -306,6 +307,7 @@ EOF
         delete_keychain_items "stuck item" -s stuck-svc >> "$U/u7.out"
     ' _ "$MAC" "$U" "$UH" "$UA" "$UD" || fail "uninstall failed on dead pid (ps race) or keychain test"
     [[ "$(cat "$U/kc-understudy-anthropic")" == 0 ]] || fail "second keychain item left behind"
+    [[ "$(cat "$U/kc-dev.understudy.app")" == 0 ]] || fail "the pasted key was left behind"
     grep -q '(2 items)' "$U/u7.out" || fail "did not report 2 deleted items"
     grep -q 'still there' "$U/u7.out" || fail "did not report remaining keychain item"
     grep -q 'reset All dev.understudy.app' "$U/tcc.log" || fail "app TCC not reset"
