@@ -7,9 +7,11 @@ package enum Words {
     static func timeless(_ s: String) -> String {
         s.replacingOccurrences(of: #"\b(\d+|a few|an?|one) ?(s|secs?|seconds?|m|mins?|minutes?|moment) ago\b|\bjust now\b"#, with: "now", options: [.regularExpression, .caseInsensitive])
     }
+    /// What went wrong, as the user reads or hears it.
+    package static func whyNot(_ problem: String) -> String { problem == SafariSurface.gone ? "You closed the tab." : "It didn't work: \(toThem(problem))." }
     /// What the models are told about "the user", said to them.
     static func toThem(_ s: String) -> String {
-        [("the user has ", "you have "), ("the user hasn't ", "you haven't "), ("the user doesn't ", "you don't "), ("the user's ", "your "), ("the user ", "you ")].reduce(s) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .caseInsensitive) }
+        [("the user has ", "you have "), ("the user hasn't ", "you haven't "), ("the user hasn’t ", "you haven’t "), ("the user doesn't ", "you don't "), ("the user's ", "your "), ("the user’s ", "your "), ("the user ", "you ")].reduce(s) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .caseInsensitive) }
     }
     /// Without characters that can't be seen or that turn the text around, and with single spaces.
     static func clean(_ s: String) -> String {

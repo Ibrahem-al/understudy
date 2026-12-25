@@ -83,7 +83,7 @@ import Testing
         #expect(pressed.isEmpty)
         try press(button("Allow", v), isHeld: false)
         #expect(pressed == [.away(true)], "the keyboard is fine here")
-        #expect([.apps(true), .agents(true), .microphone(true), .screen(5), .listensFor(60)].allSatisfy { Page.Act(title: "", tag: $0).gives } && [.apps(false), .screen(0), .away(false), .again(1)].allSatisfy { !Page.Act(title: "", tag: $0).gives })
+        #expect([.apps(true), .agents(true), .microphone(true), .screen(5), .listensFor(60), .key].allSatisfy { Page.Act(title: "", tag: $0).gives } && [.apps(false), .screen(0), .away(false), .again(1)].allSatisfy { !Page.Act(title: "", tag: $0).gives })
     }
     @Test func conversations() throws {
         let r = try #require(Conversations.row("Talk Back, Thursday\n\n10:02:13  Person 1: What is it: a dog?\n10:02:15  Understudy (Claude Haiku): A cat.\n10:02:16  (Task: find a dog)\n10:02:22  (End of the call)\n", "2026-01-23 10.02.11.txt"))
@@ -134,5 +134,37 @@ import Testing
         #expect(Engine.over(j).text == "It didn't work: no page.")
         j.answer = "The page is gone."
         #expect(Engine.over(j).text == "Didn’t work. The page is gone.")
+    }
+    @Test(.enabled(if: Home.test != nil)) func whatWasCutOffIsOneCard() throws {
+        let f = Home.file("tasks.json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        for n in 1...2 {
+            try JSONEncoder().encode((1...n).map { i in var j = Job(id: i, goal: "find a train to City \(i)", from: "You", byUser: true); (j.state, j.started) = (.working, Date()); return j }).write(to: f)
+            let e = Engine(), c = try #require(e.cards(unread: [Out.cutOff]).first)
+            #expect(c.title == (n == 1 ? "A task was cut off" : "2 tasks were cut off") && c.text.contains("City \(n)") && c.buttons.map(\.tag) == [.furtherCutOff, .dismiss(Out.cutOff)])
+            #expect(e.cards(unread: []).isEmpty, "✕, a click elsewhere, or its time is over")
+        }
+    }
+    @Test(.enabled(if: Home.test != nil)) func whatItMayCost() async throws {
+        // What is spent here would count on in the next run of the same day.
+        let f = Home.file("spending.json")
+        try? FileManager.default.removeItem(at: f)
+        defer { try? FileManager.default.removeItem(at: f) }
+        let e = Engine()
+        func rows() -> [Page.Row] { e.options(shortcutWorks: true, spent: .init(month: 3.2, day: 0.5)).parts.first!.rows }
+        e.settings.dayLimit = 2
+        // A private copy has no key, and then that is the first thing to do.
+        #expect(rows().map(\.id) == ["claude key", "spent", "day", "month"] && rows()[0].acts.map(\.tag) == [.key] && rows()[1].title == "$3.20 so far this month, $0.50 of it today")
+        let list = try #require(rows()[2].list)
+        #expect(list.title == "$2" && list.acts[list.now!].tag == .dayLimit(2) && list.acts.allSatisfy(\.gives), "an agent's click raises no limit")
+        // One that was written into the file by hand is in the list too.
+        e.settings.monthLimit = 77
+        #expect(rows()[3].list?.title == "$77" && rows()[3].list?.now == 3 && Settings.load().monthLimit == 77)
+        await e.purse.add(2.5)
+        for _ in 0..<50 { if (try? await e.purse.check()) == nil { break }; try await Task.sleep(for: .milliseconds(20)) }
+        await #expect(throws: Failure.self) { try await e.purse.check() }
+        (e.settings.dayLimit, e.settings.monthLimit) = (10, 150)
+        for _ in 0..<50 { if (try? await e.purse.check()) != nil { break }; try await Task.sleep(for: .milliseconds(20)) }
+        try await e.purse.check()
     }
 }

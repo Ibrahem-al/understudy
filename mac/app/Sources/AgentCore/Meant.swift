@@ -89,13 +89,13 @@ package enum Meant {
     /// The user's own names for sites, from "names" in settings.json: what their school or company calls its page. Set once, when the app starts.
     /// A name only counts for the site it stands beside. One that is said about all kinds of things, or that a well-known site has, doesn't count.
     package static func add(_ names: [String: [String]]) {
-        let taken = Set(calls.values.joined().map { $0.lowercased() })
+        let taken = Set(calls.values.joined().map(Named.plain))
         var sites: [String: [String]] = [:], places: [String: Set<String>] = [:]
         for (place, all) in names {
             guard let host = URL(string: place.contains("://") ? place : "https://" + place)?.host()?.lowercased() else { continue }
             for n in all.map({ $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }) {
                 let words = Words.parts(n), key = Named.plain(n)
-                guard n.count > 2, !taken.contains(n), Named.sites[key] == nil, !words.isEmpty, !words.allSatisfy({ everyday.contains($0) || usual.contains($0) }) else { continue }
+                guard n.count > 2, !taken.contains(key), Named.sites[key] == nil, !words.isEmpty, !words.allSatisfy({ everyday.contains($0) || usual.contains($0) }) else { continue }
                 sites[Logins.site(host), default: []].append(n)
                 places[key, default: []].insert(host)
             }

@@ -4,7 +4,13 @@ import AppKit
 /// What the user's tasks cost and with which key: the one place where they put in their Anthropic API key. It goes from the field into the Keychain, once for this app
 /// and once for the voice, which reads its own. Nothing shows it again.
 extension Engine {
-    func costs(spent: Double) -> [Page.Row] {
+    /// What Claude has cost this month and today, in dollars.
+    struct Spent: Equatable {
+        var month = 0.0, day = 0.0
+        init(month: Double = 0, day: Double = 0) { (self.month, self.day) = (month, day) }
+        init(_ p: Purse) async { (month, day) = (await p.thisMonth, await p.today) }
+    }
+    func costs(spent: Spent) -> [Page.Row] {
         let s = settings, isThere = ApiKey.isThere
         let text = switch keyWorks {
         case _ where !isThere: "Without one only sites and apps open by name. You make it at platform.claude.com."
@@ -14,24 +20,16 @@ extension Engine {
         }
         func list(_ now: Double, _ all: [Double], _ tag: (Double) -> Page.Tag) -> (title: String, acts: [Page.Act], now: Int?) {
             let all = Set(all + [now]).sorted()
-            return (Self.dollars(now), all.map { .init(title: Self.dollars($0), tag: tag($0)) }, all.firstIndex(of: now))
+            return (Purse.dollars(now), all.map { .init(title: Purse.dollars($0), tag: tag($0)) }, all.firstIndex(of: now))
         }
         return [
             .init(id: "claude key", mark: isThere && keyWorks == false ? .bad : .none, title: "Anthropic API key", text: text,
                   acts: (isThere ? [.init(title: "Check", tag: .checkKey)] : []) + [.init(title: isThere ? "Replace…" : "Paste key…", tag: .key)]),
-            .init(id: "spent", title: String(format: "$%.2f of %@ this month", spent, Self.dollars(s.monthLimit)), text: "Only your own tasks cost something. What agents do themselves is free here.",
-                  list: list(s.monthLimit, [20, 50, 100, 150, 300]) { .monthLimit($0) }),
-            .init(id: "day", title: "At most in a day", text: "A task that runs away stops here.", list: list(s.dayLimit, [2, 5, 10, 20, 50]) { .dayLimit($0) }),
+            .init(id: "spent", title: String(format: "$%.2f so far this month, $%.2f of it today", spent.month, spent.day), text: "Your own tasks and talking cost something. What agents do themselves is free here."),
+            .init(id: "day", title: "At most in a day", text: "Then your tasks stop until tomorrow.", list: list(s.dayLimit, [1, 2, 5, 10, 20, 50]) { .dayLimit($0) }),
+            .init(id: "month", title: "At most in a month", text: "Then they stop until the next one.", list: list(s.monthLimit, [10, 25, 50, 100, 150, 200, 300]) { .monthLimit($0) }),
         ]
     }
-    private static func dollars(_ n: Double) -> String { n == n.rounded() ? String(format: "$%.0f", n) : String(format: "$%.2f", n) }
-
-    func limit(month: Double? = nil, day: Double? = nil) {
-        if let month { settings.monthLimit = month }
-        if let day { settings.dayLimit = day }
-        Task { [purse, settings] in await purse.limit(month: settings.monthLimit, day: settings.dayLimit) }
-    }
-
     /// Whether Anthropic takes the key that is saved. It costs nothing.
     func checkKey(then done: @escaping () -> Void) {
         Task {

@@ -32,7 +32,8 @@ public struct TurnTaker {
 
     private var began: Double?, lastVoice = 0.0, voiced = 0.0, recent = 0
     private var announced = false, nextCheck = 0.0, askedAfterSilence = false, askedEarly = false, askedAgain = false, sure = 0.0
-    private var text = "", prepared: String?, readTo = 0.0
+    private var text = "", prepared: String?, readTo = 0.0, longCheck = 0.0
+    private static let unread = 20.0
 
     public init() {}
 
@@ -61,6 +62,8 @@ public struct TurnTaker {
                 if crowd, prepared != nil { prepared = nil; out.append(.abandon) }
             }
             if agentSpeaking, voiced >= 0.3, t >= nextCheck { nextCheck = t + 0.25; out.append(.check) }
+            // Somebody who talks on and on without the shortest gap. The ears keep the sound for two minutes only, so it has to be read in between.
+            else if !agentSpeaking, t - max(began!, readTo, longCheck) >= Self.unread { longCheck = t; out.append(.check) }
             return out
         }
         // How far the words we have go is compared with the last sound itself, not with what it's taken for later.
@@ -108,8 +111,14 @@ public struct TurnTaker {
     /// That interruption wasn't one: only others in the room are talking, or a video. The agent goes on, and the next words are looked at again.
     public mutating func goesOn() { agentSpeaking = true; over = false }
 
+    /// The time is up while they are still speaking: what has been said so far is what they said.
+    public mutating func cut(_ words: String) -> [Action] {
+        guard began != nil, !words.isEmpty else { return [] }
+        reset(); return [.commit(words)]
+    }
+
     public mutating func reset() {
-        began = nil; announced = false; text = ""; prepared = nil; voiced = 0; recent = 0; askedAfterSilence = false; over = false; readTo = 0; askedAgain = false; sure = 0
+        began = nil; announced = false; text = ""; prepared = nil; voiced = 0; recent = 0; askedAfterSilence = false; over = false; readTo = 0; askedAgain = false; sure = 0; longCheck = 0
     }
 
     /// How long to wait in silence before answering. Someone who stops at "I want to go to" is still thinking.

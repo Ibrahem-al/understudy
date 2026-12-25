@@ -19,6 +19,15 @@ import Testing
         for s in ["open Blender", "launch blender", "open the Blender app", "bring up Blender"] { #expect(find(s) == .app("blender"), "\(s)") }
         #expect(find("open the Netflix app") == .app("netflix") && find("open the Numbers app") == .app("numbers") && find("open Numbers") == .app("numbers"))
     }
+    /// What they are building on this Mac. Only by their own words.
+    @Test func theirOwnPagesOnThisMac() throws {
+        for (s, a) in [("open localhost 3000", "http://localhost:3000"), ("Open localhost:5173.", "http://localhost:5173"), ("go to localhost port 8080 please", "http://localhost:8080"), ("open http://localhost:3000/Admin/Users in a new tab", "http://localhost:3000/Admin/Users"), ("open 127.0.0.1:8000", "http://127.0.0.1:8000"), ("open localhost", "http://localhost"), ("show me https://localhost:8443", "https://localhost:8443")] {
+            #expect(find(s) == .page(try #require(URL(string: a))), "\(s) \(String(describing: find(s)))")
+        }
+        for s in ["open localhost 3000 and log in", "open localhost:99999", "open localhost.evil.com:3000", "open http://localhost@evil.example", "is localhost 3000 up"] { #expect(find(s) == nil, "\(s) \(String(describing: find(s)))") }
+        #expect(Session.shown("http://localhost:3000") == nil && Session.shown("https://localhost:3000") == nil, "no model opens one")
+        #expect(Named.page(of: job(1, "open localhost 3000", page: "http://localhost:3000"))?.port == 3000 && Named.page(of: job(1, "x", byUser: false, page: "http://localhost:3000")) == nil && Named.page(of: job(1, "x", page: "http://192.168.1.1/")) == Session.shown("http://192.168.1.1/"))
+    }
     @Test func everythingElseIsForTheModel() {
         for s in ["open the newest video of Veritasium", "open YouTube and search for cats", "search youtube for cats", "open the first result", "open it", "open that page", "open this", "go back to youtube", "open the second one", "open a new tab", "open YouTube's channel page of NASA", "is youtube open", "don't open youtube", "open youtube in the background",
                   "open my order on Amazon", "open the article about otters", "open notes.txt", "open main.rs", "open the door", "go to sleep", "open safari settings", "open youtube, no wait, open reddit", "YouTube", "tell me about YouTube", "open youtube later", "go to the bank", "open the GitHub issue", "go to github.com/apple/swift", "open the last one", "show me the weather", "open chase.com", "go to paypal.com"] { #expect(find(s) == nil, "\(s): \(String(describing: find(s)))") }

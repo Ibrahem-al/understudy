@@ -54,8 +54,10 @@ public enum KeepListening {
         return questionOpen ? max(questionSeconds, base) : base
     }
 
+    /// The hard stop has come.
+    public static func isAtLimit(_ s: State) -> Bool { s.now - (s.lastMeant ?? s.lastWord) >= (s.hasRunningTask ? longestRunning : longest) }
     public static func action(for s: State) -> Action {
-        if s.now - (s.lastMeant ?? s.lastWord) >= (s.hasRunningTask ? longestRunning : longest) { return s.hasRunningTask || s.hasScreenQuestion || s.newsPending ? .rest : .end }
+        if isAtLimit(s) { return s.hasRunningTask || s.hasScreenQuestion || s.newsPending ? .rest : .end }
         if s.replyActive || s.newsPending { return .stay }
         let quiet = s.now - s.lastWord
         // What it has just asked may still be answered, but not for longer than usual.
@@ -88,8 +90,21 @@ public enum KeepListening {
     }
 
     /// Safe prompt note for the model with tools when the last told task ended with an open question: only the user's own original wish, never the task's answer.
-    public static func openQuestionNote(goal: String) -> String {
+    /// `answers`: Understudy takes the answer as it was said and knows what they could choose from.
+    public static func openQuestionNote(goal: String, answers: Bool = false) -> String {
         let clean = goal.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(300)
+        if answers { return " The last task (“\(clean)”) ended with an open question. If they are answering it (like “the first one”, “Sam B”, “yes, that one”), use answer_question and not use_mac. You don't know what they could choose from, but the helper does, so never ask them which one they mean. If they want something else instead, that is no answer to it." }
         return " The last task (“\(clean)”) ended with an open question. If they are answering it (like “the first one”, “Sam B”, “yes, that one”), hand over a new use_mac task whose goal is what they first wanted together with their answer, so it makes sense on its own. You don't know what they could choose from: if they only say its place, like “the second one”, and it's about a person, a message, money or deleting something, ask them for the name first."
+    }
+    /// "No." "No thanks." "Neither, thank you."
+    public static func isOnlyANo(_ answer: String) -> Bool {
+        let no: Set<String> = ["no", "nope", "nah", "neither", "none", "nothing"], fill: Set<String> = ["thanks", "thank", "you", "it's", "fine", "okay", "ok", "oh", "um", "uh", "well", "of", "them", "those", "these", "actually", "please", "not", "now", "i'm", "good", "really"]
+        let words = SpokenText.words(answer); return words.contains(where: no.contains) && words.allSatisfy { no.contains($0) || fill.contains($0) }
+    }
+    /// They only say which place it has, or point at it: "the second one", "yes, that one". On its own that doesn't tell what they chose.
+    public static func isOnlyAPlace(_ answer: String) -> Bool {
+        let fill: Set<String> = ["yes", "yeah", "yep", "ok", "okay", "um", "uh", "oh", "the", "one", "please", "i", "mean", "meant", "want", "take", "i'll", "i'd", "like", "it's", "number", "option", "with", "go", "just", "and", "then", "well", "actually", "no", "not"]
+        let places: Set<String> = ["first", "second", "third", "fourth", "fifth", "last", "other", "former", "latter", "middle", "top", "bottom", "left", "right", "this", "that", "it", "both", "two", "three", "four", "five", "1st", "2nd", "3rd", "4th", "5th", "1", "2", "3", "4", "5"]
+        let words = SpokenText.words(answer); return !words.isEmpty && words.allSatisfy { fill.contains($0) || places.contains($0) }
     }
 }

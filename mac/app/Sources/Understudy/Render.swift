@@ -86,7 +86,7 @@ enum Render {
                     case .home: var p = e.home(asks); (p.parts[0].rows, p.parts[1].rows) = (now.filter { $0.state != .waiting }.map(Engine.line), now.filter { $0.state == .waiting }.map(Engine.line)); return p
                     case .conversations: return talks.page()
                     case .access: return e.access()
-                    case .settings: return e.options(shortcutWorks: true, spent: 0.42)
+                    case .settings: return e.options(shortcutWorks: true, spent: .init(month: 0.42, day: 0.1))
                     }
                 }, hint: { "⌥Space" }) { _ in }
             }

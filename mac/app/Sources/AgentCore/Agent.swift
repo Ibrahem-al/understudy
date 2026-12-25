@@ -394,15 +394,16 @@ package struct Agent {
                     session.note("tabs \(what.rawValue) \"\((input["name"] as? String ?? "").prefix(60))\"")
                     r = try await front!.tabs(what, input["name"] as? String ?? "", goal: goal)
                     if what == .list, !r.failed { session.hasSeenTabs() }
-                    else if !r.failed { session.touchedFront([.close, .closeAll].contains(what) ? "the user's open tab" : "the tab you switched to") }
+                    else if !r.failed { session.touchedFront([.close, .closeAll].contains(what) ? "the user's open tab" : "the tab you switched to", isTheirTab: [.show, .next, .previous].contains(what)) }
                 case "safari" where front != nil:
                     guard let what = SafariCommand(rawValue: input["do"] as? String ?? "") else { r = Session.Result(text: "do is one of \(SafariCommand.allCases.map(\.rawValue).joined(separator: ", ")).", failed: true); break }
                     o.wantsToSee = false
                     await say(what == .print ? "printing" : what == .pdf ? "saving a PDF" : "using Safari’s menus", "")
                     session.note("safari \(what.rawValue)")
-                    r = try await front!.safari(what, tab: session.tab, name: input["name"] as? String ?? "", folder: input["folder"] as? String ?? "", goal: goal)
+                    r = try await front!.safari(what, tab: session.tabForCommands, name: input["name"] as? String ?? "", folder: input["folder"] as? String ?? "", goal: goal)
                     session.markTouched()
-                    if !r.failed, what == .reopen { session.touchedFront("the tab that was opened again") }
+                    if !r.failed, what == .reopen { session.touchedFront("the tab that was opened again", isTheirTab: true) }
+                    if !r.failed, [.history, .bookmarks, .downloads].contains(what) { session.touchedFront("what you opened in Safari") }
                 case "media" where front != nil:
                     guard let m = Media(rawValue: input["do"] as? String ?? "") else { r = Session.Result(text: "do is one of play, pause, next and previous.", failed: true); break }
                     session.markTouched()

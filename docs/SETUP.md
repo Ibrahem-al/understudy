@@ -54,7 +54,7 @@ By these macOS knows the app, so what you allowed hangs on them. Most people nev
 | | Without it |
 |---|---|
 | `APP_ID`, `VOICE_ID` | `dev.understudy.app`, `dev.understudy.voice` |
-| `KEY_ITEM`, `VOICE_KEY_ITEM` | the names of the Keychain items with the API key: `understudy-anthropic`, and the same as `VOICE_ID` |
+| `KEY_ITEM`, `VOICE_KEY_ITEM` | the names of the Keychain items with an API key: one that you put there by hand (`understudy-anthropic`), and the voice's own (the same as `VOICE_ID`). A key pasted into the app has the name of `APP_ID` |
 | `SIGN_IDENTITY` | chosen for you, see below. Or a name from `security find-identity -v -p codesigning`, `self`, or `-` for none |
 | `MODELS_FOLDER` | one more folder in which the speech model `parakeet-unified-en-0.6b-Q8_0.gguf` may already lie |
 

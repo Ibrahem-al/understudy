@@ -100,7 +100,7 @@ private final class Caller: @unchecked Sendable {
             let c = Caller(p)
             c.say(["id": 1, "do": "hello", "version": version])
             let hello = await c.hear()
-            #expect(hello["version"] as? Int == 5 && hello["can"] as? [String] == ["front", "tabs", "spent"])
+            #expect(hello["version"] as? Int == 5 && hello["can"] as? [String] == ["front", "tabs", "spent", "answers"])
             c.say(["id": 2, "do": "task", "goal": "look it up in the background"])
             let t = await c.hear(), id = try #require(t["task"] as? Int)
             #expect(t["background"] as? Bool == true)
@@ -158,6 +158,60 @@ private final class Caller: @unchecked Sendable {
         c.say(["id": 4, "do": "resume", "task": b])
         let n = try #require((await reply()["tasks"] as? [Int])?.first)
         #expect(desk.job(n)?.follows == b)
+        line.close()
+    }
+
+    /// "Which Sam?" "The second one." What was asked goes along as something that was done, and never as the user's words: a page may have written it.
+    @Test func answeringWhatATaskHasAsked() async throws {
+        var got: [Job] = []
+        let p = path(), asks = "Which one do you mean, Sam Baker or Sam Bell?", desk = Desk(file: nil) { j, _ in
+            got.append(j)
+            if j.goal == "stay" { try? await Task.sleep(for: .seconds(60)); return .init(state: .stopped, answer: "") }
+            if j.added == ["the long one"], j.answers == true { return .init(state: .failed, answer: "Not finished.", isCut: true, log: ["step of \(j.id)"]) }
+            if j.added?.first == "the long one" { try? await Task.sleep(for: .milliseconds(100)) }
+            return .init(state: j.added == nil ? .failed : .done, answer: j.added == nil ? asks : "Sent.", page: j.added == nil ? "https://a.example/chats" : nil, log: ["step of \(j.id)"], seen: ["a.example"], read: ["a.example"])
+        }, line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        let c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5])
+        #expect((await c.hear()["can"] as? [String])?.contains("answers") == true)
+        func reply(_ d: [String: Any]) async -> [String: Any] { c.say(d); var r = await c.hear(); while r["event"] != nil { r = await c.hear() }; return r }
+        func over(_ id: Int) async { for _ in 0..<300 where desk.job(id)?.state.over != true { try? await Task.sleep(for: .milliseconds(10)) }; #expect(desk.job(id)?.state.over == true) }
+        let a = try #require(await reply(["id": 2, "do": "task", "goal": "text Sam that I'm running late"])["task"] as? Int)
+        await over(a)
+        // Also "go on": it answers "Shall I go on?".
+        for (n, said) in ["the second one", "go on"].enumerated() {
+            let b = try #require(await reply(["id": 3 + n, "do": "task", "goal": said, "answers": a])["task"] as? Int), j = try #require(desk.job(b))
+            #expect(b != a && j.wish == "text Sam that I'm running late\nLater the user added: \(said)" && j.spoken == true && j.follows == a)
+            #expect(!j.wish.contains("Bell") && !j.title.contains("Bell"), "nothing that was asked is among the user's words")
+            #expect(desk.past(b) == ["step of \(a)", "the last page was https://a.example/chats", Desk.ended(asks)])
+            // What was read before is known, so it isn't told to another site unasked.
+            #expect(desk.before(b).flatMap { $0.read ?? [] } == ["a.example"])
+            await over(b)
+        }
+        // Once more, also when they say it later: with what it was the answer to.
+        let done = try #require(desk.jobs.last), again = try #require(desk.again(done.id))
+        #expect(again.wish == done.wish && desk.past(again.id).last == Desk.ended(asks))
+        // The same when it was cut off after the answer and went on. That is no answer, also when they add something meanwhile.
+        let long = try #require(desk.answer(a, "the long one"))
+        await over(long.id)
+        let further = try #require(desk.further(long.id))
+        #expect(desk.tell(further.id, "and say hello"))
+        #expect(try JSONDecoder().decode(Job.self, from: JSONEncoder().encode(long)).answers == true, "also after a restart")
+        #expect(further.answers == nil && desk.past(further.id) == desk.past(long.id) + ["step of \(long.id)"])
+        await over(further.id)
+        let anew = try #require(desk.again(further.id))
+        #expect(anew.follows == a && desk.past(anew.id).last == Desk.ended(asks) && anew.added == ["the long one", "and say hello"])
+        // One that isn't over, was stopped, isn't theirs or isn't there. Then nothing begins.
+        let agents = desk.add("theirs", from: "Codex", byUser: false).id
+        let stays = try #require(await reply(["id": 5, "do": "task", "goal": "stay"])["task"] as? Int)
+        for id in [stays, agents, 99, -1] as [Any] + ["1"] { #expect(await reply(["id": 6, "do": "task", "goal": "the first one", "answers": id])["error"] != nil, "\(id)") }
+        desk.stop(stays)
+        await over(stays)
+        let count = desk.jobs.count
+        #expect(await reply(["id": 7, "do": "task", "goal": "the first one", "answers": stays])["error"] != nil && desk.jobs.count == count)
+        desk.stopAll()
         line.close()
     }
 
@@ -254,7 +308,7 @@ private final class Caller: @unchecked Sendable {
         var all: [Double] = []
         line.spent = { all.append($0) }
         c.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing"]])
-        #expect((await c.hear()["can"] as? [String]) == ["rest", "spent"])
+        #expect((await c.hear()["can"] as? [String]) == ["rest", "spent", "answers"])
         for (n, d) in [0.0004321, 0, -1, 40, Double.infinity].enumerated() where d.isFinite { c.say(["id": 10 + n, "do": "spent", "dollars": d]) }
         var good = 0
         for _ in 0..<4 { if await c.hear()["ok"] as? Bool == true { good += 1 } }

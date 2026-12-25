@@ -26,7 +26,8 @@ has_tools() { xcode-select -p >/dev/null 2>&1; } # asked first: without them, xc
 has_xcode() { has_tools && xcodebuild -version >/dev/null 2>&1; }
 has_metal() { has_tools && xcrun --sdk macosx metal --version >/dev/null 2>&1; }
 id_of() { plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null || true; }
-has_key() { [[ -z "$IS_TEST" ]] && security find-generic-password -s "$KEY_ITEM" >/dev/null 2>&1; }
+# One that was pasted has the app's own name. $KEY_ITEM is one that was put there by hand, or pasted into an older version.
+has_key() { [[ -z "$IS_TEST" ]] && { security find-generic-password -s "$APP_ID" -a anthropic-api-key >/dev/null 2>&1 || security find-generic-password -s "$KEY_ITEM" >/dev/null 2>&1; }; }
 # What a running copy says: {"result":{"accessibility":true,…}}
 ping() { [[ -S "$DATA/understudy.sock" ]] && printf '{"command":"ping","args":{},"who":""}\n' | nc -w 2 -U "$DATA/understudy.sock" 2>/dev/null | head -1; }
 

@@ -30,7 +30,7 @@ package enum Named: Equatable, Sendable {
     /// anything. So no page and no agent can have a say in what a name means.
     package static func find(_ goal: String, before: [Job] = [], app: (String) -> String? = { $0 == "finder" ? $0 : Rules.find($0) }) -> Named? {
         guard let (name, kind, isMine, isBare) = wish(goal) else { return nil }
-        if kind != .app, let u = address(name) { return .page(u) }
+        if kind != .app, let u = address(name) ?? local(name, as: goal) { return .page(u) }
         // A name, and nothing that could be a wish for more or be about what is there already.
         guard name.range(of: #"^[\p{L}\p{N}&+'.-]+( [\p{L}\p{N}&+'.-]+){0,3}$"#, options: .regularExpression) != nil else { return nil }
         let key = plain(name), site = kind == .app ? nil : (sites[key] ?? Meant.place(of: key)).flatMap { Session.shown("https://" + $0) }
@@ -58,6 +58,17 @@ package enum Named: Equatable, Sendable {
         // An address with a path can have capital letters that count, and those are gone here.
         return m[3].count > 1 ? nil : Session.shown("https://" + m[1])
     }
+    /// "Open localhost 3000": a page that they are building on this Mac themselves. Only their own words lead there, never a page or a model, because opening an address like
+    /// that can make something happen. It is only put before them: nothing without encryption is ever read.
+    private static func local(_ name: String, as said: String) -> URL? {
+        guard let m = Words.matches(#"^(?:(https?)://)?(localhost|127\.0\.0\.1)(?:(?::| port | )(\d{2,5}))?(/\S*)?$"#, name).first, m[3].isEmpty || (Int(m[3]) ?? 0) <= 65535 else { return nil }
+        // Capital letters in the path count, and the name has lost them.
+        guard let path = m[4].isEmpty ? "" : said.range(of: m[4], options: .caseInsensitive).map({ String(said[$0]) }) else { return nil }
+        return URL(string: (m[1].isEmpty ? "http" : m[1]) + "://" + m[2] + (m[3].isEmpty ? "" : ":" + m[3]) + path).flatMap { isLocal($0) ? $0 : nil }
+    }
+    package static func isLocal(_ u: URL) -> Bool { ["http", "https"].contains(u.scheme) && ["localhost", "127.0.0.1"].contains(u.host()) && u.user() == nil && u.password() == nil }
+    /// The page that a task of theirs has ended with, for "open it".
+    package static func page(of j: Job) -> URL? { j.page.flatMap { s in Session.shown(s) ?? (j.byUser ? URL(string: s).flatMap { isLocal($0) ? $0 : nil } : nil) } }
     /// Apps whose names are everyday words: "open my mail" can be Gmail, and "open the news" a paper. The first time the model decides.
     private static let everyday: Set<String> = ["mail", "email", "calendar", "maps", "map", "music", "news", "weather", "home", "contacts", "tv", "books", "stocks", "clock", "phone", "games", "store", "player", "browser", "preview", "tips", "code", "passwords", "journal"]
     /// Sites that everybody means by their name, each with the address the model gives for it.

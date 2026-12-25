@@ -419,6 +419,21 @@ import WebKit
         }
         #expect(safari.pages.count == 1)
     }
+    /// "Look up otters, then switch to my github tab and bookmark it": it is the tab they switched to, until the task opens a page of its own again.
+    @Test func afterSwitchingItIsThatTab() async throws {
+        let safari = safari()
+        safari.add(u("https://mine.example/start"))
+        let s = session(front(safari), "look up the news, then switch to my mine tab and bookmark it")
+        #expect(try await !s.open("https://paper.example/news").failed && s.tabForCommands != nil)
+        s.touchedFront("the user's open tab")
+        #expect(s.tabForCommands != nil, "closing another tab changes nothing")
+        s.touchedFront("the tab you switched to", isTheirTab: true)
+        #expect(s.tabForCommands == nil && s.tab != nil)
+        for what in ["the user's open tab", "what you opened in Safari", "Notes"] { s.touchedFront(what); #expect(s.tabForCommands == nil, "they are still in that tab: \(what)") }
+        #expect(try await !s.open("https://paper.example/recipe").failed && s.tabForCommands != nil)
+        s.touchedFront("the user's open tab")
+        #expect(s.tabForCommands != nil, "it is this task's own page again")
+    }
     /// A tab comes in between just as it takes up another one: it never goes on in the tab that has moved to that place.
     @Test func aTabThatMovedIsNotTheOneTheyMean() async throws {
         let safari = safari()
@@ -806,6 +821,12 @@ import WebKit
         for s in ["what is running in the background", "how is the task in the background going", "is that still working in the background"] { #expect(Words.background(s) == nil, "\(s)") }
         for s in ["Find me a flight in the background", "in the background, look up the weather", "keep it running in the background", "leave that working in the background", "look up this word, don't open a new tab", "find me a flight, don't open a new tab", "don't open any page", "why is my order late but not open the page", "why is my order late but not take me there", "why is my order late but not to open the page", "why is it late and if you don't know don't open it", "why is the train late but not show me the page", "why did it get so cold and not pull up a site", "what does it cost but let me open it myself", "what does it cost and it shouldn't open on my screen", "what does it cost and you should not open the page", "what does it cost and you should never open the page", "what does it cost but I'd like you not to open it", "what does it cost but try not to open it", "what does it cost and it's better not to open it", "what does it cost but not open it", "what does it cost but if possible not open the page", "what is the price and when you find it never open the page", "what does it cost and is it possible not to open the page", "what is the score right now but not bring up the page", "why is it down but you should not open it", "why does it cost so much and don't open the page"] { #expect(Words.background(s) == true, "\(s)") }
     }
+    /// What they are building on this Mac comes to the front like any page, and no script runs there.
+    @Test func theirOwnServerIsOnlyShown() async throws {
+        let b = safari(), f = front(b)
+        #expect(try await f.show(u("http://localhost:3000")).isThere)
+        #expect(b.pages.last?.address.hasPrefix("http://localhost:3000") == true && !b.log.contains("run"), "\(b.log)")
+    }
     @Test func soundOnlyAsItReallyIs() async throws {
         var on: Set<pid_t> = [5], pressed = 0
         func run(_ m: Media, _ does: @escaping () -> Void) async throws -> String { try await Media.run(m, sounding: { on }, press: { pressed += 1; does() }, within: 0.4) }
@@ -1040,13 +1061,13 @@ import WebKit
 @Suite struct MeantTests {
     private func u(_ s: String) -> URL { URL(string: s)! }
     @Test func sitesTheyName() {
-        for (s, w) in [("youtube.com", "open up Sam's newest video on YouTube"), ("github.com", "look at my GitHub"), ("netflix.com", "play something on netflix"), ("mine.example", "go to mine.example"), ("example.org", "open example dot org"), ("bestbuy.com", "how much is it at Best Buy?")] { #expect(Meant.names(s, in: w), "\(s) in \(w)") }
+        for (s, w) in [("youtube.com", "open up Sam's newest video on YouTube"), ("github.com", "look at my GitHub"), ("ebay.com", "check my orders on ebay"), ("netflix.com", "play something on netflix"), ("mine.example", "go to mine.example"), ("example.org", "open example dot org"), ("bestbuy.com", "how much is it at Best Buy?")] { #expect(Meant.names(s, in: w), "\(s) in \(w)") }
         // Anybody can have a site that is called like something people say.
         for (s, w) in [("weather.com", "how is the weather"), ("recipes.com", "find me some recipes"), ("evil.example", "open evil"), ("mail.com", "read my mail"), ("netflix.evil.example", "open netflix"), ("notgithub.com", "open github"), ("github.io", "open github"), ("youtube.com", "find a video, but not on youtube"), ("mine.example", "open mine.example.org")] { #expect(!Meant.names(s, in: w), "\(s) in \(w)") }
     }
     /// "names" in settings.json. A name counts only for its own site, and takes nothing away from the well-known ones.
     @Test func namesOfTheirOwn() throws {
-        let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"voice": true, "names": {"my.example.edu": ["SchoolWeb", "weather", "my mail", "YouTube", "ab"]}}"#.utf8))
+        let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"voice": true, "names": {"my.example.edu": ["SchoolWeb", "weather", "my mail", "YouTube", "ab", "homedepot", "Home-Depot", "NY Times"]}}"#.utf8))
         #expect(s.voice && s.names.count == 1)
         #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(s)) == s, "saving another setting keeps them")
         #expect(try JSONDecoder().decode(Settings.self, from: Data(#"{"voice": true, "names": ["schoolweb"]}"#.utf8)).voice, "a mistake there costs only the names")
@@ -1055,7 +1076,7 @@ import WebKit
         defer { Meant.add([:]) }
         #expect(Meant.names("example.edu", in: "check the timetable on schoolweb") && Meant.names("example.edu", in: "enter it at schoolweb", closely: true))
         #expect(!Meant.names("example.edu", in: "check the timetable, but don't look at schoolweb"))
-        for w in ["how is the weather", "look in my mail", "open youtube", "go to ab"] { #expect(!Meant.names("example.edu", in: w), "\(w)") }
+        for w in ["how is the weather", "look in my mail", "open youtube", "go to ab", "open homedepot", "look on home-depot", "open the ny times"] { #expect(!Meant.names("example.edu", in: w), "\(w)") }
         for other in ["example.com", "schoolweb.example", "notexample.edu"] { #expect(!Meant.names(other, in: "check the timetable on schoolweb"), "\(other)") }
         #expect(Meant.names("youtube.com", in: "open youtube"))
         // "Open schoolweb" needs no model then, and goes to the very address.

@@ -64,6 +64,13 @@ public struct SpokenText {
     }
 
     /// Lowercase words without punctuation: "Mm-hm, okay." -> ["mmhm", "okay"].
+    /// Two sentences in a row. The first one may have come without its full stop.
+    public static func followed(_ first: String, _ more: String) -> String { first + (first.last.map { ".!?".contains($0) } == true ? " " : ". ") + more.prefix(1).uppercased() + more.dropFirst() }
+    /// Whether these very words are in it, one after the other.
+    public static func contains(_ all: String, _ part: String) -> Bool {
+        let a = words(all), p = words(part); guard !p.isEmpty, a.count >= p.count else { return false }
+        return (0...(a.count - p.count)).contains { Array(a[$0..<($0 + p.count)]) == p }
+    }
     public static func words(_ text: String) -> [String] {
         text.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "-", with: "")
             .split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)

@@ -5,6 +5,8 @@ import AppKit
 struct Out {
     /// Results on show, two at most. None waits behind them, so none moves up when they go, and one that has gone never comes back by itself. It stays in the window.
     private(set) var results: [Int] = []
+    /// Stands among them for the one card about what was still going when the app closed. No task has this number.
+    static let cutOff = 0
     /// What was there when the user folded it. As soon as something else is there too, all of it is to be seen again.
     private var folded: Set<String>?
     private var there: Set<String> = [], came = Date.distantPast

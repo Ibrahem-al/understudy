@@ -408,7 +408,7 @@ package final class VoiceLine {
             (l.rests, l.types, l.isKnown) = (its.contains("rest"), its.contains("typing"), true)
             let all = can + (l.rests ? ["rest"] : [])
             var r: [String: Any] = ["version": !all.isEmpty ? 5 : l.helper == nil ? 3 : 4, "name": Home.name, "tasks": mine.filter { !$0.state.over || tasks.contains($0.id) }.map(describe)]
-            r["can"] = all + ["spent"]
+            r["can"] = all + ["spent", "answers"]
             // Names it may hear again: the user's own words of the last tasks, and nothing that an agent, a page or an answer has said.
             if l.version >= 5 { r["recent"] = mine.suffix(10).reversed().map { j in String(([j.goal] + (j.added ?? [])).joined(separator: ". ").prefix(300)) } }
             // It was started for this, or was just coming back.
@@ -438,7 +438,13 @@ package final class VoiceLine {
             let g = try words("goal"), after = (d["after"] as? NSNumber)?.intValue, with = (d["with"] as? NSNumber)?.intValue
             guard mine.filter({ !$0.state.over }).count < Self.most else { throw Failure("\(Self.most) tasks are in line already") }
             guard d["after"] == nil || mine.contains(where: { $0.id == after }) else { throw Failure("there is no such task to wait for") }
-            let j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: with.flatMap { w in mine.contains { $0.id == w } ? w : nil }, later: d["later"] as? Bool ?? false, background: d["background"] as? Bool)
+            let same = with.flatMap { w in mine.contains { $0.id == w } ? w : nil }, later = d["later"] as? Bool ?? false, background = d["background"] as? Bool
+            let j: Job
+            if d["answers"] != nil {
+                // Alone, "the second one" means nothing. So it isn't made a task of its own.
+                guard let a = (d["answers"] as? NSNumber).flatMap({ desk.answer($0.intValue, g, spoken: true, after: after, with: same, later: later, background: background) }) else { throw Failure("there is no such task to answer. Send the whole wish instead") }
+                j = a
+            } else { j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: same, later: later, background: background) }
             tasks.append(j.id)
             starts = starts.filter { s in desk.job(s.key)?.state.over == false }
             starts[j.id] = Start(search: d["search"] as? String, page: d["start_url"] as? String)
@@ -453,7 +459,7 @@ package final class VoiceLine {
             return ["ok": true]
         case "open":
             guard let j = try meant().first, id != nil else { throw Failure("task is missing") }
-            guard j.state.over, j.page.flatMap(Session.shown) != nil else { throw Failure(j.state.over ? "that task has no page to open" : "that task isn't over yet; use tell") }
+            guard j.state.over, Named.page(of: j) != nil else { throw Failure(j.state.over ? "that task has no page to open" : "that task isn't over yet; use tell") }
             guard desk.turn == nil else { throw Failure("an agent is using the screen right now. The page waits behind the button on the pill") }
             show(j.id)
             return ["ok": true]

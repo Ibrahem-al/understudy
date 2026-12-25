@@ -26,6 +26,16 @@ private struct Room {
         r.quiet(0.4); #expect(r.said == ["What is the capital of Canada?"])
     }
 
+    /// Whoever talks on and on without a gap is read in between, and when the time is up, that is what they said.
+    @Test func neverPausing() {
+        var r = Room(); r.talk(65, "So this is a very long story"); #expect(r.log.count { $0 == .check } == 3); #expect(r.said.isEmpty); #expect(r.turns.userIsSpeaking)
+        #expect(r.turns.cut("So this is a very long story and it goes on") == [.commit("So this is a very long story and it goes on")])
+        #expect(!r.turns.userIsTalking); #expect(r.turns.cut("and on") == [])
+        var q = Room(); q.talk(1, ""); #expect(q.turns.cut("") == []); #expect(q.turns.userIsTalking)
+        // Nobody is read for nothing.
+        var s = Room(); s.talk(15, "Look up the weather in Oslo"); #expect(!s.has(.check))
+    }
+
     /// Keys next to the microphone: nothing that is waiting to be said may wait for them.
     @Test func typingIsNobodySpeaking() {
         var r = Room(); r.talk(1, "Show me the page."); r.quiet(1); let spoken = r.turns.lastSyllable
@@ -174,6 +184,12 @@ private struct Room {
         for s in ["Stop.", "Yeah but why", "What?", "No.", "Okay, tell me about Rome", "Wait"] { #expect(!Backchannel.matches(s), "\(s)") }
     }
 
+    @Test func theirOwnWords() {
+        #expect(SpokenText.contains("The second one, and open YouTube.", "the second one")); #expect(SpokenText.contains("Sam Bell.", "Sam Bell")); #expect(!SpokenText.contains("The second one, and open YouTube.", "Sam Bell"))
+        #expect(!SpokenText.contains("The second one.", "")); #expect(!SpokenText.contains("Six.", "six people")); #expect(!SpokenText.contains("the one from work", "the work"))
+        #expect(SpokenText.followed("Text Sam hello", "the second one") == "Text Sam hello. The second one"); #expect(SpokenText.followed("Text Sam hello.", "Sam Bell.") == "Text Sam hello. Sam Bell.")
+    }
+
     @Test func echo() {
         let spoken = "The sky looks blue because air scatters blue light more than red light."
         #expect(Echo.matches("air scatters blue light", spoken: spoken)); #expect(Echo.matches("because air scatter blue light more", spoken: spoken))
@@ -187,6 +203,18 @@ private struct Room {
         let which = "There are two people called Sam: Sam Baker and Sam Bell. Which one should I write to?"
         for t in ["should I write", "Which one", "one should I"] { #expect(Echo.isOwn(t, spoken: which, asking: true), "\(t)") }
         for t in ["Sam Bell", "Sam Baker", "Sam Bell.", "the second one", "should you", "Bell"] { #expect(!Echo.isOwn(t, spoken: which, asking: true), "\(t)") }
+        // A word that also asks doesn't make an echo of one of the things they can choose.
+        for (asks, choices) in [("Should I empty the recycling bin or the trash can?", ["The trash can.", "trash can", "the recycling bin"]), ("Is it on the to do list or the shopping list?", ["The to do list.", "to do"]),
+                                ("Is the book about World War I or World War II?", ["World War I."]), ("Do you mean The Who or Doctor Who?", ["The Who.", "Doctor Who."]), ("Did you mean “What You Know” or “Do I Care”?", ["What you know.", "Do I care."]),
+                                ("Which one, the new one or the one you saved?", ["one you saved"]), ("Can I put it next to the tin can, or on the shelf?", ["the tin can"]),
+                                ("Which Sam, the one from work or the neighbour?", ["The one from work.", "The one from work, please.", "the neighbour", "Yes, the one from work", "from work"]), ("There are two: the early train at nine, and a late one. Which one should I book?", ["the early train at nine", "a late one"])] {
+            for t in choices { #expect(!Echo.isOwn(t, spoken: asks, asking: true), "\(t)") }
+        }
+        for (asks, own) in [("Should I empty the recycling bin or the trash can?", ["Should I", "should I empty", "I empty"]), ("Which one can I delete?", ["can I delete", "which one can", "one can I"]), ("Do you mean The Who or Doctor Who?", ["do you", "do you mean", "you mean the", "mean the"]),
+                            ("What should I do next?", ["What should", "I do next", "do next"]), ("Can you say which day you want?", ["can you", "which day", "day you want", "you want"]), ("Did you mean “What You Know” or “Do I Care”?", ["did you mean", "you mean"]), ("How many do you need?", ["how many", "many do you"]),
+                            ("Which Sam, the one from work or the neighbour?", ["the one from work or", "from work or the", "which Sam", "work or the neighbour"]), ("The harbour hotel has a room, the other one is full. Shall I book it?", ["the harbour hotel has a", "the other one is full", "shall I book it"])] {
+            for t in own { #expect(Echo.isOwn(t, spoken: asks, asking: true), "\(t)") }
+        }
     }
 
     @Test func stopWords() { #expect(StopWord.matches("Stop.")); #expect(StopWord.matches("Hold on")); #expect(!StopWord.matches("Stop, what is 2+2?")) }

@@ -45,6 +45,8 @@ struct Errands: Equatable, Sendable {
     var busy: [Understudy.Job] { open.filter { $0.later != true } }
     /// The task that ended with a question they haven't answered yet. They may ask something about it first.
     var openQuestion: Result? { results.last { $0.told && $0.asks && !$0.settled && $0.since < 3 } }
+    /// The one whose question Understudy itself takes the answer to. One that was stopped doesn't go on.
+    var answerable: Int? { can.contains(.answers) ? openQuestion.flatMap { ["done", "failed"].contains($0.state) ? $0.task : nil } : nil }
     /// It was the last thing they heard.
     var justAsked: Bool { openQuestion.map { $0.since < 1 } ?? false }
 }
@@ -73,6 +75,8 @@ actor Brain {
         /// `later`: they put it off themselves. Everything else starts at once.
         /// `file`: one of theirs that it is about. It has to be found first, and if it isn't clear which one it is, they have to say so.
         case start(String, name: String, after: Int? = nil, previous: Bool = false, later: Bool = false, file: Files.Wish? = nil, background: Bool = false)
+        /// What they say to the question this task ended with, word for word. `whole`: all they want, in case it can't go on with that task any more.
+        case answer(Int, String, whole: String, later: Bool = false, background: Bool = false)
         /// That is the file, the first or the second one it named.
         case confirm(Int, more: String)
         case change(Int, String), pause(Int?), resume(Int?), first(Int), stop(Int?), status
@@ -159,6 +163,9 @@ actor Brain {
     ].merging(e.front ? ["background": ("boolean", "True only if they said for this very task “in the background” or that they don't want to see it.")] : [:]) { a, _ in a }, optional: ["after", "later", "folder", "kind", "background"]) }
     private static let changeTask = Haiku.Tool("change_task", "Changes a task that is running, waiting or on hold, or adds to it: \"actually, make it Tuesday\", \"only the cheap ones\", \"and check the return trip too\", \"do that in the background\", \"open it when you're done\", and also what only completes it, said right after it was handed over: \"to Berlin, on Friday\". Use this and not a new task when they mean the same thing.",
         ["task": which, "change": ("string", "What they want different: copy their own words, changed only so that the sentence makes sense on its own. Keep every name whole, including any letter or number after a name. Add nothing they didn't say.")])
+    /// What is sent is never what the model writes: it is their own words, taken from what was heard.
+    private static let answerQuestion = Haiku.Tool("answer_question", "Passes on the person's answer to the question that their last task ended with: “the second one”, “Sam B”, “yes, that one”, “the cheaper one, please”. What they said is passed on word for word by itself, and the task goes on with it. Not when they want something else instead, ask something themselves, or don't want it any more.",
+        ["part": ("string", "Only if they also asked for something else in the same breath, which you do with its own tool: the part of what they said that is the answer, copied letter for letter.")], optional: ["part"])
     private static let pauseTask = Haiku.Tool("pause_task", "Puts a task on hold.", ["task": whichOrAll], optional: ["task"])
     private static let resumeTask = Haiku.Tool("resume_task", "Goes on with a task that is on hold, or starts one that is kept for later, when they say so: \"go ahead\", \"do that now\".", ["task": whichOrAll], optional: ["task"])
     private static let moveTask = Haiku.Tool("do_first", "Does a waiting task now, before all others.", ["task": which])
@@ -173,7 +180,7 @@ actor Brain {
     private static let notThere = "NOT THERE", quiet = "QUIET"
     private static func tools(_ e: Errands) -> [Haiku.Tool] {
         // All of them for an older Understudy too: without the tool the model would just say that it had done it. `Conversation.notYet` says no.
-        [handsOver(e), endCall] + (e.missing == nil ? [] : [openSettings]) + (e.open.isEmpty ? [] : [changeTask, stopTask, taskStatus])
+        [handsOver(e), endCall] + (e.answerable == nil ? [] : [answerQuestion]) + (e.missing == nil ? [] : [openSettings]) + (e.open.isEmpty ? [] : [changeTask, stopTask, taskStatus])
             + (e.open.contains { $0.state != .paused } ? [pauseTask] : []) + (e.open.contains { $0.state == .paused } ? [resumeTask] : []) + (e.open.contains { $0.state == .waiting } ? [moveTask] : [])
             + (e.results.isEmpty ? [] : [readResults]) + (e.opens && e.results.contains { $0.state == "done" } ? [openPage] : [])
     }
@@ -193,7 +200,7 @@ actor Brain {
         let now = (e.missing.map { "A task waits because the switch “\($0)” is off\(Understudy.isInSafari($0) ? " in Safari's settings. Only they can turn it on; open_settings brings Safari to the front" : " in System Settings. Only they can turn it on; open_settings brings up that page"). It goes on by itself once it's on. " } ?? "")
             + (e.open.isEmpty ? "No task is running now, so there is nothing to stop, pause or change. If they want something else about a finished task, that's a new one. If they want to stop, just say it's over already." : "Their tasks now: " + e.open.map(line).joined(separator: "; ") + (e.front ? ". One that “stays in the background” opens nothing, and its answer isn't read out: you'll only say that it's done, and it waits on the screen until they want to see it." : ". Tasks run out of sight, so nothing shows on the person's screen meanwhile. If they wanted to go to, open, see, watch or play something, or to have it found for them, it opens on their screen by itself as soon as it's ready. "
                 + "If they only had a question, nothing opens: you'll read out the answer. One that “stays in the background” opens nothing either, and its answer isn't read out: you'll only say that it's done, and it waits on the screen until they want to see it. If they ask whether it's in the background or in front, or what they'll see, tell them both: that it's out of sight for now, and what happens at the end."))
-            + (e.results.isEmpty ? "" : " Over: " + e.results.map { (e.opens ? "\($0.task): " : "") + "“\($0.goal.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(300))” (\(["done", "failed", "stopped"].contains($0.state) ? $0.state : "over"), \($0.told ? "and you've told them the result\($0.asks ? ", which ended with a question" : "")" : "but you haven't told them the result yet"))" }.joined(separator: "; ") + ". Use read_results for a question about what they found or how they went, and nothing else." + (e.opens ? " If they want to see one of them, use open_page." : "") + (e.openQuestion.map { KeepListening.openQuestionNote(goal: $0.goal) } ?? ""))
+            + (e.results.isEmpty ? "" : " Over: " + e.results.map { (e.opens ? "\($0.task): " : "") + "“\($0.goal.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(300))” (\(["done", "failed", "stopped"].contains($0.state) ? $0.state : "over"), \($0.told ? "and you've told them the result\($0.asks ? ", which ended with a question" : "")" : "but you haven't told them the result yet"))" }.joined(separator: "; ") + ". Use read_results for a question about what they found or how they went, and nothing else." + (e.opens ? " If they want to see one of them, use open_page." : "") + (e.openQuestion.map { KeepListening.openQuestionNote(goal: $0.goal, answers: e.answerable == $0.task) } ?? ""))
         return (fixed, now)
     }
 
@@ -379,6 +386,13 @@ actor Brain {
         if t.isEmpty || t.count > 2000 { throw Haiku.Failure.empty }
         return t
     }
+    /// The very words of the one who spoke last, without a label. Nil: several people did, or it's too long to be passed on.
+    private static func own(_ said: String) -> String? {
+        let label = #/^(Person \d+|Someone): /#, lines = said.split(whereSeparator: \.isNewline)
+        guard Set(lines.map { $0.firstMatch(of: label).map { String($0.output.0) } ?? "" }).count == 1 else { return nil }
+        let t = lines.map { $0.replacing(label, with: "") }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty || t.count > 2000 ? nil : t
+    }
     private static func name(_ d: [String: Any]) -> String { String((d["name"] as? String ?? "").prefix(60)) }
     private static func file(_ d: [String: Any]) -> Files.Wish? {
         func short(_ f: String) -> String { String((d[f] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }
@@ -487,6 +501,14 @@ actor Brain {
                 let later = (marked || uses.count { $0.0 == Self.useMac.name } == 1) && Understudy.putsOff(said, marked: marked)
                 emit(.order(.start(try text("goal"), name: Self.name(d), after: after.flatMap { theirs.contains($0) ? $0 : nil }, previous: n > 0 && (after == 0 || inOrder && after.map(theirs.contains) != true), later: later && after.map { theirs.contains($0) || $0 == 0 && n > 0 } != true && !(inOrder && n > 0), file: Self.file(d),
                     background: errands?.front == true && Understudy.outOfSight(user.components(separatedBy: Self.toYou).last!, marked: d["background"] as? Bool == true, alone: uses.count { $0.0 == Self.useMac.name } == 1))))
+            case Self.answerQuestion.name:
+                guard let t = errands?.answerable, let first = errands?.openQuestion?.goal, !uses[..<n].contains(where: { $0.0 == tool }) else { continue }
+                // With something else in the same breath, their words are more than the answer. A part of them counts only if they said it just like that.
+                let alone = uses.count == 1, all = Self.own(latest), part = (d["part"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let words = alone ? all : all.flatMap({ SpokenText.contains($0, part) ? part : nil }) else { emit(.text(alone ? "Please say that once more, in a few words." : "Please tell me your answer to my question once more.")); continue }
+                // They don't want any of it, and nothing goes on after a no. "Okay" has been said by then.
+                if KeepListening.isOnlyANo(words) { emit(.text("I'll leave it.")); continue }
+                emit(.order(.answer(t, words, whole: SpokenText.followed(first, words), later: alone && Understudy.putsOff(latest, marked: false), background: errands?.front == true && Understudy.outOfSight(latest, marked: false, alone: alone))))
             case Self.changeTask.name: let change = try text("change"); with { .change($0, change) }
             case Self.stopTask.name: withOrAll { .stop($0) }
             case Self.pauseTask.name: withOrAll { .pause($0) }

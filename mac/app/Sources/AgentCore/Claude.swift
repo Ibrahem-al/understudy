@@ -31,13 +31,17 @@ package actor Purse {
         let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
-    package func limit(month: Double, day: Double) { (self.month, self.day) = (month, day) }
     package var thisMonth: Double { book[String(Self.today().prefix(7))] ?? 0 }
+    package var today: Double { book[Self.today()] ?? 0 }
+    /// The user has set other limits. They count from the next request on.
+    package func limit(month: Double, day: Double) { (self.month, self.day) = (month, day) }
+    package static func dollars(_ d: Double) -> String { String(format: d == d.rounded() ? "$%.0f" : "$%.2f", d) }
 
     package func check() throws {
         if spent >= total { throw Failure("spending limit of $\(total) reached") }
-        if thisMonth >= month { throw Failure(String(format: "this month's spending limit of $%.0f is reached", month)) }
-        if (book[Self.today()] ?? 0) >= day { throw Failure(String(format: "today's spending limit of $%.0f is reached", day)) }
+        // Said to the user as it is.
+        if thisMonth >= month { throw Failure("you’ve set it to spend at most \(Self.dollars(month)) a month, and that’s used up. You can change that in Settings, under “What it costs”") }
+        if today >= day { throw Failure("you’ve set it to spend at most \(Self.dollars(day)) a day, and that’s used up. You can change that in Settings, under “What it costs”") }
     }
     package func add(_ d: Double) {
         spent += d

@@ -109,6 +109,8 @@ package final class Session {
     private var hasSeen: Set<String> { get { known.seen } set { known.seen = newValue } }
     /// Where something was entered, by window. From then on it isn't for the model to say that a button there sends nothing.
     private var entered: [Int: String] = [:], isSending = false
+    /// The same for a message, or where it can't be told what the field is for, once it really was entered. `writes`: where the step at hand does that.
+    private var wrote: [Int: String] = [:], writes: String?
     /// The addresses that pages in front of the user lead to. A page can't know what was read somewhere else, so there is nothing of it in them.
     private var leadsTo: Set<String> = []
     /// How often `login` has really asked the user, and not only looked up an answer from before.
@@ -724,7 +726,11 @@ package final class Session {
     private var typed: [Int: Int] = [:]
     /// Another model takes over, and has got none of it.
     func forgetAside() { aside = []; readInFront = [] }
-    func touchedFront(_ what: String) { (frontState, isSwitchedAway, didTouch) = (.other(what), true, true) }
+    /// `isTheirTab`: another tab of theirs was brought to the front because they asked for it. They stay in it until this task shows a page of its own again.
+    func touchedFront(_ what: String, isTheirTab: Bool = false) { (frontState, isSwitchedAway, didTouch, isInTheirTab) = (.other(what), true, true, isTheirTab || isSwitchedAway && isInTheirTab) }
+    private var isInTheirTab = false
+    /// The tab that a command of Safari's menus is for: nil for the one in front, once they had it brought there after this task's own page.
+    var tabForCommands: SafariSurface? { isSwitchedAway && isInTheirTab ? nil : tab }
     func markRefused() { refused = true }
     /// For tests.
     package var reader: ([URL], String) async -> [Reader.Page] = { await Reader(isAllowed: Reader.mayRead).best(of: $0, about: $1) }
@@ -1171,7 +1177,8 @@ package final class Session {
                     // Judged anew when it is its turn, because the app may show something else by then.
                     do { wrong = try await w.act(a) } catch is NeedsHands where !isReal { (isReal, yes) = (true, y); continue } catch let e as Failure { wrong = "\(e)" }
                     if isEntry, wrong == nil { typed[n] = entryLoads }
-                    if isSending, wrong == nil { entered[n] = nil }
+                    if let writes, wrong == nil { wrote[n] = writes }
+                    if isSending, wrong == nil { (entered[n], wrote[n]) = (nil, nil) }
                 }
             }
             if let theirs { front?.handsDone(theirs) }
@@ -1219,7 +1226,7 @@ package final class Session {
 
     /// Why an action must not be done now, or nil.
     private func stop(_ a: Action, _ n: Int, _ w: Surface) async throws -> String? {
-        (covered, fillsIn, isOther, isSending, isEntry) = (nil, false, false, false, false)
+        (covered, fillsIn, isOther, isSending, isEntry, writes) = (nil, false, false, false, false, nil)
         guard ["click", "double_click", "right_click", "drag", "set", "type", "key", "menu"].contains(a.kind) else { return nil }
         let c = try await w.about(a)
         isEntry = ["set", "type"].contains(a.kind)
@@ -1234,7 +1241,7 @@ package final class Session {
         let on = w.isTheirApp ? try await w.under(a) : nil
         if let on { verdict = Rules.stricter(verdict, on.isDrop ? Rules.drop(on: on.text) : Rules.start(on.text)) }
         if case .unsure(.send) = verdict, entered[n] == place { verdict = .ask(.send) }
-        if Rules.enters(a, c) { entered[n] = place }
+        if Rules.enters(a, c) { entered[n] = place; if c?.message != false { writes = place } }
         let loads = await w.loads
         if let y = yes, y.window == n, y.place == place { fillsIn = ["set", "type"].contains(a.kind) && y.isFollowUp(a, c) }
         func allowed(_ k: Rules.Kind) async throws -> Bool {
@@ -1337,6 +1344,19 @@ package final class Session {
         return try? await Commands.first(t, within: 1.5) ?? nil
     }
 
+    private var isToldToType = false
+    /// The field for a message, when it can be read, is empty and may not stay that, and no other one has a text in it.
+    private func unwritten(_ lines: [String], _ w: Surface) async throws -> Int? {
+        var empty: Int?
+        for (l, m) in lines.flatMap({ l in Words.matches(#"\[(\d+) (?:field|textbox)(?: "(.*?)")? = "([\s\x{200B}]*"(?=[\] ]))?"#, l).map { (l, $0) } }).prefix(12) {
+            guard let i = Int(m[1]), !m[2].lowercased().contains("search"), let c = try await w.about(Action(["do": "click", "id": i])), c.message else { continue }
+            if m[3].isEmpty { return nil }
+            // What it is called can be cut off in the line, and can stand beside the field.
+            if Words.matches(#"\b(optional|opcional|optionnel|facultati|facoltativ|fakultativ|freiwillig|optioneel)"#, l + " " + c.name).isEmpty { empty = empty ?? i }
+        }
+        return empty
+    }
+
     /// `id` is the control that will be pressed after a yes. `action` is for a step that is something else, such as a shortcut.
     package func askUser(_ question: String, id: Int?, action: Action? = nil, window: Int? = nil) async throws -> Result {
         guard windows[window ?? current] is SafariSurface else { return try await patient { try await self.question(question, id, action, window) } }
@@ -1393,6 +1413,14 @@ package final class Session {
         front?.arrived()
         let hand = front?.touches ?? 0, turn = front?.returns ?? 0, shows = now ?? []
         if now == nil || turn != returns[n] ?? 0 || isTheirs && (hand != touches[n] ?? 0 || fresh.contains(n)) && shows != seen[n]?.lines { return Result(text: "Not asked: something else may be open or selected here since you last looked. Look, and ask about what is there now.", failed: true) }
+        // They read the text they agree to, and are asked once: typed after the yes, it would use that up. Told only once, or a field that stays empty would hold it up for ever,
+        // and not after typing, because a field that doesn't tell what is in it looks empty too, and would get the text twice.
+        if kind == .send, !["set", "type"].contains(press.kind), !isToldToType, wrote[n] != place, let i = try await unwritten(isTheirs ? shows : seen[n]?.lines ?? [], w) {
+            isToldToType = true
+            log.append("not asked yet: the message is still empty")
+            return Result(text: "Not asked yet: the message field [\(i)] is still empty. Type the text there first, and then ask once, with exactly that text in the question. If nothing belongs in that field for this step, leave it empty and ask again.", failed: true)
+        }
+        isToldToType = false
         asked.append(q)
         log.append("ask_user \"\(q.prefix(120))\"")
         let start = Awake.now
