@@ -171,6 +171,15 @@ public sealed class ReadingTests : Checks
         var (rSearch, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", searchField, findBtn), Part("generic", deleteFooter))));
         var searchControl = rSearch.About(new("key", "return", rSearch.IdOf(searchField)), "", null);
         Expect(searchControl?.Submits == "Find" && Rules.Judge(new("key", "return", 1), searchControl) == Verdict.Fine, $"{searchControl}");
+        // In a dialog whose form has no real button of its own, a search-like field ("Find item to remove") still sees "Delete" further down in the footer.
+        foreach (var asideBtns in new string[][] { [], ["Cancel"] })
+        {
+            var findToDelete = new Node { Key = $"k{++count}", Type = Node.Edit, Name = "Find item to remove", Can = Can.Write, Rect = new(10, 40, 160, 18) };
+            var delFooter = new Node { Key = $"k{++count}", Type = Node.Button, Name = "Delete", Can = Can.Press, Rect = new(10, 160, 80, 18) };
+            var (rFindDel, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", [findToDelete, .. asideBtns.Select(btn)]), Part("generic", delFooter))));
+            var cFindDel = rFindDel.About(new("key", "return", rFindDel.IdOf(findToDelete)), "", null);
+            Expect(cFindDel?.Submits == "Delete" && Rules.Judge(new("key", "return", 1), cFindDel) == Verdict.Ask(Kind.Delete), $"{asideBtns.Length}: {cFindDel}");
+        }
         var otherField = edit("Headline");
         var (rOther, _) = Read(Doc(new Node { Key = $"k{++count}", Type = Node.Group, Aria = "dialog", IsDialog = true, Rect = new(0, 0, 800, 600) }.Add(Part("form", otherField, btn("Add a photo")), Part("form", btn("Delete")), Part("generic", btn("Close")))));
         var otherControl = rOther.About(new("key", "return", rOther.IdOf(otherField)), "", null);

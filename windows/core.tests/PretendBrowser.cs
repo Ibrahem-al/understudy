@@ -137,7 +137,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
                     case "a": into.Add(made(Node.Link, Can.Press, url: new Uri(new Uri(p.Address), at("href")!).AbsoluteUri)); return;
                     // One with "on" stays down once it is pressed.
                     case "button": into.Add(at("on") == null ? made(Node.Button, Can.Press) : made(Node.Button, Can.Press | Can.Toggle, isOn: p.Values.GetValueOrDefault(key, at("on")!) == "1")); return;
-                    case "checkbox": if (at("gone") != null && p.Values.GetValueOrDefault(key) == "1") return; into.Add(made(Node.CheckBox, Can.Toggle | Can.Press, isOn: p.Values.GetValueOrDefault(key, at("on") ?? "0") == "1")); return;
+                    case "checkbox": if (at("gone") != null && p.Values.GetValueOrDefault(key) == "1") return; if (at("blink") != null && p.Values.GetValueOrDefault(key) == "blink") { p.Values[key] = "0"; return; } into.Add(made(Node.CheckBox, Can.Toggle | Can.Press, isOn: p.Values.GetValueOrDefault(key, at("on") ?? "0") == "1")); return;
                     case "input": into.Add(made(Node.Edit, Can.Write, value: p.Values.GetValueOrDefault(key, ""), secret: at("type") == "password")); return;
                     // Its list can't be read, as in Firefox, unless it "tells".
                     case "select":
@@ -182,7 +182,7 @@ internal sealed class PretendBrowser(Func<Uri, double, string?> pages) : IBrowse
             if (n.Key.EndsWith("?no")) { p.Asks = null; return Task.FromResult(true); }
             if (n.Handle is not XElement e) return Task.FromResult(false);
             if (n.Type == Node.Link) { if ((string?)e.Attribute("target") == "_blank") b.Add(n.Url!, p.Window); else b.Go(p, n.Url!); return Task.FromResult(true); }
-            if (n.Type == Node.CheckBox) { p.Values[n.Key] = n.IsOn == true ? "0" : "1"; return Task.FromResult(true); }
+            if (n.Type == Node.CheckBox) { p.Values[n.Key] = (string?)e.Attribute("blink") != null ? "blink" : n.IsOn == true ? "0" : "1"; return Task.FromResult(true); }
             if (n.Type != Node.Button) return Task.FromResult(false);
             var what = (string?)e.Attribute("does") ?? n.Name;
             if (n.IsOn is { } on) p.Values[n.Key] = on ? "0" : "1";

@@ -158,14 +158,18 @@ public sealed class FrontTests : BrowserTests
     [Fact] public void TickingAndStuckFieldsDoNotWaitSixSeconds() => Loop.Run(async () =>
     {
         var s = await BrowserSurface.Open(U("https://shop.example/todo"), browser);
-        browser.Put(browser.Last, "https://shop.example/todo", "<page title='Tasks'><checkbox label='Buy milk' gone='1'/><input label='Fixed' stuck='1'/></page>");
+        browser.Put(browser.Last, "https://shop.example/todo", "<page title='Tasks'><checkbox label='Buy milk' gone='1'/><checkbox label='Flickers' blink='1'/><input label='Fixed' stuck='1'/></page>");
         s.Accept("shop.example", false);
         var text = (await s.Read()).Text;
-        int box = Find(text, "Buy milk"), field = Find(text, "Fixed");
+        int box = Find(text, "Buy milk"), blink = Find(text, "Flickers"), field = Find(text, "Fixed");
         var tick = new Act("set", "on", box);
         await s.About(tick);
         var began = Awake.Now;
         Expect(await s.Do(tick) == null && Awake.Now - began < 1.5, $"took {Awake.Now - began:0.00} s");
+        // Missing for one look only while redrawing does not count as done.
+        var flicker = new Act("set", "on", blink);
+        await s.About(flicker);
+        Expect((await s.Do(flicker))?.Contains("did not change") == true, "a box gone for one look must not count as done");
         var write = new Act("set", "hello", field);
         await s.About(write);
         began = Awake.Now;

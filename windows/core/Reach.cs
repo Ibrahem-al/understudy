@@ -195,6 +195,21 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
             return reading.Same(n)?.IsOn is { } now && now != on ? $"[{i}] did not change" : null;
         }
         if (role is "select" or "menu button") return await Choose(n, role, text, i);
+        // An editable dropdown chooses its entry when exactly one has that name, and otherwise writes text.
+        if (n.Type == Node.ComboBox)
+        {
+            var pool = Items(reading.Same(n) is { } x ? [x] : []).Concat(n.IsOpen == true ? Items(reading.Roots.Skip(1)) : []).DistinctBy(x => x.Key).Where(o => Said(o) == Menus.Bare(text)).ToList();
+            if (pool is [var one])
+            {
+                if (Refusal is { } stop) return stop;
+                if (await app.Select(one) || await app.Press(one))
+                {
+                    if (n.IsOpen == true) await app.Open(n, false);
+                    for (var k = 0; k < 10; k++) { await Fresh(); if (reading.Same(n) is not { } now || string.IsNullOrEmpty(now.Value) || Menus.Bare(now.Value) == Menus.Bare(text)) return null; await Task.Delay(30); }
+                    return $"[{i}] still shows \"{reading.Same(n)?.Value}\"";
+                }
+            }
+        }
         // What isn't shown would be gone.
         if (n.Value is { Length: > Reading.Shown } was && was != text) return $"NOT DONE: the text in there has {was.Length} characters, and only the first {Reading.Shown} are shown to you, so setting it anew would delete the rest. Click where the change belongs and use type and delete";
         if (Refusal is { } stopped) return stopped;
@@ -309,16 +324,17 @@ public sealed class AppSurface(IApp app, Pass pass, IReadOnlyList<string>? files
     /// <summary>Why keys must not be sent now, or null. What takes no keyboard leaves it where it was, such as in a password field. <paramref name="e"/> is where they should go.</summary>
     private async Task<string?> Astray(Node? e, int? i, string? key)
     {
+        bool isInside(Node? x) => x != null && e != null && reading.Role(e) == "field" && reading.Same(x)?.IsIn(e) == true;
         var f = await app.Focused();
-        for (var k = 0; k < 10 && e != null && f?.Key != e.Key; k++) { await Task.Delay(20); f = await app.Focused(); }
+        for (var k = 0; k < 10 && e != null && f?.Key != e.Key && !isInside(f); k++) { await Task.Delay(20); f = await app.Focused(); }
         if (f == null)
         {
-            if (e == null && key != null && (Keys.OnlyMoves(key) || Keys.Read(key) is var k1 && k1.Mods.Contains("ctrl") && k1.Key is not ("return" or "delete" or "v"))) return null;
+            if (e == null && key != null && (Keys.OnlyMoves(key) || Keys.Read(key) is var k1 && k1.Mods.Contains("ctrl") && k1.Key is not ("return" or "delete" or "v" or "x"))) return null;
             return e == null ? "NOT DONE: the app doesn't say what has the keyboard, so nothing was pressed. Click the field or the button first, or use its id"
-                : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and use its id";
+                : "the app doesn't say what has the keyboard, so nothing was typed. Click the field first, look, and try again, or use set";
         }
         var known = reading.Same(f) ?? f;
-        if ((f.IsPassword || reading.Role(f) == "field" && Rules.IsCard(string.Join(' ', f.Name, f.Id, f.Help))) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
+        if ((known.IsPassword || reading.Role(known) == "field" && Rules.IsCard(string.Join(' ', known.Name, known.Id, known.Help))) && !(key != null && Keys.OnlyMoves(key))) return "NOT DONE: a field for a password or for card details has the keyboard, and those are off limits";
         if (e == null || f.Key == e.Key) return null;
         // A shortcut is for the whole window, but Return and delete are for what has the keyboard or is selected.
         if (key != null && Keys.Read(key) is var k2 && k2.Mods.Contains("ctrl") && k2.Key is not ("return" or "delete")) return null;

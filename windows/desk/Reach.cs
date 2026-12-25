@@ -171,12 +171,13 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
         if (!pass.MayTouch) throw new NeedsHands();
     }
     /// <summary>In front, or else nothing is pressed.</summary>
-    protected async Task ToFront()
+    protected async Task<HWND> ToFront()
     {
         Check();
-        if (IsFront) return;
+        if (Win.Front is var f && !f.IsNull && IsHere(f)) return f;
         if (!await ComeForward()) throw new Failure("its window doesn’t come to the front, so nothing was pressed");
         Check();
+        return Win.Front is var now && !now.IsNull && IsHere(now) ? now : throw new Failure("another window came to the front just now, so nothing was pressed");
     }
     /// <summary>What lies at this place has to be the window itself. Never our own: a yes there is the user's.</summary>
     private void CheckPlace(double x, double y)
@@ -229,15 +230,18 @@ internal abstract class Reach(Eyes read, Eyes act, Pass pass) : IReach
     }
     public async Task Key(string key, double hold)
     {
-        await ToFront();
+        var window = await ToFront();
         if (Keys.IsForThePc(key) is { } no) throw new Failure(no);
-        var window = Win.Front;
-        await Send.Press(key, hold, () => CheckFront(0, window));
+        var pressed = false;
+        await Send.Press(key, hold, () =>
+        {
+            if (!pressed) { CheckFront(0, window); pressed = true; }
+            else { Check(); if (!IsFront) throw new Failure("another window came to the front while the key was held"); }
+        });
     }
     public async Task Type(string text)
     {
-        await ToFront();
-        var window = Win.Front;
+        var window = await ToFront();
         var late = await Eyes.Do(() => Eyes.Focused() is { } e && Send.IsLate(Eyes.Text(e, UIA_PROPERTY_ID.UIA_ClassNamePropertyId)) ? Win.H(Eyes.Number(e, UIA_PROPERTY_ID.UIA_NativeWindowHandlePropertyId)) : default);
         await Send.Type(text, i => CheckFront(i, window), late);
     }

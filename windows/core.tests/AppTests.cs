@@ -122,23 +122,43 @@ public sealed class AppTests : Checks
         a.Keyboard = "window";
         Expect((await act(Do("key", row, "delete"))).Contains("isn't selected"));
         a.Keyboard = null;
-        Expect((await act(Do("type", row, "y"))).Contains("doesn't say what has the keyboard") && !a.Calls.Any(c => c.Contains("hi") || c == "type y" || c.Contains("return")), string.Join('|', a.Calls));
-        // Without knowing what has the keyboard, Return and typing are refused even when called harmless.
-        foreach (var x in new[] { Do("key", text: "return", harmless: true), Do("key", text: "ctrl+return", harmless: true), Do("key", text: "space", harmless: true), Do("type", text: "hi\n", harmless: true), Do("type", text: "hi", harmless: true) })
+        var noFocus = await act(Do("type", row, "y"));
+        Expect(noFocus.Contains("doesn't say what has the keyboard") && noFocus.Contains("try again, or use set") && !noFocus.Contains("use its id") && !a.Calls.Any(c => c.Contains("hi") || c == "type y" || c.Contains("return")), $"{noFocus} | {string.Join('|', a.Calls)}");
+        // Without knowing what has the keyboard, Return, ctrl+x and typing are refused even when called harmless.
+        foreach (var x in new[] { Do("key", text: "return", harmless: true), Do("key", text: "ctrl+return", harmless: true), Do("key", text: "ctrl+x", harmless: true), Do("key", text: "space", harmless: true), Do("type", text: "hi\n", harmless: true), Do("type", text: "hi", harmless: true) })
             Expect((await act(x)).Contains("doesn't say what has the keyboard"), $"{x}: {await act(x)}");
-        Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
+        Expect(!a.Calls.Any(c => c.Contains("return") || c.Contains("ctrl+x") || c.Contains("space") || c.Contains("hi")), string.Join('|', a.Calls));
         Expect(await act(Do("key", text: "escape")) == "done" && await act(Do("key", text: "ctrl+s")) == "done");
         // A writable combo box (such as "File name:" in a Save dialog) is a field, while a read-only one stays a select.
+        var fontList = new Thing("font", Node.ComboBox, "Font",
+            new Thing("font-edit", Node.Edit, "Font") { Value = "Arial", Rect = new(120, 320, 180, 20) },
+            new Thing("opt-arial", Node.ListItem, "Arial") { Can = Can.Select | Can.Press, Rect = new(120, 340, 180, 20) },
+            new Thing("opt-consolas", Node.ListItem, "Consolas") { Can = Can.Select | Can.Press, Rect = new(120, 360, 180, 20) },
+            new Thing("opt-mono1", Node.ListItem, "Mono") { Can = Can.Select | Can.Press, Rect = new(120, 380, 180, 20) },
+            new Thing("opt-mono2", Node.ListItem, "Mono") { Can = Can.Select | Can.Press, Rect = new(120, 400, 180, 20) })
+        { Value = "Arial", Can = Can.Write | Can.Open, IsOpen = true, TakesFocus = false, Rect = new(120, 320, 220, 20) };
         w.Inside = [title,
             new("filename", Node.ComboBox, "File name:", new Thing("file-edit", Node.Edit, "File name:") { Value = "*.txt", Rect = new(120, 260, 200, 20) }) { Value = "*.txt", Can = Can.Write | Can.Open, TakesFocus = false, Rect = new(120, 260, 220, 20) },
-            new("filetype", Node.ComboBox, "Save as type:") { Value = "Text Documents (*.txt)", Can = Can.Open, Rect = new(120, 290, 220, 20) }];
+            new("filetype", Node.ComboBox, "Save as type:") { Value = "Text Documents (*.txt)", Can = Can.Open, Rect = new(120, 290, 220, 20) },
+            fontList];
         v = (await s.Read()).Text;
         Expect(v.Contains("field \"File name:\" = \"*.txt\"") && v.Contains("select \"Save as type:\" = \"Text Documents (*.txt)\""), v);
-        int fileBox = Find(v, "field \"File name:");
+        // An open editable dropdown shows its entries, and hides its inner edit box.
+        Expect(v.Contains("field \"Font\" = \"Arial\"") && v.Contains("row \"Consolas\"") && !v.Contains("field \"Font\" = \"Arial\" ]\n   ["), v);
+        int fileBox = Find(v, "field \"File name:"), fontBox = Find(v, "field \"Font");
         a.Keyboard = "file-edit";
         Expect(Rules.Judge(Do("type", fileBox, "notes"), await s.About(Do("type", fileBox, "notes")), app: true, theirs: true) == Verdict.Fine);
-        Expect(await act(Do("type", fileBox, "notes")) == "done" && a["file-edit"].Value!.Contains("notes"), string.Join('|', a.Calls));
+        // Typing into an editable dropdown whose inner edit already has focus does not wait 200 ms.
+        var beganType = Awake.Now;
+        Expect(await act(Do("type", fileBox, "notes")) == "done" && a["file-edit"].Value!.Contains("notes") && Awake.Now - beganType < 0.15, $"{Awake.Now - beganType:0.00} s | {string.Join('|', a.Calls)}");
         Expect(await act(Do("set", fileBox, "report.txt")) == "done" && a["filename"].Value == "report.txt", string.Join('|', a.Calls));
+        // set on an editable dropdown chooses the entry when exactly one matches, otherwise writes.
+        a.Calls.Clear();
+        Expect(await act(Do("set", fontBox, "Consolas")) == "done" && a.Calls.Contains("press opt-consolas") && !a.Calls.Contains("write font"), string.Join('|', a.Calls));
+        a.Calls.Clear();
+        Expect(await act(Do("set", fontBox, "Georgia")) == "done" && a["font"].Value == "Georgia" && a.Calls.Contains("write font"), string.Join('|', a.Calls));
+        a.Calls.Clear();
+        Expect(await act(Do("set", fontBox, "Mono")) == "done" && a["font"].Value == "Mono" && a.Calls.Contains("write font"), string.Join('|', a.Calls));
         // A password that they have copied goes nowhere.
         (a.Keyboard, a.HasCopiedSecret) = ("title", true);
         Expect((await act(Do("key", text: "ctrl+v"))).Contains("is a password"));

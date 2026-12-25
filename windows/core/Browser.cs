@@ -480,8 +480,16 @@ public sealed class BrowserSurface : ISurface, IBefore
             if (role == "radio" && !on) return $"[{i}] is only turned off by choosing another one";
             if (!await page.Press(n) && !await page.Select(n)) return $"[{i}] can't be changed; click it";
             // Pressed a second time it would be as before, so a slow browser gets the time it takes.
-            for (var end = Awake.Now + patience; Awake.Now < end; await Task.Delay(40)) { await Look(); if (reading.Same(n) is not { } now || (now.IsOn ?? now.IsSelected) == on) return null; }
-            return reading.Same(n) == null ? null : $"[{i}] did not change";
+            double? goneAt = null;
+            for (var end = Awake.Now + patience; Awake.Now < end; await Task.Delay(40))
+            {
+                await Look();
+                if (reading.Same(n) is not { } now) { if (goneAt is { } first && Awake.Now - first >= 0.1) return null; goneAt ??= Awake.Now; continue; }
+                goneAt = null;
+                if ((now.IsOn ?? now.IsSelected) == on) return null;
+            }
+            if (goneAt != null) { await Task.Delay(100); await Look(); if (reading.Same(n) == null) return null; }
+            return $"[{i}] did not change";
         }
         if (role == "select")
         {

@@ -123,7 +123,8 @@ public class PracticeTests : Real
         await using var p = await Practice.Open();
         var name = await p.Id("Name", "field");
         var main = Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle);
-        Expect(await p.Do("do", "key", "text", "ctrl+shift+n") is null);
+        // Holding a shortcut that opens another window of the same app does not report that nothing was pressed.
+        Expect(await p.Do("do", "key", "text", "ctrl+shift+n", "seconds", 0.2) is null);
         global::Windows.Win32.Foundation.HWND second = default;
         Expect(await Until(() => Task.FromResult(!(second = Win.All().FirstOrDefault(h => Win.Pid(h) == p.Real.Pid && Win.Title(h) == "Second")).IsNull)), "no second window");
         try

@@ -190,7 +190,7 @@ public sealed class Reading(bool isPage)
                 if (kind == "row") { var t = string.Join(" | ", Texts(n).Select(Clean).Where(s => s != "").Distinct()); if (t == "") t = label; line += $" \"{t.Cut(200)}\""; named = t != ""; inside = hasControls ? n.Children.SelectMany(Controls) : []; }
                 else if (named) line += $" \"{label.Cut(90)}\"";
                 if (n.IsOn is { } on && kind != "row") line += on ? " (on)" : " (off)"; else if (kind is "checkbox") line += " (off)";
-                if (kind is "field" or "select") { line += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; if (kind == "field") inside = []; else inside = n.IsOpen == true ? n.Children : []; }
+                if (kind is "field" or "select") { line += $" = \"{(IsKept(n) ? n.Value is { Length: > 0 } ? "•••" : "" : Long(n.Value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))}\""; named = true; inside = n.Type == Node.ComboBox ? (n.IsOpen == true ? n.Children.Where(c => c.Type != Node.Edit) : []) : kind == "field" ? [] : n.IsOpen == true ? n.Children : []; }
                 else if (kind is "slider" or "stepper") line += $" = {(string.IsNullOrEmpty(n.Value) ? "?" : n.Value)}";
                 else if (kind is not "row" and not "menu item") inside = HasControls(n) ? n.Children : [];
                 if (n.IsPassword) line += " (password)";
@@ -425,11 +425,12 @@ public sealed class Reading(bool isPage)
                 if (own.All(Rules.IsAside) || inDialog && (main.Name == null || Rules.Press(main.Name, "button", around, language).Is != Is.Ask))
                 {
                     var isSearch = Rules.Searches(Label(n));
+                    var sameLineOnly = isSearch && (!inDialog || !own.All(Rules.IsAside));
                     bool inOther(Node x) => x.IsIn(form) || DialogOf(x) != box || x.Up().Any(p => p.Aria is "form" or "search" && p != form);
-                    bool onLine(Node x) => !isSearch || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40;
+                    bool onLine(Node x) => !sameLineOnly || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40;
                     var outside = Near(n).Where(x => !inOther(x) && onLine(x)).SelectMany(x => some([x]));
                     if (inDialog) outside = outside.Concat(some(box!.All().Where(x => !inOther(x) && onLine(x))).Take(40));
-                    if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !isSearch, true);
+                    if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !sameLineOnly, true);
                 }
                 return (main.Name, main.IsGuess, main.IsGuess);
             }

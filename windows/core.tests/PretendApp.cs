@@ -15,6 +15,7 @@ internal sealed class Thing(string key, int type, string name = "", params Thing
     public bool IsPassword { get; init; }
     public bool IsDialog { get; init; }
     public bool? IsOn { get; set; }
+    public bool? IsOpen { get; set; }
     /// <summary>It says that it has the keyboard, whatever really has it.</summary>
     public bool Claims { get; init; }
     /// <summary>Whether it gets the keyboard when it is asked to take it.</summary>
@@ -23,7 +24,7 @@ internal sealed class Thing(string key, int type, string name = "", params Thing
     public IEnumerable<Thing> All() => Inside.SelectMany(t => t.All()).Prepend(this);
     public Node Of(string? keyboard) => new Node
     {
-        Key = Key, Type = Type, Name = Name, Value = Value, Aria = Aria, Rect = Rect, Can = Can, IsEnabled = IsEnabled, IsSelected = IsSelected, IsPassword = IsPassword, IsDialog = IsDialog, IsOn = IsOn, HasKeyboard = Key == keyboard || Claims, Handle = this,
+        Key = Key, Type = Type, Name = Name, Value = Value, Aria = Aria, Rect = Rect, Can = Can, IsEnabled = IsEnabled, IsSelected = IsSelected, IsPassword = IsPassword, IsDialog = IsDialog, IsOn = IsOn, IsOpen = IsOpen, HasKeyboard = Key == keyboard || Claims, Handle = this,
     }.Add([.. Inside.Select(t => t.Of(keyboard))]);
 }
 
@@ -86,6 +87,7 @@ internal sealed class PretendApp : IApp
         if (n.Handle is not Thing t || !t.Can.HasFlag(Can.Press)) return Task.FromResult(false);
         if (t.IsOn is { } on) t.IsOn = !on;
         if (t.Type == Node.MenuItem) Shut();
+        if (t.Type == Node.ListItem && Windows.SelectMany(w => w.All()).FirstOrDefault(p => p.Type == Node.ComboBox && p.Inside.Contains(t)) is { } box) box.Value = t.Name;
         Calls.Add($"press {t.Key}");
         return Task.FromResult(true);
     }
