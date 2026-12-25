@@ -7,7 +7,7 @@ import AppKit
 @MainActor
 package final class Front {
     package let safari: SafariBridge
-    private let media: (Media) async throws -> String, isTheirTurn: (_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool, sure: (_ question: String, _ detail: String) async throws -> Bool, free: () async throws -> Void
+    private let media: (Media) async throws -> String, isTheirTurn: (_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool, proves: (_ site: String, _ isThrough: @escaping @MainActor () async -> Bool) async throws -> Bool, sure: (_ question: String, _ detail: String) async throws -> Bool, free: () async throws -> Void
     /// Whether it was tried on this Mac's Safari that a private window can be told by its name. It can't so far, so the model gets no list, and new pages open in a
     /// window of their own.
     private let knowsPrivate: Bool
@@ -19,11 +19,16 @@ package final class Front {
     private var passes: [Pass] = []
     /// What they had in front of them when the task began. An app that has come there since may have been put there by the task, or by a page.
     private let startedIn: String?
-    /// How often the user has clicked, scrolled or pressed a key since then.
+    /// How often the user has clicked, scrolled or pressed a key in the apps of this task since then.
     private(set) var touches = 0
+    /// The programs it works in.
+    private var pids: Set<pid_t> = []
+    /// They have pressed something while another app was in front. It may have been the click that brought one of these to the front, and that one can have opened something here.
+    private var wasElsewhere = false
     /// Called before the first step in an app.
     package var startsInApps: () -> Void = {}
 
+    private let knobs: Knobs
     private let isAllowed: (@escaping @MainActor () async -> Bool) async throws -> Bool
     /// What the user's other tasks have before them, and which one this is. Without it, it is the only one.
     private let scene: Scene?, id: Int
@@ -31,26 +36,30 @@ package final class Front {
     private let isBusy: () -> Bool
     /// The time that it has waited for the user's hand and for other tasks.
     private(set) var idle = 0.0
-    private func idling<T>(_ f: () async throws -> T) async throws -> T { let t = Date(); defer { idle -= t.timeIntervalSinceNow }; return try await f() }
+    private func idling<T>(_ f: () async throws -> T) async throws -> T { let t = Awake.now; defer { idle += Awake.now - t }; return try await f() }
 
-    /// `turn` waits until the user has signed in at a site by themselves, or doesn't want to. `sure` asks before what can't be brought back. `free` waits while the user is using the mouse or the keyboard.
+    /// `turn` waits until the user has signed in at a site by themselves, or doesn't want to, and `proof` until a page believes that they are human. `sure` asks before what can't be brought back. `free` waits while the user is using the mouse or the keyboard.
     /// `accessibility` waits until macOS lets us read and press in other apps; without it only Safari, sound and opening apps work.
     package init(safari: SafariBridge, knowsPrivate: Bool, apps: Apps = .init(), media: @escaping (Media) async throws -> String = { try await $0.run() }, turn: @escaping (_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool,
                  sure: @escaping (_ question: String, _ detail: String) async throws -> Bool, isBusy: @escaping () -> Bool = { true }, free: @escaping () async throws -> Void = {}, accessibility: ((@escaping @MainActor () async -> Bool) async throws -> Bool)? = nil,
-                 scene: Scene? = nil, id: Int = 0) {
+                 scene: Scene? = nil, id: Int = 0, knobs: Knobs = .real, proof: ((_ site: String, _ isThrough: @escaping @MainActor () async -> Bool) async throws -> Bool)? = nil) {
+        (self.knobs, proves) = (knobs, proof ?? turn)
         (self.safari, self.knowsPrivate, self.apps, self.media, isTheirTurn, self.sure, self.free) = (safari, knowsPrivate, apps, media, turn, sure, free)
         (hasApps, isAllowed) = (accessibility != nil, accessibility ?? { _ in false })
         startedIn = accessibility == nil ? nil : apps.inFront()
         (self.scene, self.id, self.isBusy) = (scene, id, isBusy)
-        glance()
+        here = scene?.glance(id, look)
     }
     /// The tab they mean with "this": the one in front when they said it, whatever another task of theirs has put there by the time it is read.
     private var here: Task<OpenTab?, Never>?
     /// Called when they say something. Only where there can be other tasks.
-    package func glance() { here = scene != nil && safari.isInFront ? Task { [safari] in await safari.glance() } : nil }
+    package func glance() { here = scene == nil ? nil : look() }
+    private func look() -> Task<OpenTab?, Never>? { safari.isInFront ? Task { [safari] in await safari.glance() } : nil }
 
     /// The user signs in by themselves. False when they don't want to.
     func turn(_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool { try await isTheirTurn(site, isIn) }
+    /// The same where a page wants to see that they are human.
+    func prove(_ site: String, _ isThrough: @escaping @MainActor () async -> Bool) async throws -> Bool { try await proves(site, isThrough) }
     /// Before something is done on this page. What they do anywhere else is in nobody's way.
     func handsOff(_ w: SafariSurface) async throws {
         guard safari.isInFront, scene == nil || isBusy() else { return }
@@ -58,28 +67,39 @@ package final class Front {
         try await letGo()
     }
     /// Before something comes to the front, wherever the user is typing right now.
-    func letGo() async throws { try await idling(free); passes.forEach { $0.resume() } }
+    func letGo() async throws {
+        try await idling(free)
+        arrived()
+        wasElsewhere = false // what they did a moment ago hasn't brought them here, so if this app comes to the front now, it was us
+        passes.forEach { $0.resume() }
+    }
 
     // MARK: Among the other tasks
 
     /// Brings something to the front while no other task does, or clicks there.
     private func alone<T>(_ f: () async throws -> T) async throws -> T {
         guard let d = scene?.desk else { return try await f() }
+        // "Show it first" can come in the middle of a step of its own, or a step can begin meanwhile. That one keeps them.
+        let had = d.hasHands(id)
         try await idling { try await d.takeHands(id) }
-        defer { d.giveHands(id) }
+        defer { if !had, !isStepping { d.giveHands(id) } }
         return try await f()
     }
     /// The user's cursor and keyboard, for one step in an app. `isNeeded`: the step can't do without them, so it waits for its turn.
     func hands(isNeeded: Bool) async throws {
         guard let scene else { return passes.forEach { $0.hands(true) } }
         if isNeeded { try await idling { try await scene.desk.takeHands(id) { scene.taken(for: self.id, .click) } } } else if !scene.may(id, .click) || !scene.desk.tryHands(id) { return }
+        isStepping = true
         covering = scene.watched(by: id)
         passes.forEach { $0.hands(true) }
     }
     private var covering: Scene.Shown?
+    /// From having the hands for a step until the step is over.
+    private var isStepping = false
     /// After the step. `w` is the app it was in.
     func handsDone(_ w: AppSurface) {
         passes.forEach { $0.hands(false) }
+        isStepping = false
         guard let scene, scene.desk.giveHands(id), w.isInFront else { return }
         if let covering, !covering.isSeen() { scene.covers(covering, id) }
         shows(w)
@@ -89,7 +109,7 @@ package final class Front {
     /// Whether the user has had this app before them for this task. Alone, it opens there.
     func wasInFront(_ w: AppSurface) -> Bool { scene == nil || shownApps.contains(w.pid) }
     /// Because the user has pressed a button for it.
-    func now(_ f: () async throws -> Void) async throws { try await alone(f) }
+    func now(_ f: () async throws -> Void) async throws { try await alone { wasElsewhere = false; try await f() } }
     /// At the end: what this task has done is what the user sees, unless they are looking at something that goes before it.
     func atEnd(_ f: () async throws -> Bool) async throws -> Bool {
         try await alone {
@@ -108,20 +128,51 @@ package final class Front {
             return try await SafariSurface(u, bridge: safari, alone: !knowsPrivate, in: scene.window(for: id, isShown: !isBehind, safari), isBehind: isBehind, scene: scene, task: id)
         }
     }
+    /// A page that the user only wants to have before them. It opens like all the others, and it is looked at whether it came. Nothing is read there.
+    package func show(_ u: URL) async throws -> (isThere: Bool, way: Scene.Way) {
+        let w = try await own(page(u)), way = (w.sight(), w.again())
+        defer { w.halt() }
+        return try await (atEnd { try await w.wasShown && way.0() ? true : w.comeForward() }, way)
+    }
     /// A tab that is open already. When another task of theirs works in it, that one waits until this one is done.
     private func page(_ t: OpenTab) async throws -> SafariSurface {
         var t = t
         if let scene, let other = scene.page(at: t.tab, besides: id) {
             try await idling { try await scene.desk.take(other.key, for: id) }
-            other.lend()
             if other.isLive, let u = try await other.here() { t = OpenTab(tab: other.tab, address: u.absoluteString, title: t.title, isShown: t.isShown, isPrivate: t.isPrivate) }
+            let w = try await SafariSurface(t, bridge: safari, scene: scene, task: id)
+            other.lend(to: w)
+            return w
         }
         return try await SafariSurface(t, bridge: safari, scene: scene, task: id)
     }
     /// The user has moved the mouse or pressed something. What is being typed or dragged in an app stops there.
     package func touched() { passes.forEach { $0.pause() } }
-    /// Not only moved the mouse, so something else may be in front or selected now.
-    package func pressed() { touches += 1 }
+    /// Not only moved the mouse, so something else may be in front or selected now. What they type in another app changes nothing here.
+    package func pressed() {
+        if let p = apps.who(), !pids.isEmpty, !pids.contains(p) { return wasElsewhere = true }
+        arrived()
+        (touches, lastPress) = (touches + 1, Awake.now)
+    }
+    /// Counts what they pressed elsewhere if it can have brought them here. Called whenever another app comes to the front, too, because this one may be behind again before anybody looks.
+    package func arrived() {
+        guard wasElsewhere, isHere else { return }
+        (wasElsewhere, touches, lastPress) = (false, touches + 1, Awake.now)
+    }
+    private var lastPress = -Double.infinity
+    /// An app takes a moment to show what they have just opened in it. Read sooner, it would still show what was there before, and that would pass for what is there now.
+    func redrawn() async throws {
+        arrived()
+        guard Awake.now - lastPress < redraw else { return }
+        try await idling { while Awake.now - lastPress < redraw { try await Task.sleep(for: .milliseconds(20)) } }
+    }
+    var redraw = 0.5
+    /// Whether an app of this task is in front.
+    var isHere: Bool { apps.who().map(pids.contains) ?? true }
+    /// This task has its app or its tab back, in which another one of theirs has worked meanwhile. The same field may show another note by now.
+    package func cameBack() { touches += 1; returns += 1 }
+    /// How often that was.
+    private(set) var returns = 0
     func may(_ question: String, _ detail: String) async throws -> Bool { try await sure(question, detail) }
     /// The app they mean with "this". Never this one.
     func inFront() -> String? { startedIn }
@@ -145,6 +196,7 @@ package final class Front {
                 if scene?.may(id, .open) != false { try await letGo() }
                 let isBehind = scene?.may(id, .open) == false, w = try await apps.work(p, files, pass, isBehind)
                 passes.append(pass)
+                pids.insert(w.pid)
                 if !isBehind, w.isInFront { shows(w) }
                 return w
             }
@@ -312,9 +364,11 @@ package final class Front {
     /// Without a model. `started` is called for all but sound, which needs no turn at the screen.
     package func quick(_ q: Words.Quick, goal: String, started: () async throws -> Void) async throws -> (done: Bool, text: String) {
         if case .media(let m) = q { return (true, try await media(m)) }
+        if case .knob(let k) = q { let r = knobs.turn(k); return (r.isDone, r.text) }
         // The one that is in front while they say it, whatever another task puts there before this one gets its turn.
         let one = q == .closeTab ? try await shown() : nil
         try await started()
+        if case .settings(let p) = q { return (try await open(p), "Here you are.") }
         if q == .closeAll { return (true, try await closeAll()) }
         if let one { let n = try await close([one]); return (n == 1, Self.told(n, of: 1)) }
         let r = try await tabs(q == .nextTab ? .next : .previous, goal: goal)
@@ -323,14 +377,42 @@ package final class Front {
 
     // MARK: Apps and sound
 
-    package func play(_ m: Media) async throws -> Session.Result { .init(text: try await media(m)) }
+    package func play(_ m: Media) async throws -> Session.Result {
+        let t = try await media(m)
+        return t == Media.nothing ? .init(text: "The play key started nothing. If they mean something that is in front of them, open that with tab \"\" and press play there. Otherwise open what they want to hear or see.", failed: true) : .init(text: t)
+    }
+
+    /// How loud it is, how bright, and dark mode. Only when the user has said something about it.
+    package func turn(_ what: String, _ to: String, goal: String) -> Session.Result {
+        guard let k = Knob(what, to) else { return .init(text: "Not done: give what as volume, mute, brightness or dark_mode, and to as a number from 0 to 100, up, down, on or off.", failed: true) }
+        guard k.isMeant(in: goal) else { return .init(text: "Not done: the user hasn't asked for that.", failed: true) }
+        let r = knobs.turn(k)
+        return .init(text: r.text, failed: !r.isDone)
+    }
+    /// A page of System Settings comes to the front. Nothing on it is read or pressed.
+    package func settings(_ page: String, goal: String) async throws -> Session.Result {
+        guard let p = SettingsPage(rawValue: page) ?? SettingsPage(named: page) else { return .init(text: "Not done: there is no such page. There are: \(SettingsPage.allCases.map(\.rawValue).joined(separator: ", ")).", failed: true) }
+        guard p.isMeant(in: goal) else { return .init(text: "Not done: the user hasn't asked for that.", failed: true) }
+        return try await open(p) ? .init(text: "That page of System Settings is in front of the user now. What is on it is up to them.") : .init(text: "Not done: System Settings didn't open.", failed: true)
+    }
+    private func open(_ p: SettingsPage) async throws -> Bool {
+        try await alone {
+            try await letGo()
+            guard apps.settings(p.url) else { return false }
+            scene?.shows(id, isSeen: { [apps] in apps.inFront().map { $0.hasSuffix("/System Settings.app") } ?? false }, bring: { [apps] in apps.settings(p.url) })
+            return true
+        }
+    }
 
     /// Apps on the user's own screen. They are only opened, brought to the front and asked to quit; nothing in them is read or pressed.
     package struct Apps {
         var running: () -> [NSRunningApplication] = { NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
         var open: (String) async throws -> Void = { _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: $0), configuration: .init()) }
+        package var settings: (URL) -> Bool = { NSWorkspace.shared.open($0) }
         package var isAllowed: () -> Bool = { Access.isAllowed }
         package var inFront: () -> String? = { NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0.bundleURL }.flatMap { Rules.real($0.path) } }
+        /// The program in front, this one too.
+        var who: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         /// Opens it with these files, or brings it to the front, and waits for its window. `isBehind`: what the user has in front of them stays there.
         package var work: (String, [String], Pass, _ isBehind: Bool) async throws -> AppSurface = { path, files, pass, isBehind in
             let c = NSWorkspace.OpenConfiguration(), at = URL(fileURLWithPath: path)
@@ -349,16 +431,14 @@ package final class Front {
     /// Whether the user's own words name this app, by what people call it. "An error message" isn't about Messages.
     nonisolated static func isNamed(_ app: String, in goal: String) -> Bool {
         let all = Words.parts(goal)
-        return names(app).map { Words.parts($0).joined() }.contains { w in w.count > 1 && all.indices.contains { i in var run = ""; for p in all[i...] { run += p; if run == w { return true }; if run.count > w.count { break } }; return false } }
+        return Rules.called(app).map { Words.parts($0).joined() }.contains { w in w.count > 1 && all.indices.contains { i in var run = ""; for p in all[i...] { run += p; if run == w { return true }; if run.count > w.count { break } }; return false } }
     }
-    /// What people call an app: its whole name, also without its maker's. "Close the book" isn't about Font Book.
-    nonisolated private static func names(_ title: String) -> [String] { [title, title.replacingOccurrences(of: #"^(Google|Microsoft|Adobe|Apple) |(\.us| \(Beta\))$"#, with: "", options: .regularExpression)] }
     package func app(_ what: String, _ name: String, goal: String) async throws -> Session.Result {
         func no(_ s: String) -> Session.Result { .init(text: "Not done: \(s).", failed: true) }
         switch what {
         case "list": return .init(text: "Open apps, the front one first: " + apps.running().filter { a in (a.bundleURL?.path ?? a.localizedName).map { Rules.isSafari($0) || Rules.theirApp($0) == nil } ?? false }.sorted { $0.isActive && !$1.isActive }.compactMap(\.localizedName).joined(separator: ", ") + ".")
         case "show":
-            guard !name.contains("/"), let p = Rules.find(name) else { return no("there is no app \(Words.quote(name)) on this Mac") }
+            guard !name.contains("/"), let p = Rules.find(name) ?? running(name) else { return no("there is no app \(Words.quote(name)) on this Mac") }
             let title = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
             guard Self.isNamed(title, in: goal) || Rules.app(p, askedByUser: true) == nil else { return no("the user hasn't named \(title)") }
             return try await alone {
@@ -371,7 +451,7 @@ package final class Front {
             guard let a = apps.running().first(where: { $0.localizedName.map { $0.caseInsensitiveCompare(name) == .orderedSame } == true }) ?? apps.running().first(where: { $0.localizedName.map { Self.has($0, name) } == true }), let title = a.localizedName else { return no("\(Words.quote(name)) isn't open") }
             guard Self.isNamed(title, in: goal) else { return no("the user hasn't named \(title)") }
             guard a.bundleIdentifier != "com.apple.finder", a.processIdentifier != getpid() else { return no("\(title) has to stay open") }
-            if !Self.names(title).contains(where: { Words.isNamed($0, in: Words.closings(goal), tab: false) }), try await !sure("Quit \(title)?", "asks it to quit, as from its own menu") { return no("the user doesn't want that") }
+            if !Rules.called(title).contains(where: { Words.isNamed($0, in: Words.closings(goal), tab: false) }), try await !sure("Quit \(title)?", "asks it to quit, as from its own menu") { return no("the user doesn't want that") }
             a.terminate()
             for _ in 0..<50 { if a.isTerminated { return .init(text: "\(title) is closed.") }; try await Task.sleep(for: .milliseconds(100)) }
             return no("\(title) is still open. It may be asking the user whether to save")
@@ -411,6 +491,7 @@ package final class PatientSafari: SafariBridge {
     package func close(_ tabs: [OpenTab]) async throws { try await go { try await $0.close(tabs) } }
     package var isInFront: Bool { (try? real())?.isInFront ?? false }
     package func isSeen(_ window: Int) -> Bool { (try? real())?.isSeen(window) ?? false }
+    package func isNear(_ window: Int) -> Bool { (try? real())?.isNear(window) ?? false }
     package var sincePressed: Double { (try? real())?.sincePressed ?? .infinity }
 }
 

@@ -680,8 +680,8 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
     """#
 
     static let script = "(()=>{if(window.__agent)return;" + focusing + #"""
-    const A=window.__agent={n:0,base:0,changes:0,page:Math.random().toString(36).slice(2)},ids=new WeakMap(),els=new Map(),roots=new WeakSet(),sources=[];
-    const seen=new MutationObserver(()=>A.changes++),watch=r=>{if(!roots.has(r)){roots.add(r);seen.observe(r,{subtree:true,childList:true,attributes:true,characterData:true})}};watch(document);
+    const A=window.__agent={n:0,base:0,changes:0,last:Date.now(),page:Math.random().toString(36).slice(2)},ids=new WeakMap(),els=new Map(),roots=new WeakSet(),sources=[];
+    const seen=new MutationObserver(()=>{A.changes++;A.last=Date.now()}),watch=r=>{if(!roots.has(r)){roots.add(r);seen.observe(r,{subtree:true,childList:true,attributes:true,characterData:true})}};watch(document);
     if(top!==self){const t=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);webkit.messageHandlers.frame.postMessage(t);parent.postMessage({understudyFrame:t},'*')}
     addEventListener('message',e=>{const t=e.data&&typeof e.data=='object'&&e.data.understudyFrame;if(typeof t=='string'){sources.push([e.source,t]);A.changes++;e.stopImmediatePropagation()}},true);
     const frameOf=f=>/^I?FRAME$/.test(f?.tagName||'')?sources.findLast(s=>s[0]===f.contentWindow)?.[1]:null;

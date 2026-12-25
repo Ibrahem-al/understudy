@@ -29,12 +29,12 @@ extension Engine {
     /// A task that is over. An agent's words are never without its name.
     static func over(_ j: Job) -> Page.Row {
         let answer = j.answer.trimmingCharacters(in: .whitespacesAndNewlines), first = answer.split(separator: "\n").first.map(String.init) ?? "", who = j.byUser ? "" : "\(j.from): "
-        let text = who + (j.state == .stopped ? "Stopped." : j.state == .failed ? "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
+        let text = who + (j.state == .stopped ? j.cut == true ? first : "Stopped." : j.state == .failed ? "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
         var acts: [Page.Act] = [.init(title: "Copy", tag: .card(.copy(j.id)))]
         if j.byUser { acts.append(.init(title: "Do it again", tag: .again(j.id))) }
         let page = j.page.flatMap(Session.shown) != nil
-        return .init(id: "task \(j.id)", mark: j.state == .done ? .good : .bad, title: j.goal.split(separator: "\n").first.map(String.init) ?? j.goal, text: text,
-                     acts: page ? [.init(title: j.opened == true ? "Open again" : "Open page", tag: .card(.page(j.id)))] : [], whole: answer.isEmpty ? "" : who + answer, moreActs: answer.isEmpty ? [] : acts)
+        return .init(id: "task \(j.id)", mark: j.state == .done ? .good : .bad, title: j.title.split(separator: "\n").first.map(String.init) ?? j.title, text: text,
+                     acts: j.cut == true ? [.init(title: "Go on", tag: .card(.further(j.id)))] : page ? [.init(title: j.opened == true ? "Open again" : "Open page", tag: .card(.page(j.id)))] : [], whole: answer.isEmpty ? "" : who + answer, moreActs: answer.isEmpty ? [] : acts)
     }
 
     func access() -> Page {

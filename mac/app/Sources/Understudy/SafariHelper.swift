@@ -44,6 +44,8 @@ final class SafariHelper: SafariBridge {
 
     init(_ program: URL = Bundle.main.executableURL!, _ arguments: [String] = ["safari"]) { (self.program, self.arguments) = (program, arguments) }
 
+    /// Starts the other half before it is needed. Safari hears nothing of it.
+    func start() { Task { _ = try? await ask(["do": "ready"]) } }
     /// Everything ends. The next request starts it again.
     func stop() {
         let all = requests
@@ -140,6 +142,11 @@ final class SafariHelper: SafariBridge {
         // Should a later Safari count in another way, being in front has to be enough.
         return list(.optionOnScreenOnly).first == window || !list(.optionAll).contains(window)
     }
+    func isNear(_ window: Int) -> Bool {
+        // In full screen a new window comes on another Space as well.
+        if isSeen(window) || NSApp.currentSystemPresentationOptions.contains(.fullScreen) { return true }
+        return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).contains { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == window }
+    }
     var sincePressed: Double { Hand.pressed() }
 
     // MARK: The other side, in its own process
@@ -163,6 +170,17 @@ final class SafariHelper: SafariBridge {
       end considering
     end isstill
     on newwindow(u)
+      if application "Safari" is not running then
+        -- It brings its windows of last time back, and those must not be taken for the new one.
+        launch application "Safari"
+        set many to -1
+        repeat with pass from 1 to 30
+          delay 0.1
+          tell application "Safari" to set now to count of windows
+          if now is many and pass > 4 then exit repeat
+          set many to now
+        end repeat
+      end if
       tell application "Safari"
         set was to id of every window
         make new document with properties {URL:u}

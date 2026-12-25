@@ -1,5 +1,8 @@
 import AppKit
 
+/// The seconds that the Mac has been awake. Whatever a task may take isn't used up while the lid is closed.
+package enum Awake { package static var now: Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 } }
+
 package struct Failure: Error, CustomStringConvertible { package let description: String; package init(_ s: String) { description = s } }
 
 /// One thing the model asked for.
@@ -41,7 +44,10 @@ package struct Control: Equatable {
 }
 
 package struct Item { package let id: Int, rect: CGRect, named: Bool }
-package struct View { package var lines: [String] = [], items: [Item] = [] }
+package struct View { package var lines: [String] = [], items: [Item] = []
+    /// How much there is to read, besides the address.
+    var letters: Int { lines.dropFirst().reduce(0) { $0 + $1.count } }
+}
 
 /// What became of the field that had the keyboard: there was none to leave, it was left, or that brought up a question of the page.
 package enum Left { case nothing, field, question }

@@ -11,7 +11,7 @@ struct Card: Equatable {
         /// Whether it agrees to something. Then no click that was on its way may count.
         var isYes: Bool { switch tag { case .goOn, .resume, .giveHour, .settings, .yes, .link, .turnOn: true; default: false } }
     }
-    enum Tag: Equatable { case stop(Int), stopAgent(String), stopAll, takeBack, giveHour(Int), goOn, resume, settings, turnOn(Int), later, link(Int), yes(Int), no(Int), copy(Int), page(Int), show(Int), dismiss(Int), hangUp, tasks, unfold }
+    enum Tag: Equatable { case stop(Int), stopAgent(String), stopAll, takeBack, giveHour(Int), goOn, resume, settings, turnOn(Int), later, link(Int), yes(Int), no(Int), copy(Int), page(Int), further(Int), show(Int), dismiss(Int), hangUp, tasks, unfold }
     let kind: Kind, title: String, text: String
     var detail = "", buttons: [Button] = []
     /// Work out of sight that just goes on: how many tasks there are. Then it is only a ring and this number.

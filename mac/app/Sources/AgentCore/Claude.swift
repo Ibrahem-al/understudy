@@ -7,6 +7,8 @@ package enum Model: String, Sendable { case haiku = "claude-haiku-5-5", sonnet =
 
 package struct Reply {
     package var blocks: [[String: Any]] = [], stop = "", first = 0.0, total = 0.0, dollars = 0.0, input = 0, cached = 0, output = 0
+    /// How long it had to wait before Claude could be asked at all.
+    package var held = 0.0
     package var text: String { blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined() }
 }
 
@@ -46,7 +48,7 @@ package actor Purse {
 }
 
 package final class Claude: @unchecked Sendable {
-    private let key: String, session: URLSession
+    private let key: String, session: URLSession, pace: Double
     package let purse: Purse
 
     package init(purse: Purse) throws {
@@ -62,7 +64,24 @@ package final class Claude: @unchecked Sendable {
         c.timeoutIntervalForRequest = 60
         c.httpMaximumConnectionsPerHost = 20
         session = URLSession(configuration: c)
+        pace = 1
     }
+    /// For a test: whatever answers in place of Claude, and how much faster than usual it is asked again.
+    init(purse: Purse, answers: AnyClass, pace: Double) {
+        (self.purse, self.pace, key) = (purse, pace, "none")
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [answers]
+        session = URLSession(configuration: c)
+    }
+
+    /// Why nothing comes back for now. It passes by itself.
+    package enum Wait: Sendable { case offline, busy }
+    /// `after`: the seconds the server wants to be left alone.
+    private struct Passing: Error { let why: Wait?, after: Double? }
+    /// Claude has said no. `description` is for the user, and `said` for the steps of the task.
+    package struct Refused: Error, CustomStringConvertible { package let description: String, said: String }
+    /// It has waited long enough. The task can go on later.
+    private static func ended(_ why: String) -> Refused { Refused(description: why, said: why) }
 
     /// Opens the connection ahead of time, so the first answer of a task comes sooner.
     package func warm() {
@@ -71,7 +90,8 @@ package final class Claude: @unchecked Sendable {
         session.dataTask(with: r) { _, _, _ in }.resume()
     }
 
-    package func send(_ model: Model, system: String, tools: [[String: Any]] = [], messages: [[String: Any]]) async throws -> Reply {
+    /// Without internet it waits for 15 minutes, and for 4 when Claude is too busy. `waits` hears what for, and nil once it goes on.
+    package func send(_ model: Model, system: String, tools: [[String: Any]] = [], messages: [[String: Any]], waits: (Wait?) -> Void = { _ in }) async throws -> Reply {
         var body: [String: Any] = ["model": model.rawValue, "max_tokens": 4000, "stream": true, "messages": messages, "output_config": ["effort": "low"],
                                    "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]], "cache_control": ["type": "ephemeral"]]
         if !tools.isEmpty { body["tools"] = tools }
@@ -79,41 +99,76 @@ package final class Claude: @unchecked Sendable {
         r.httpMethod = "POST"
         for (k, v) in ["content-type": "application/json", "x-api-key": key, "anthropic-version": "2026-10-21"] { r.setValue(v, forHTTPHeaderField: k) }
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
-        for attempt in 0... {
+        var since: Double?, began: Double?, last: Wait?, told: Wait?, tries = 0, broken = 0
+        while true {
             try Task.checkCancellation()
             try await purse.check()
+            let start = Awake.now
             do {
-                let start = Date(), (bytes, response) = try await session.bytes(for: r), code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 200 { return try await read(bytes, model, start) }
-                var text = ""
-                for try await line in bytes.lines { text += line }
-                guard [429, 500, 502, 503, 529].contains(code), attempt < 4 else { throw Failure(Self.explain(code, text)) }
-            } catch let e as URLError {
-                if e.code == .cancelled || Task.isCancelled { throw CancellationError() }
-                guard attempt < 2 else { throw Failure(e.code == .notConnectedToInternet ? "there is no internet connection" : "Claude can't be reached: \(e.localizedDescription)") }
+                var reply = try await once(r, model)
+                reply.held = began.map { start - $0 } ?? 0
+                if told != nil { waits(nil) }
+                return reply
+            } catch let p as Passing {
+                try Task.checkCancellation()
+                // What it waits for now has a time of its own: the internet is back, and Claude is busy.
+                if p.why != last { (last, since) = (p.why, start) }
+                (began, tries) = (began ?? start, tries + 1)
+                if p.why == nil { broken += 1; if broken > 3 { throw Self.ended("Claude’s answers keep breaking off") } }
+                if p.why != .offline, let s = since, Awake.now - s > 240 / pace { throw Self.ended("Claude has been too busy for some minutes") }
+                if p.why == .offline, let s = since, Awake.now - s > 900 / pace { throw Self.ended("there has been no internet for 15 minutes") }
+                if let b = began, Awake.now - b > 1200 / pace { throw Self.ended("Claude couldn’t be reached for 20 minutes") }
+                // Most of it is over with the next try, and then nobody needs to hear of it.
+                if let w = p.why, told != w, tries > 1 { told = w; waits(w) }
+                try await Task.sleep(for: .seconds(min(max(p.after ?? 0, min(pow(2, Double(tries - 1)) / 2, p.why == .offline ? 4 : 10)), 60) / pace))
             }
-            try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
         }
-        fatalError()
+    }
+    private static let offline: Set<URLError.Code> = [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .timedOut, .dataNotAllowed, .internationalRoamingOff, .callIsActive]
+    private func once(_ r: URLRequest, _ model: Model) async throws -> Reply {
+        do {
+            Timeline.mark("request sent, \(r.httpBody?.count ?? 0) bytes")
+            let start = Date(), (bytes, response) = try await session.bytes(for: r), http = response as? HTTPURLResponse, code = http?.statusCode ?? 0
+            if code == 200 { return try await read(bytes, model, start) }
+            var text = ""
+            for try await line in bytes.lines { text += line }
+            if [408, 429, 500, 502, 503, 504, 529].contains(code), !text.contains("credit balance") { throw Passing(why: .busy, after: http?.value(forHTTPHeaderField: "retry-after").flatMap(Double.init)) }
+            throw Refused(description: Self.explain(code, text), said: "error \(code): \(text.prefix(300))")
+        } catch let e as URLError {
+            if e.code == .cancelled || Task.isCancelled { throw CancellationError() }
+            guard Self.offline.contains(e.code) else { throw Refused(description: "Claude can’t be reached over this network", said: e.localizedDescription) }
+            throw Passing(why: .offline, after: nil)
+        }
     }
 
+    /// In plain words. What exactly the server said is no help to the user.
     static func explain(_ code: Int, _ text: String) -> String {
         if text.contains("credit balance") { return "the Claude credit is used up" }
         if code == 401 || code == 403 { return "Claude did not accept the key" }
-        if code == 429 || code == 529 { return "Claude is too busy right now" }
-        return "Claude answered with error \(code): \(text.prefix(300))"
+        if code == 413 || text.contains("too long") { return "it has become too long for Claude. Give me the rest as a new task" }
+        return "something went wrong at Claude (error \(code))"
     }
 
     private func read(_ bytes: URLSession.AsyncBytes, _ model: Model, _ start: Date) async throws -> Reply {
-        var reply = Reply(), json: [Int: String] = [:], usage: [String: Int] = [:]
-        for try await line in bytes.lines where line.hasPrefix("data:") {
-            guard let d = try JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8)) as? [String: Any], let type = d["type"] as? String else { continue }
+        var reply = Reply(), json: [Int: String] = [:], usage: [String: Int] = [:], isWhole = false
+        // What has been said so far costs something, also when the rest never comes.
+        func cost() -> Double {
+            let p = model.price
+            func n(_ k: String) -> Double { Double(usage[k] ?? 0) }
+            return (n("input_tokens") * p.0 + n("cache_creation_input_tokens") * p.1 + n("cache_read_input_tokens") * p.2 + n("output_tokens") * p.3) / 1e6
+        }
+        func take(_ u: Any?) { for (k, v) in u as? [String: Any] ?? [:] { if let n = v as? Int { usage[k] = n } } }
+        do { try await hear() } catch { await purse.add(cost()); throw error }
+        func hear() async throws { for try await line in bytes.lines where line.hasPrefix("data:") {
+            guard let d = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8)) as? [String: Any], let type = d["type"] as? String else { throw Passing(why: nil, after: nil) }
             let i = d["index"] as? Int ?? 0
             switch type {
-            case "message_start": take((d["message"] as? [String: Any])?["usage"])
+            case "message_start": take((d["message"] as? [String: Any])?["usage"]); Timeline.mark("the answer begins")
             case "content_block_start":
                 if reply.first == 0 { reply.first = -start.timeIntervalSinceNow }
                 reply.blocks.append(d["content_block"] as? [String: Any] ?? [:])
+                Timeline.mark("block \(i) begins: \(reply.blocks[i]["type"] as? String ?? "") \(reply.blocks[i]["name"] as? String ?? "")")
+            case "content_block_stop": Timeline.mark("block \(i) complete")
             case "content_block_delta":
                 guard let x = d["delta"] as? [String: Any], reply.blocks.indices.contains(i) else { continue }
                 func append(_ k: String) { reply.blocks[i][k] = (reply.blocks[i][k] as? String ?? "") + (x[k] as? String ?? "") }
@@ -127,19 +182,28 @@ package final class Claude: @unchecked Sendable {
             case "message_delta":
                 reply.stop = (d["delta"] as? [String: Any])?["stop_reason"] as? String ?? reply.stop
                 take(d["usage"])
-            case "error": throw Failure("stream error: \(line.prefix(300))")
+            case "message_stop": isWhole = true
+            case "error":
+                let e = d["error"] as? [String: Any], kind = e?["type"] as? String ?? ""
+                if ["overloaded_error", "rate_limit_error"].contains(kind) { throw Passing(why: .busy, after: nil) }
+                if ["api_error", "timeout_error", ""].contains(kind) { throw Passing(why: nil, after: nil) }
+                throw Refused(description: Self.explain(0, "\(e?["message"] ?? "")").replacingOccurrences(of: " (error 0)", with: ""), said: "\(line.prefix(300))")
             default: break
             }
+        } }
+        for (i, s) in json where !s.isEmpty {
+            guard let input = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] else { if reply.stop == "max_tokens" { continue }; isWhole = false; break }
+            reply.blocks[i]["input"] = input
         }
-        func take(_ u: Any?) { for (k, v) in u as? [String: Any] ?? [:] { if let n = v as? Int { usage[k] = n } } }
-        for (i, s) in json where !s.isEmpty { reply.blocks[i]["input"] = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) ?? [String: Any]() }
-        let p = model.price, fresh = usage["input_tokens"] ?? 0, write = usage["cache_creation_input_tokens"] ?? 0
+        guard isWhole else { await purse.add(cost()); throw Passing(why: nil, after: nil) }
+        let fresh = usage["input_tokens"] ?? 0, write = usage["cache_creation_input_tokens"] ?? 0
         reply.cached = usage["cache_read_input_tokens"] ?? 0
         reply.output = usage["output_tokens"] ?? 0
         reply.input = fresh + write + reply.cached
-        reply.dollars = (Double(fresh) * p.0 + Double(write) * p.1 + Double(reply.cached) * p.2 + Double(reply.output) * p.3) / 1e6
+        reply.dollars = cost()
         reply.total = -start.timeIntervalSinceNow
         await purse.add(reply.dollars)
+        Timeline.mark("the answer is complete: new \(fresh), written \(write), read \(reply.cached), out \(reply.output)")
         return reply
     }
 }

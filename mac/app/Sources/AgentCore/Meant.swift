@@ -10,7 +10,7 @@ enum Meant {
     }
     /// "Don't forget to look in my mail" is no "no".
     private static func plain(_ line: String) -> String {
-        Words.clean(line).replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: #"(n't|\b(dont|do not|not|never)) forget (to |about )?"#, with: " ", options: [.regularExpression, .caseInsensitive])
+        Words.clean(line).replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: #"\bnever-?mind\b"#, with: "never mind", options: [.regularExpression, .caseInsensitive]).replacingOccurrences(of: #"(n't|\b(dont|do not|not|never)) forget (to |about )?"#, with: " ", options: [.regularExpression, .caseInsensitive])
     }
     private static let no = #"(?:n't|\b(?:dont|do not|not|never|without|except|besides|ignore|skip|forget|leave out|stay out|keep out|stay away|keep away|nvm+(?= [\p{L}\p{N}])))\b"#
     /// How far a "no" goes: to the end of the sentence, or to ", just …".
@@ -63,12 +63,12 @@ enum Meant {
     private static let calls: [String: [String]] = [
         "youtube.com": ["youtube"], "x.com": ["twitter", "on x"], "twitter.com": ["twitter"], "facebook.com": ["facebook"], "github.com": ["github"], "linkedin.com": ["linkedin"], "stackoverflow.com": ["stack overflow"], "bestbuy.com": ["best buy"], "homedepot.com": ["home depot"],
         "google.com": ["google"], "apple.com": ["apple"], "microsoft.com": ["microsoft"], "openai.com": ["openai"], "chatgpt.com": ["chatgpt"], "claude.ai": ["claude"], "anthropic.com": ["anthropic"], "twitch.tv": ["twitch"], "notion.so": ["notion"], "zoom.us": ["zoom"], "linear.app": ["linear"], "figma.com": ["figma"],
-        "huggingface.co": ["hugging face"], "wikipedia.org": ["wikipedia"], "nytimes.com": ["new york times", "ny times"], "washingtonpost.com": ["washington post"], "spotify.com": ["spotify"], "soundcloud.com": ["soundcloud"], "primevideo.com": ["prime video"], "disneyplus.com": ["disney plus", "disney"], "max.com": ["hbo max"], "target.com": ["target"], "example.edu": ["schoolweb"], "docs.google.com/forms": ["google form"], "sites.google.com": ["google site"], "script.google.com": ["apps script"], "forms.office.com": ["microsoft form", "office form"], "forms.cloud.microsoft": ["microsoft form", "office form"],
+        "huggingface.co": ["hugging face"], "wikipedia.org": ["wikipedia"], "nytimes.com": ["new york times", "ny times"], "washingtonpost.com": ["washington post"], "spotify.com": ["spotify"], "soundcloud.com": ["soundcloud"], "primevideo.com": ["prime video"], "disneyplus.com": ["disney plus", "disney"], "max.com": ["hbo max"], "target.com": ["target"], "example.edu": ["schoolweb"], "docs.google.com/forms": ["google form"], "sites.google.com": ["google site"], "script.google.com": ["apps script"], "forms.office.com": ["microsoft form", "office form"], "forms.cloud.microsoft": ["microsoft form", "office form"], "forms.microsoft.com": ["microsoft form", "office form"], "customervoice.microsoft.com": ["microsoft form", "customer voice"],
     ]
     /// Where anybody can put a page of their own under Google's or Microsoft's name, and gets what is entered there. So it isn't the site that has the user's mail. nil elsewhere.
     static func published(_ u: URL) -> String? {
         switch (u.host()?.lowercased() ?? "").trimmingCharacters(in: .init(charactersIn: ".")) {
-        case let h where ["script.google.com", "script.googleusercontent.com", "sites.google.com", "forms.office.com", "forms.cloud.microsoft"].contains(h): h
+        case let h where ["script.google.com", "script.googleusercontent.com", "sites.google.com", "forms.office.com", "forms.cloud.microsoft", "forms.microsoft.com", "customervoice.microsoft.com"].contains(h): h
         case "docs.google.com" where has(u.path(percentEncoded: false) + "/", #"^/(a/[^/]+/)?forms/"#): "docs.google.com/forms"
         default: nil
         }
@@ -108,7 +108,7 @@ enum Meant {
     static func app(_ title: String, in wish: String) -> Bool {
         named(wish) { w in
             if Front.isNamed(title, in: w) { return true }
-            return uses[title.lowercased().replacingOccurrences(of: #"^(google|microsoft|adobe|apple) "#, with: "", options: .regularExpression)].map { has(w, #"\b("# + $0 + #")\b"#) } ?? false
+            return Rules.called(title).lazy.compactMap { uses[$0.lowercased()] }.contains { has(w, #"\b("# + $0 + #")\b"#) }
         }
     }
     private static let uses = ["notes": "notes?|write (it |this |that )?down|jot", "reminders": "remind(er|ers)?|to-?do( list)?", "calendar": "calendar|appointments?|events?|meetings?|schedule", "music": "songs?|music|playlists?|albums?", "photos": "photos?|pictures?", "maps": "maps?|directions|route", "finder": "files?|folders?|desktop|downloads|documents",

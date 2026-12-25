@@ -32,6 +32,13 @@ package enum Rules {
     private static let chatting = ["slack.com", "discord.com", "teams.microsoft.com", "teams.live.com", "instagram.com", "facebook.com", "x.com", "twitter.com", "linkedin.com", "snapchat.com", "signal.org", "proton.me"]
     private static let openInfo = ["docs.stripe.com", "newsroom.paypal-corp.com", "exchange.adobe.com"]
 
+    /// A page of those that somebody only passes through to sign in elsewhere, such as login.gov. That is up to the user, and nothing is read there.
+    static func isSignInOnTheWay(_ u: URL) -> Bool {
+        let h = u.host() ?? ""
+        // The front page of login.gov is only called like a place to sign in.
+        return u.scheme == "https" && !["login.gov", "www.login.gov"].contains(h) && (["secure.login.gov", "api.id.me"].contains(h) || secrets.contains { h == $0 || h.hasSuffix("." + $0) } && SignedOut.looksLikeSignIn(u, away: true))
+    }
+
     /// Whether a login for this site also opens the user's mail or messages somewhere on it: "google.com" does, because of Gmail.
     package static func holdsMessages(_ site: String) -> Bool { !openInfo.contains(site) && has(site, mailHosts) || (personal + chatting + chatHosts).contains { $0 == site || $0.hasSuffix("." + site) || site.hasSuffix("." + $0) } }
 
@@ -88,8 +95,45 @@ package enum Rules {
     package static func find(_ app: String) -> String? {
         if app.contains("/") { return real(app) }
         if let p = folders.lazy.compactMap({ real($0 + app + (app.lowercased().hasSuffix(".app") ? "" : ".app")) }).first { return p }
-        return app.contains(".") ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: app).flatMap { real($0.path) } : nil
+        return app.contains(".") ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: app).flatMap { real($0.path) } ?? installed.find(app) : installed.find(app)
     }
+    /// What people call an app: its whole name, also without its maker's or its year. "Close the book" isn't about Font Book.
+    static func called(_ title: String) -> [String] {
+        let short = title.replacingOccurrences(of: #"^(Google|Microsoft|Adobe|Apple|Autodesk) |(\.us| \(Beta\))$"#, with: "", options: .regularExpression)
+        return [title, short, short.replacingOccurrences(of: #" 20\d\d$"#, with: "", options: .regularExpression)]
+    }
+    /// The apps on this Mac by the names people use, because the file may be called something else: "Roblox Studio" is RobloxStudio.app, "Word" is Microsoft Word.app,
+    /// and Photoshop lies in a folder of its own. Only a name that fits a single app counts.
+    package final class Installed: @unchecked Sendable {
+        private let folders: [String], lock = NSLock()
+        private var apps: [(path: String, file: Set<String>, own: Set<String>)] = [], read = Date.distantPast
+        package init(_ folders: [String]) { self.folders = folders }
+        private static func plain(_ s: String) -> String { s.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter { $0.isLetter || $0.isNumber } }
+        private static func names(_ s: String) -> Set<String> { Set(called(s).map(plain)).subtracting([""]) }
+        private func look() {
+            func inside(_ d: String) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).filter { !$0.hasPrefix(".") }.map { (d as NSString).appendingPathComponent($0) } }
+            func isApp(_ p: String) -> Bool { p.lowercased().hasSuffix(".app") }
+            let here = folders.flatMap(inside), below = here.filter { !isApp($0) && URL(fileURLWithPath: $0).hasDirectoryPath }.flatMap(inside)
+            apps = Set((here + below).filter(isApp).compactMap(real)).map { p in
+                let i = info(p) ?? [:]
+                return (p, Self.names(title(p)), ["CFBundleName", "CFBundleDisplayName"].compactMap { i[$0] as? String }.reduce(into: []) { $0.formUnion(Self.names($1)) })
+            }
+            read = Date()
+        }
+        package func find(_ name: String) -> String? {
+            let n = Self.plain(name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name)
+            guard n.count > 1 else { return nil }
+            lock.lock()
+            defer { lock.unlock() }
+            if read.timeIntervalSinceNow < -60 { look() }
+            // One that has gone meanwhile is none.
+            func only(_ f: ((path: String, file: Set<String>, own: Set<String>)) -> Bool) -> String? { let a = apps.filter(f); return a.count == 1 ? real(a[0].path) : nil }
+            return only { $0.file.contains(n) } ?? only { $0.file.contains(n) || $0.own.contains(n) }
+        }
+    }
+    private static let installed = Installed(folders)
+    /// Looks through them ahead of time.
+    package static func readApps() { _ = installed.find("none of them") }
     /// Whether this is an app itself. Anything else that is opened goes to whatever program is set for it, and past the rules for that one: a place to
     /// a Studio that is not kept apart, a script to the Terminal.
     /// Its program has to lie in it: with a link instead, a harmless bundle would open another app under its own name. And not a part of another app,
@@ -137,10 +181,11 @@ package enum Rules {
     /// The same for the user's own app in front of them, where more is at stake than in a hidden copy: banks, everything that takes commands for the whole
     /// Mac, and windows that show another device with all that is open there.
     static func theirApp(_ path: String) -> String? {
-        if let no = app(path, askedByUser: true) { return no }
         let known = names(of: path)
-        if isMoney(path) { return "\(title(path)) is a banking or payment app, and those are off limits" }
+        // First, because some of these open web addresses as well, and would be called a browser.
         if known.contains(where: { has($0, commanding) }) { return "\(title(path)) can give commands to the whole Mac, so it is off limits" }
+        if let no = app(path, askedByUser: true) { return no }
+        if isMoney(path) { return "\(title(path)) is a banking or payment app, and those are off limits" }
         if known.contains(where: { has($0, guarding) }) { return "\(title(path)) is for passwords or security, or controls other computers, so it is off limits" }
         if known.contains(where: { $0.contains("terminal") }) || !known.isDisjoint(with: ["disk utility", "migration assistant", "directory utility", "wireless diagnostics", "time machine"]) { return "\(title(path)) can change passwords, security or the whole Mac, so it is off limits" }
         if !known.isDisjoint(with: ["iphone mirroring", "com.apple.screencontinuity", "screen sharing", "com.apple.screensharing"]) { return "\(title(path)) shows another device, with everything that is open there, so it is off limits" }

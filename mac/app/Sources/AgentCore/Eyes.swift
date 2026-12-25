@@ -33,6 +33,12 @@ struct Busy: Error, CustomStringConvertible {
     var description: String { "\(name) isn't answering right now" }
 }
 
+/// Their app isn't open any more. A task can go on without it, or open it again.
+struct Quit: Error, CustomStringConvertible {
+    let name: String
+    var description: String { "\(name) isn't open any more" }
+}
+
 /// With this app's own permission.
 final class OwnEyes: Eyes, @unchecked Sendable {
     private let app: AXUIElement

@@ -462,6 +462,76 @@ import WebKit
         let r = try await session(f).open("https://mine.example/login")
         #expect(r.text.contains("Hello Ada") && !r.failed && looks.count == 13, "\(r.text) \(looks)")
     }
+    /// On the way in it goes over a page that is off limits and one without encryption. No script runs there, and it is no end either.
+    @Test func theirTurnGoesOverOtherPlaces() async throws {
+        let safari = safari()
+        var looks: [Bool] = [], turns = 0
+        @MainActor func show(_ html: String, _ address: String) async throws {
+            safari.pages[0].web.loadHTMLString(html, baseURL: u(address))
+            safari.pages[0].address = address
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        let f = front(safari, turn: { site, isIn in
+            turns += 1
+            for a in ["https://secure.login.gov/", "https://account.live.com/password", "http://mine.example/back"] {
+                try await show("<title>Go on</title><p>Hello", a)
+                for _ in 0..<8 { looks.append(await isIn()) }
+            }
+            #expect(!looks.contains(true) && !safari.ran.contains { $0.contains("login.gov") || $0.contains("live.com") })
+            try await show("<title>In</title><h1>Hello Ada</h1><a href=/out>Sign out</a>", "https://mine.example/home")
+            for _ in 0..<2 { looks.append(await isIn()) }
+            return looks.last == true
+        })
+        let s = session(f)
+        #expect(try await s.open("https://mine.example/login").text.contains("Hello Ada") && turns == 1, "\(looks)")
+        // The model has pressed "Sign in with login.gov" itself. It is the user's turn there as well, and other pages of the kind stay closed.
+        looks = []
+        let n = safari.ran.count
+        try await show("<title>login.gov</title><form><input type=password></form>", "https://secure.login.gov/")
+        let r = try await s.look()
+        #expect(r.text.contains("Hello Ada") && turns == 2 && !s.refused, "\(r.text)")
+        #expect(!safari.ran.dropFirst(n).contains { $0.contains("login.gov") })
+        try await show("<title>Passwords</title><h1>Your passwords</h1>", "https://passwords.google.com/")
+        #expect(try await s.look().text.contains("off limits") && s.refused && turns == 2)
+        for a in ["https://secure.login.gov/", "https://account.live.com/login", "https://api.id.me/en/session/new"] { #expect(Rules.isSignInOnTheWay(u(a)), "\(a)") }
+        for a in ["https://chase.com/login", "https://passwords.google.com/", "https://myaccount.google.com/security", "http://secure.login.gov/", "https://login.gov/help", "https://secure.login.gov.evil.example/", "https://bitwarden.com/pricing"] { #expect(!Rules.isSignInOnTheWay(u(a)), "\(a)") }
+    }
+    /// A page that wants to see first that somebody is human. Many let one through by themselves, and the others are for the user.
+    @Test func theyShowThatTheyAreHuman() async throws {
+        let safari = safari(), check = "<title>Just a moment...</title><div id=challenge-stage>Verify you are human<input type=checkbox></div>"
+        var proofs: [String] = [], says = true, isThere = false
+        safari.page = { [check] a in a.path() == "/guarded" && !isThere ? check : a.path() == "/quick" ? check + "<script>setTimeout(()=>{document.title='Pancakes';document.body.innerHTML='<h1>Pancakes</h1>'},150)</script>" : Self.page(a) ?? "<title>Pancakes</title><h1>Pancakes</h1>" }
+        let f = Front(safari: safari, knowsPrivate: true, apps: .init(running: { [] }, open: { _ in }), media: { _ in "" }, turn: { _, _ in Issue.record("no sign-in here"); return false }, sure: { _, _ in false }, proof: { site, isThrough in
+            proofs.append(site)
+            #expect(await !isThrough())
+            #expect(await !isThrough())
+            guard says else { return false }
+            isThere = true
+            safari.pages[0].web.loadHTMLString("<title>Pancakes</title><h1>Pancakes</h1>", baseURL: self.u("https://shop.example/guarded"))
+            for _ in 0..<30 { try await Task.sleep(for: .milliseconds(50)); if await isThrough() { return true } }
+            return false
+        })
+        let s = session(f)
+        s.hurry = 10
+        #expect(try await s.open("https://shop.example/quick").text.contains("Pancakes") && proofs.isEmpty)
+        let r = try await s.open("https://shop.example/guarded")
+        #expect(r.text.contains("Pancakes") && !r.text.contains("Verify you are human") && proofs == ["shop.example"], "\(r.text)")
+        // The model has seen one that wasn't recognized.
+        safari.pages[0].web.loadHTMLString("<title>Shop</title><p>Pick all the bridges", baseURL: u("https://shop.example/odd"))
+        safari.pages[0].address = "https://shop.example/odd"
+        (says, isThere) = (false, false)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await s.handOver(isProof: true)?.text.contains("doesn't want to do that now") == true && proofs.count == 2)
+        #expect(try await s.open("https://shop.example/guarded").text.contains("doesn't want to do that now") && s.refused && proofs.count == 3)
+        // Ordinary pages that only have such a thing in a corner, or are about it.
+        for (html, isOne) in [("<title>Captcha explained</title><h1>What is a captcha?</h1>", false), ("<title>Pancakes</title><iframe src='https://www.google.com/recaptcha/api2/anchor' width=256 height=60></iframe>", false), ("<title>Pancakes</title><iframe src='https://www.google.com/recaptcha/api2/bframe?x' width=400 height=580></iframe>", true),
+                              ("<title>Pancakes</title><iframe style='visibility:hidden' src='https://www.google.com/recaptcha/api2/bframe?x' width=400 height=580></iframe>", false), ("<title>Attention Required! | Cloudflare</title><h1>Sorry</h1>", true)] {
+            safari.page = { _ in html }
+            let w = try await SafariSurface(u("https://shop.example/x"), bridge: safari)
+            try await w.settle()
+            #expect((try await w.kind() == .check) == isOne, "\(html)")
+        }
+    }
     @Test func theOpenTabIsUsedAndNoSecondOne() async throws {
         let safari = safari()
         safari.add(u("https://paper.example/news"))
@@ -604,13 +674,20 @@ import WebKit
     @Test func saidAndDoneWithoutAModel() {
         let all: [(Words.Quick, [String])] = [
             (.media(.pause), ["Pause", "pause it", "pause the song that is playing in this browser", "please pause the music", "can you pause this video", "pause the video I'm watching", "stop the music", "pause whatever's playing", "hey, pause the song for a second", "pause the music in the background"]),
-            (.media(.play), ["play", "Resume the video", "unpause it", "play the video again", "continue the music"]),
+            (.media(.play), ["play", "Resume the video", "unpause it", "play the video again", "continue the music", "play the youtube video", "resume spotify"]),
             (.media(.next), ["skip this song", "next song", "play the next track", "skip"]), (.media(.previous), ["previous song", "go back to the previous track"]),
             (.closeAll, ["Close all browser tabs", "close all my tabs", "please close all of the open tabs in Safari", "close every tab", "close all the tabs I have open"]),
             (.closeTab, ["close this tab", "Close the current tab."]), (.nextTab, ["next tab", "go to the next tab"]), (.previousTab, ["switch to the previous tab"]),
         ]
         for (q, some) in all { for s in some { #expect(Words.quick(s) == q, "\(s)") } }
-        for s in ["pause the video and open youtube", "play despacito", "play the song Hello by Adele", "close all tabs except youtube", "close all my YouTube tabs", "continue", "stop", "resume", "start", "next", "skip the introduction", "close the window", "play", "pause the download"].dropLast(2) + ["pause the download"] { #expect(Words.quick(s) == nil, "\(s)") }
+        for s in ["pause the video and open youtube", "play despacito", "play youtube", "Play Spotify", "play the song Hello by Adele", "close all tabs except youtube", "close all my YouTube tabs", "continue", "stop", "resume", "start", "next", "skip the introduction", "close the window", "play", "pause the download"].dropLast(2) + ["pause the download"] { #expect(Words.quick(s) == nil, "\(s)") }
+    }
+    /// "Skip it" may be about the song or about anything else in front of them.
+    @Test func whatIsAboutTheSoundOnlyWhenThereIsSome() {
+        for s in ["skip", "Skip it.", "skip this one", "next one", "hold it"] where Words.quick(s) != nil { #expect(Words.saysNoPlayer(s), "\(s)") }
+        #expect(Words.quick("skip it") != nil)
+        for s in ["next song", "pause", "pause it", "skip this song", "resume the video", "pause the video", "play", "close all tabs", "mute"] { #expect(!Words.saysNoPlayer(s), "\(s)") }
+        for s in ["play music on Spotify", "play the video on YouTube", "start the music on spotify please", "play Spotify music", "play my Spotify playlist", "play YouTube music"] { #expect(Words.quick(s) == nil, "\(s): \(String(describing: Words.quick(s)))") }
     }
     @Test func inFrontUnlessTheySayOtherwise() {
         for s in ["I won't start before Monday, find me a flight", "find a movie I haven't watched yet", "don't play the video", "the page won't open, try another one"] { #expect(Words.background(s) != true, "\(s)") }
@@ -629,7 +706,13 @@ import WebKit
         pressed = 0
         #expect(try await run(.pause) { on = pressed == 1 ? [5, 6] : [5] }.contains("took it back") && pressed == 2)
         on = []
-        #expect(try await run(.play) {}.contains("nothing started"))
+        #expect(try await run(.play) {} == Media.nothing)
+        // The model hears what it can do then.
+        var f = Front(safari: safari(), knowsPrivate: true, apps: .init(running: { [] }, open: { _ in }), media: { _ in Media.nothing }, turn: { _, _ in false }, sure: { _, _ in false })
+        let r = try await f.play(.play)
+        #expect(r.failed && r.text.contains("press play there"))
+        f = front(safari())
+        #expect(try await !f.play(.play).failed)
     }
     @Test func aMissingSwitchIsWaitedFor() async throws {
         let safari = safari()
@@ -758,7 +841,7 @@ import WebKit
     /// What they have said last wins, for sites and apps as well as for mail.
     @Test func whatTheyTookBack() {
         let later = "\nLater the user added: "
-        for w in ["never mind GitHub, just the weather", "forget about GitHub", "actually don't use github", "nvm github, find it on npm", "not on GitHub", "skip GitHub please", "leave github out of it", "no, not GitHub", "nvm just open the weather", "use npm instead of github"] {
+        for w in ["never mind GitHub, just the weather", "nevermind github, just the weather", "forget about GitHub", "actually don't use github", "nvm github, find it on npm", "not on GitHub", "skip GitHub please", "leave github out of it", "no, not GitHub", "nvm just open the weather", "use npm instead of github"] {
             #expect(!Meant.names("github.com", in: "look it up on github" + later + w) && !Meant.names("github.com", in: "look it up on github" + later + w, closely: true), "\(w)")
         }
         for w in ["don't sign out of GitHub", "do not post anything on GitHub", "don't forget to look at the newest one", "nvm just open the newest one", "just the first page", "the one with the most stars, not the others"] { #expect(Meant.names("github.com", in: "look it up on github" + later + w), "\(w)") }
@@ -767,7 +850,7 @@ import WebKit
         #expect(Meant.names("telorix.com", in: "find me a table at telorix in the background and show it once it's booked, actually nvm just open up the page where telorix takes bookings"))
         #expect(!Meant.app("Notes", in: "write it in my notes" + later + "never mind the notes, just tell me") && Meant.app("Notes", in: "write it in my notes" + later + "don't delete any notes"))
         let mail = u("https://mail.google.com/mail/u/0/")
-        for w in ["never mind Gmail, just the weather", "forget my mail", "nvm just open the weather", "leave my inbox alone"] { #expect(!Meant.messages(at: mail, in: "check my gmail" + later + w), "\(w)") }
+        for w in ["never mind Gmail, just the weather", "nevermind gmail, just the weather", "Nevermind the mail", "forget my mail", "nvm just open the weather", "leave my inbox alone"] { #expect(!Meant.messages(at: mail, in: "check my gmail" + later + w), "\(w)") }
         #expect(Meant.messages(at: mail, in: "don't forget to check my mail") && Meant.messages(at: mail, in: "look at my newest mail, nvm open the one from Bob") && !Meant.messages(at: mail, in: "check my mail, nvm just open the weather"))
     }
     /// Before it gets to know what was read elsewhere.
@@ -815,7 +898,7 @@ import WebKit
     }
     /// Only these put a task off. Everything else is for now.
     @Test func laterOnlyInTheirWords() {
-        for (s, g) in [("find me a flight to Rome later", "Find me a flight to Rome"), ("Later, clean up my downloads folder.", "Clean up my downloads folder"), ("after that, open YouTube", "Open YouTube"), ("when you're done, summarize this page", "Summarize this page"), ("open github once you're finished with that", "Open github"), ("open the video later", "Open the video"), ("check what's new when you're done", "Check what's new"), ("add book a table to your list", "Book a table"), ("add find me a flight to the queue", "Find me a flight"), ("find me a hotel in Lisbon and add it to the end of the queue", "Find me a hotel in Lisbon"), ("put this at the end of the line: write a note about the bridge", "Write a note about the bridge"), ("send the mail to Grace later", "Send the mail to Grace"), ("look for a table for two later", "Look for a table for two"), ("summarize it later", "Summarize it"), ("ok, do the translation, then please open my notes later on", nil)] as [(String, String?)] { #expect(g == nil || Words.later(s) == g, "\(s) \(Words.later(s) ?? "-")") }
-        for s in ["open up Sam's newest video", "add this video to watch later", "remind me later to call Grace", "add this song to the queue", "add milk to my shopping list", "find a later flight", "look up what happened later that day", "add milk to the list", "write a mail to Grace that I come later today", "find the video about queues", "is this open later tonight", "what comes after that", "see you later", "open the todo list", "check if it's going to rain later", "find a restaurant that's open later", "find restaurants open later", "look up what happened after that", "find out who won afterwards", "add buy milk to my to-do list", "add buy milk to my list", "find flights leaving later", "tell Grace I'll call her later", "send mom a message that I'll be home later", "reply to Bob that we can talk later", "email the dean that I'll send the form later", "write Grace that I can't make it until later", "tell Grace to call me later", "tell Grace I'll call her once it's done", "open it now, not later"] { #expect(Words.later(s) == nil, "\(s) \(Words.later(s) ?? "-")") }
+        for (s, g) in [("find me a flight to Rome later", "Find me a flight to Rome"), ("Later, clean up my downloads folder.", "Clean up my downloads folder"), ("after that, open YouTube", "Open YouTube"), ("when you're done, summarize this page", "Summarize this page"), ("open github once you're finished with that", "Open github"), ("open the video later", "Open the video"), ("check what's new when you're done", "Check what's new"), ("add book a table to your list", "Book a table"), ("add buy a train ticket to the queue", "Buy a train ticket"), ("Later, email Sam the list", "Email Sam the list"), ("When you're done, send Alex the list", "Send Alex the list"), ("add order a pizza to the task list", "Order a pizza"), ("add find a hotel to the end of your list", "Find a hotel"), ("check the weather later", "Check the weather"), ("add find me a flight to the queue", "Find me a flight"), ("find me a hotel in Lisbon and add it to the end of the queue", "Find me a hotel in Lisbon"), ("put this at the end of the line: write a note about the bridge", "Write a note about the bridge"), ("send the mail to Grace later", "Send the mail to Grace"), ("look for a table for two later", "Look for a table for two"), ("summarize it later", "Summarize it"), ("ok, do the translation, then please open my notes later on", nil)] as [(String, String?)] { #expect(g == nil || Words.later(s) == g, "\(s) \(Words.later(s) ?? "-")") }
+        for s in ["open up Sam's newest video", "add this video to watch later", "remind me later to call Grace", "add this song to the queue", "add milk to my shopping list", "find a later flight", "look up what happened later that day", "add milk to the list", "write a mail to Grace that I come later today", "find the video about queues", "is this open later tonight", "what comes after that", "see you later", "open the todo list", "check if it's going to rain later", "find a restaurant that's open later", "find restaurants open later", "look up what happened after that", "find out who won afterwards", "add buy milk to my to-do list", "add buy milk to my list", "find flights leaving later", "tell Grace I'll call her later", "send mom a message that I'll be home later", "reply to Bob that we can talk later", "email the dean that I'll send the form later", "write Grace that I can't make it until later", "tell Grace to call me later", "tell Grace I'll call her once it's done", "open it now, not later", "add buy milk to the list", "put call mom on the list", "Add buy milk to the list, please", "Add to the list: buy milk", "Add read chapter 5 to the list", "Message Alex talk later", "text Sam see you later", "tell Alex we'll catch up later"] { #expect(Words.later(s) == nil, "\(s) \(Words.later(s) ?? "-")") }
     }
 }

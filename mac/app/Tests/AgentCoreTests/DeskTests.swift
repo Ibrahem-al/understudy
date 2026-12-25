@@ -46,11 +46,12 @@ import Testing
         #expect(after > 1.4 && after < 3, "\(after)")
     }
     @Test func whatTheUserSaysAboutIt() {
-        for s in ["Find me a video about cats in the background", "do that in background please", "Go to Gmail but don't open it", "don’t open it", "dont show me the page", "look it up without opening it", "no need to open it", "Do not open the page", "run it on the background", "you don't have to open it", "I don't want you to open it", "you shouldn't open it", "don't just open it", "I'd rather you didn't open it", "I'll open it myself", "no, not open it, just tell me", "dont you open that", "can you not open it", "don't actually open it", "find me the video about cats, I don't need to see it", "find me the video but I don't want to watch it now", "don't open it, not in the background either", "never mind, just give me the link", "just tell me the title instead", "don't take me there"] { #expect(Words.background(s) == true, "\(s)") }
+        for s in ["Find me a video about cats in the background", "do that in background please", "Go to Gmail but don't open it", "don’t open it", "dont show me the page", "look it up without opening it", "no need to open it", "Do not open the page", "run it on the background", "you don't have to open it", "I don't want you to open it", "you shouldn't open it", "don't just open it", "I'd rather you didn't open it", "I'll open it myself", "no, not open it, just tell me", "dont you open that", "can you not open it", "don't actually open it", "find me the video about cats, I don't need to see it", "find me the video but I don't want to watch it now", "don't open it, not in the background either", "never mind, don't open it, just give me the link", "don't take me there"] { #expect(Words.background(s) == true, "\(s)") }
         for s in ["open it", "actually open it for me", "ok show me that", "bring it up", "not in the background", "no not in the background open it", "no, open it", "take me there"] { #expect(Words.background(s) == false, "\(s)") }
-        for s in ["find me the last video by ada the cook", "Go to my Gmail", "open youtube.com", "Open one more tab in Safari", "show me that in euros", "is it open that day", "I can't find it, open youtube", "I don't know the address. Open the library's page", "in pounds please", "click the second link and open it to check the weight", "what year did the metro open in Lisbon?"] { #expect(Words.background(s) == nil, "\(s)") }
-        for s in ["open it", "Okay, open it.", "bring it up", "now show me the page please"] { #expect(Words.isOpenIt(s), "\(s)") }
-        for s in ["open item 5", "open it in Notes and add a line", "open youtube.com", "show me cats"] { #expect(!Words.isOpenIt(s), "\(s)") }
+        for s in ["find me the last video by ada the cook", "Go to my Gmail", "open youtube.com", "Open one more tab in Safari", "show me that in euros", "is it open that day", "I can't find it, open youtube", "I don't know the address. Open the library's page", "in pounds please", "click the second link and open it to check the weight", "what year did the metro open in Lisbon?", "just tell me the title instead", "just give me the name of the song", "find out why the file doesn't open", "why does this page not open", "Why won't the door open?", "it did not show the price, look again", "how come it never opens", "turn down the music in the background", "blur the person in the background", "What is the song in the background?", "remove the people in the background", "who is the man in the background", "is the video in the background still loading", "find a restaurant that's not open on Mondays", "is the library not open today", "are they not open on Sundays", "did the page not show it", "why don't you open it", "why didn't it open", "who's the guy in the background", "find a flight and tell me why does the first page not open", "it doesn't open", "Open the email I never opened", "Find restaurants not open on Mondays", "What did it not show?", "Check why this link never opens", "Play some jazz in the background", "can you put on some rain sounds in the background", "Um, turn down the music in the background", "Would you blur the person in the background?", "Remove the car in the background", "play some jazz and blues in the background", "turn down the music in the background and open youtube", "if it doesn't open tell me why"] { #expect(Words.background(s) == nil, "\(s)") }
+        for s in ["open it", "Okay, open it.", "bring it up", "now show me the page please", "Could you open it?"] { #expect(Words.isOpenIt(s), "\(s)") }
+        for s in ["find me a song in the background", "find a video about cats in the background", "play the video in the background", "play it in the background", "do not open it now", "make a list of flights in the background", "I'd rather you did not open it", "not open it, please", "is it possible to do that without opening it", "Is the library open today? Don't open the page.", "Why is my internet slow, look it up without opening anything", "I didn't want you to open it", "Let's not open it", "Make a list of the best songs in the background", "delete the duplicate photos in the background", "what is the newest song in the background", "turn down the music in the background and find me a flight in the background", "is it raining tomorrow but don't open anything", "why is it so slow without opening it", "you didn't have to open it", "I did not ask you to open that", "find the name of the song in the background, don't open it", "I don't want anything opened", "look it up without anything being opened", "I don't want the page shown", "Find it but don't open until I say so", "is the library open today i don't want to see the page", "is the library open today i'll open it myself", "why is my internet slow i didn't ask you to open anything", "play some music and find me a flight in the background", "put on some jazz and look up recipes in the background", "Make sure it doesn't open", "I'd prefer if you didn't open it", "it's not necessary to open it"] { #expect(Words.background(s) == true, "\(s)") }
+        for s in ["play it", "play the video", "open item 5", "open it in Notes and add a line", "open youtube.com", "show me cats"] { #expect(!Words.isOpenIt(s), "\(s)") }
     }
     /// A request that is taken back halfway.
     static let telorix = "find me a table at telorix in the background and show it once it's booked, actually nvm just open up the page where telorix takes bookings"
@@ -384,6 +385,57 @@ import Testing
         #expect(w.go.isEmpty && d.job(a[2])?.state == .working, "the app's own model does nothing for them")
         d.stopAll()
         #expect(d.active.isEmpty && d.job(a[3])?.state == .stopped && d.job(a[1])?.state == .stopped && !d.isTurn(a[2]))
+    }
+    /// "Go on" and "Do it again": with everything they had changed about it, and "go on" also with what was done.
+    @Test func aCutOffTaskGoesOnFromThere() async throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("us-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        var got: [Job] = [], isCut = true, w = Work()
+        let d = Desk(file: f) { j, _ in
+            got.append(j)
+            if j.goal == "slow" { await withTaskCancellationHandler { await withCheckedContinuation { w.go[j.id] = $0 } } onCancel: { Task { @MainActor in w.end(j.id) } } }
+            await Task.yield()
+            return .init(state: isCut ? .failed : .done, answer: "x", page: "https://a.example/\(j.id)", isCut: isCut, log: ["step of \(j.id)"])
+        }
+        let a = d.add("find a flight to Rome in the background", from: "You, by voice", byUser: true, spoken: true).id
+        #expect(d.tell(a, "no, to Oslo") && d.tell(a, "open it"))
+        await eventually("cut off") { d.job(a)?.cut == true }
+        #expect(d.job(a)?.title == "find a flight to Rome in the background · no, to Oslo · open it" && d.lastCut == a)
+        let b = try #require(d.further(a))
+        #expect(b.wish == d.job(a)?.wish && b.spoken == true && b.background == false && b.follows == a && d.job(a)?.cut == nil && d.further(a) == nil, "once")
+        await eventually("again") { d.job(b.id)?.cut == true }
+        isCut = false
+        let c = try #require(d.further(b.id))
+        #expect(d.before(c.id).map(\.log) == [["step of \(a)"], ["step of \(b.id)"]])
+        await eventually("done") { d.job(c.id)?.state == .done }
+        #expect(d.job(c.id)?.cut == nil && d.lastCut == nil && d.further(c.id) == nil)
+        let e = try #require(d.again(c.id))
+        #expect(e.wish == c.wish && e.follows == nil && e.spoken == nil && d.before(e.id).isEmpty, "from the beginning")
+        await eventually("done again") { d.job(e.id)?.state == .done }
+        // The app is closed in the middle of one.
+        let s = d.add("slow", from: "You", byUser: true).id, x = d.add("theirs", from: "Codex", byUser: false).id
+        await eventually("begun") { w.go[s] != nil }
+        let next = desk(Work(), file: f)
+        #expect(next.lastCut == s && next.job(x)?.cut == nil && next.job(s)?.state == .stopped)
+        next.stopAll()
+        d.stop(s)
+        await eventually("over") { w.go.isEmpty }
+        #expect(d.job(s)?.cut == nil && d.lastCut == nil, "what they have stopped themselves doesn't offer to go on")
+        for t in ["go on", "Continue please", "ok, keep going", "finish it", "Go on with that.", "resume from where you stopped"] { #expect(Words.isGoOn(t), "\(t)") }
+        for t in ["go on youtube", "continue the video", "finish my essay", "go", "resume the music", "go on to the next page"] { #expect(!Words.isGoOn(t), "\(t)") }
+    }
+    /// Quitting the app isn't the Stop button: what was at work can go on next time, and what is kept for later is still there.
+    @Test func quittingTheAppLosesNothing() async throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("us-\(UUID()).json"), w = Work(), d = desk(w, file: f)
+        defer { try? FileManager.default.removeItem(at: f) }
+        let s = d.add("slow", from: "You", byUser: true).id, l = d.add("tidy up", from: "You", byUser: true, later: true).id
+        await eventually("begun") { w.go[s] != nil }
+        d.shutDown()
+        #expect(d.active.isEmpty && d.job(s)?.state == .stopped)
+        await eventually("over") { w.go.isEmpty }
+        let next = desk(Work(), file: f)
+        #expect(next.lastCut == s && next.job(l)?.state.over == false, "\(next.jobs.map(\.state))")
+        next.stopAll()
     }
     @Test func aQuestionHoldsUpNobodyElse() async {
         let w = Work(), d = desk(w), q = d.add("ask", from: "You", byUser: true), r = d.add("ask", from: "You", byUser: true), x = (0..<3).map { d.add("x\($0)", from: "You", byUser: true).id }
@@ -961,7 +1013,8 @@ import Testing
             let began = Date(), b = d.add("b", from: "You", byUser: true).id
             await eventually("has it", 400) { d.holder("app Drawing") == b }
             let took = -began.timeIntervalSinceNow
-            #expect(inApp ? took > 2 && w.steps[a] == 1 : took > 1.3 && took < 2.1 && w.steps[a] == nil, "\(inApp) \(took)")
+            // On a busy Mac the clock here starts later than the step.
+            #expect(inApp ? took > 1.6 && w.steps[a] == 1 : took > 1.3 && took < 2.1 && w.steps[a] == nil, "\(inApp) \(took)")
             d.stopAll()
         }
     }

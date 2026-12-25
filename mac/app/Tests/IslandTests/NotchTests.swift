@@ -152,6 +152,8 @@ import Testing
         all = []
         b.show(Call(number: 1, state: .resting), "")
         #expect(isThere("Done") && !isThere("Microphone"))
+        b.show(Call(number: 1, state: .listening, heard: "find a train", problem: "There is no connection to the internet."), "")
+        #expect(isThere("find a train") && isThere("There is no connection to the internet."))
     }
     @Test func aQuestionOnlyFolds() throws {
         _ = NSApplication.shared

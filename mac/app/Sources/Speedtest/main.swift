@@ -106,6 +106,7 @@ nonisolated(unsafe) var sources: [DispatchSourceSignal] = []
     let wanted = options["tasks"]?.split(separator: ",").map(String.init), chosen = Trials.all.filter { wanted?.contains($0.name) ?? true }
     if let j = options["joint"] { return try await Joint.run(j, try practiceApp()) }
     if let w = options["wishes"] { return try await Wishes.run(w) }
+    if let g = options["speed"] { return try await Speed.run(g) }
     if let w = options["front"] { return try await InFront.run(w) }
     if let u = options["page"] { return try await InFront.show(u, js: options["js"]) }
     if let j = options["inapps"] { return try await InApps.run(j, try practiceApp()) }

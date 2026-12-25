@@ -34,11 +34,17 @@ package struct Job: Codable, Identifiable, Sendable {
     package var opened: Bool?
     /// The user said not to open its page (true), or to open it after all (false).
     package var background: Bool?
+    /// It ended before it was finished, because of the time, its steps or something with Claude, and could go on.
+    package var cut: Bool?
+    /// The task that this one goes on with.
+    package var follows: Int?
     /// What it does right now, and why it waits. In our own words, never a page's.
     package var doing = "", why = ""
 
-    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place }
+    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place, cut, follows }
     init(id: Int, goal: String, from: String, byUser: Bool) { (self.id, self.goal, self.from, self.byUser) = (id, goal, from, byUser) }
+    /// What it is called where it shows: a change is part of what was asked for.
+    package var title: String { ([goal] + (added ?? [])).joined(separator: " · ") }
     /// The goal with everything the user added.
     package var wish: String { ([goal] + (added ?? []).map { "Later the user added: \($0)" }).joined(separator: "\n") }
 }
@@ -64,8 +70,8 @@ package struct SignedIn: Error {}
 package struct Question: Identifiable, Sendable {
     /// `loginOnce`: for this task only. `signIn`: the yes comes from the sign-in window, when the user is done there. `signInOnce`: both.
     /// For the user's own tasks, in front of them: `safariOnce` and `appOnce` ask about mail and messages that they haven't named, on a site and in an app. `yourTurn` waits
-    /// until they have signed in, and `turnOn` until they have switched something on.
-    package enum Kind: Sendable, Equatable { case approve, login, loginOnce, signIn, signInOnce, screen, help, safariOnce, appOnce, yourTurn, turnOn
+    /// until they have signed in, `prove` until a page believes that they are human, and `turnOn` until they have switched something on.
+    package enum Kind: Sendable, Equatable { case approve, login, loginOnce, signIn, signInOnce, screen, help, safariOnce, appOnce, yourTurn, prove, turnOn
         package var isSigningIn: Bool { self == .signIn || self == .signInOnce }
     }
     package let id: Int, kind: Kind, who: String, text: String, detail: String
@@ -108,8 +114,8 @@ package struct Turn: Identifiable, Sendable {
 /// The queue: which tasks run, what the user is asked, and whose turn it is at the screen.
 @MainActor
 package final class Desk {
-    package struct Finish { package var state: Job.State, answer: String, page: String?, isOpen = false, dollars = 0.0, steps = 0, log: [String] = []
-        package init(state: Job.State, answer: String, page: String? = nil, isOpen: Bool = false, dollars: Double = 0, steps: Int = 0, log: [String] = []) { (self.state, self.answer, self.page, self.isOpen, self.dollars, self.steps, self.log) = (state, answer, page, isOpen, dollars, steps, log) }
+    package struct Finish { package var state: Job.State, answer: String, page: String?, isOpen = false, isCut = false, dollars = 0.0, steps = 0, log: [String] = []
+        package init(state: Job.State, answer: String, page: String? = nil, isOpen: Bool = false, isCut: Bool = false, dollars: Double = 0, steps: Int = 0, log: [String] = []) { (self.state, self.answer, self.page, self.isOpen, self.isCut, self.dollars, self.steps, self.log) = (state, answer, page, isOpen, isCut, dollars, steps, log) }
     }
     package typealias Asking = @MainActor (Question.Kind, _ question: String, _ detail: String) async throws -> Bool
     package typealias Worker = @MainActor (Job, @escaping Asking) async -> Finish
@@ -149,7 +155,7 @@ package final class Desk {
         (self.file, self.atOnce, self.away, self.locked, self.worker) = (file, atOnce, away, locked, worker)
         if let file, let d = try? Data(contentsOf: file), let old = try? JSONDecoder().decode([Job].self, from: d) {
             // What the user has put on their list for later is still there.
-            jobs = old.map { var j = $0; if !j.state.over { if j.byUser, j.later == true, j.started == nil { j.state = .paused } else { (j.state, j.answer, j.ended) = (.stopped, "The app was closed before this was finished.", j.ended ?? j.started ?? j.created) } }; return j }
+            jobs = old.map { var j = $0; if !j.state.over { if j.byUser, j.later == true, j.started == nil { j.state = .paused } else { (j.state, j.answer, j.ended, j.cut) = (.stopped, "The app was closed before this was finished.", j.ended ?? j.started ?? j.created, j.byUser ? true : nil) } }; return j }
             last = jobs.map(\.id).max() ?? 0
             line = jobs.filter { !$0.state.over }.map(\.id)
             paused = Set(line)
@@ -164,7 +170,7 @@ package final class Desk {
     /// The user is only asked one thing at a time, and about the screen only while nobody has it. A call for help can stay for long, and so can
     /// signing in, so those hold up nothing. This order is the only one: the pill and Talk Back both go by it.
     package var question: Question? {
-        questions.first { [.approve, .login, .loginOnce, .safariOnce, .appOnce].contains($0.kind) } ?? questions.first { [.yourTurn, .turnOn].contains($0.kind) } ?? questions.first { $0.kind.isSigningIn && !isSigningIn($0.detail) }
+        questions.first { [.approve, .login, .loginOnce, .safariOnce, .appOnce].contains($0.kind) } ?? questions.first { [.yourTurn, .prove, .turnOn].contains($0.kind) } ?? questions.first { $0.kind.isSigningIn && !isSigningIn($0.detail) }
             ?? questions.first { $0.kind == .screen && turn == nil && !isUserWatching } ?? questions.first { $0.kind == .help } ?? questions.first { $0.kind.isSigningIn }
     }
     package var turn: Turn? { turns.first { $0.state == .granted } }
@@ -175,13 +181,15 @@ package final class Desk {
     /// What the user asks for begins at once, before agents' work, and side by side with what they asked for earlier: where both need the same thing, such as one app,
     /// the earlier one steps aside and goes on by itself afterwards. Only their own words put it off: `after` a task that has to be done first, or `later` than
     /// everything else of theirs. `with` is the task they asked for in the same breath, which goes first where only one can.
-    @discardableResult package func add(_ goal: String, from: String, byUser: Bool, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later isLater: Bool = false, background: Bool? = nil, owner: String? = nil, place: Place? = nil, isUnnamed: Bool = false, isPaused: Bool = false) -> Job {
+    @discardableResult package func add(_ goal: String, from: String, byUser: Bool, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later isLater: Bool = false, background: Bool? = nil, owner: String? = nil, place: Place? = nil, isUnnamed: Bool = false, isPaused: Bool = false, added: [String]? = nil, follows: Int? = nil) -> Job {
         var j = Job(id: number(), goal: goal, from: from, byUser: byUser)
+        (j.added, j.follows) = (added, follows)
         (j.spoken, j.after, j.owner) = (spoken ? true : nil, after, owner)
         (j.place, j.isUnnamed) = (place, isUnnamed)
         if isPaused { j.state = .paused; paused.insert(j.id) } // it begins when the user lets it
         if byUser {
-            j.background = background == true || Words.background(goal) == true ? true : nil
+            // What they said last counts, and that is known when it goes on with something.
+            j.background = added != nil ? background : background == true || Words.background(goal) == true ? true : nil
             if isLater { j.later = true; if !jobs.contains(where: { $0.byUser && !$0.state.over && !isKept($0.id) }) { j.state = .paused; paused.insert(j.id) } }
             rank(j.id, behind: with)
         }
@@ -191,6 +199,28 @@ package final class Desk {
         next()
         save()
         return job(j.id)!
+    }
+
+    /// The same once more, with everything they had changed about it.
+    @discardableResult package func again(_ id: Int) -> Job? {
+        guard let j = job(id), j.byUser, j.state.over else { return nil }
+        return add(j.goal, from: "You", byUser: true, background: j.background, added: j.added)
+    }
+    /// Goes on with one that ended before it was finished. The new one is told what was done already.
+    @discardableResult package func further(_ id: Int, spoken: Bool = false) -> Job? {
+        guard let j = job(id), j.byUser, j.state.over, j.cut == true else { return nil }
+        edit(id) { $0.cut = nil }
+        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, background: j.background, added: j.added, follows: id)
+    }
+    /// "Go on", when the last thing of theirs that ended wasn't finished.
+    package var lastCut: Int? {
+        guard let j = jobs.filter({ $0.byUser && $0.state.over }).max(by: { ($0.ended ?? $0.created, $0.id) < ($1.ended ?? $1.created, $1.id) }), j.cut == true, (j.ended ?? j.created).timeIntervalSinceNow > -10_800 else { return nil }
+        return j.id
+    }
+    /// The tasks that this one goes on with, the first one first.
+    package func before(_ id: Int) -> [Job] {
+        guard let o = job(id)?.follows, o < id, let j = job(o) else { return [] }
+        return before(o) + [j]
     }
 
     /// Gives a task that hasn't begun another place in line, counted from 1. Returns the place it got.
@@ -356,6 +386,7 @@ package final class Desk {
             ($0.doing, $0.why) = ("", "")
             if !$0.state.over { ($0.state, $0.answer) = (f.state, f.answer + (late ? " What you added at the end came too late for this." : "")) }
             ($0.page, $0.opened, $0.dollars, $0.steps, $0.log) = (f.page, f.isOpen ? true : nil, f.dollars, f.steps, f.log)
+            if f.isCut, $0.state == .failed { $0.cut = true }
             $0.ended = Date()
         }
         save()
@@ -448,6 +479,8 @@ package final class Desk {
     package func gate(_ id: Int) async throws {
         try Task.checkCancellation()
         guard paused.contains(id) || aside[id] != nil else { return }
+        // It can't take the hands from here, so nobody leaves them to it.
+        reaching.remove(id)
         let step = inStep.removeValue(forKey: id), had = giveHands(id), wasAside = aside[id] != nil
         defer { if let step, running[id] != nil { inStep[id] = step } }
         while true {
@@ -485,6 +518,8 @@ package final class Desk {
     /// What they asked for in one breath is one request and has one number. A newer request has a higher one. It stays when a task is over.
     private var requests: [Int: Int] = [:]
     package func request(_ id: Int) -> Int { requests[id] ?? 0 }
+    /// The newest of them.
+    var lastRequest: Int { requests.values.max() ?? 0 }
     /// Of two tasks the one that the user wants to see first: the newer request, and in one request what they said first.
     package func isAhead(_ a: Int, of b: Int) -> Bool { request(a) != request(b) ? request(a) > request(b) : a < b }
     private func rank(_ id: Int, behind other: Int? = nil, isRequest: Bool = true) {
@@ -498,6 +533,8 @@ package final class Desk {
     private var aside: [Int: Set<String>] = [:]
     /// Whether it waits until another one of theirs is done.
     package func isAside(_ id: Int) -> Bool { aside[id] != nil || stalled.contains(id) }
+    /// Whether it can't get on because another one has what it needs, or had it taken away by one.
+    func waits(_ id: Int) -> Bool { aside[id] != nil || wants[id] != nil }
     package func holder(_ key: String) -> Int? { holds[key] }
     /// The tasks that are in the middle of a step right now. True for one in the user's own app, which has to be finished before anybody else begins there.
     private var inStep: [Int: Bool] = [:]
@@ -590,6 +627,7 @@ package final class Desk {
         defer { reaching.remove(id) }
         return hands == id || reachHands(id)
     }
+    func hasHands(_ id: Int) -> Bool { hands == id }
     @discardableResult package func giveHands(_ id: Int) -> Bool { guard hands == id else { return false }; hands = nil; return true }
 
     /// An agent's turn at the screen that waits while the user's own tasks work in front of them.
@@ -646,6 +684,14 @@ package final class Desk {
         for q in questions { answer(q.id, false) }
     }
 
+    /// The app closes. Nothing goes on, but in the file it stays as it is now: next time what wasn't finished has "Go on", and what is kept for later is still there.
+    package func shutDown() {
+        save()
+        isClosed = true
+        stopAll()
+    }
+    private var isClosed = false
+
     /// Nothing of an agent's goes on, and none has the screen.
     package func stopAgents() {
         stop(jobs.filter { !$0.byUser && !$0.state.over }.map(\.id))
@@ -666,7 +712,7 @@ package final class Desk {
     }
 
     private func save() {
-        guard let file else { return }
+        guard let file, !isClosed else { return }
         // What isn't over stays, however much has come since.
         let needed = Set(jobs.filter { !$0.state.over }.compactMap(\.after)) // whether that one worked out is still asked
         let old = Set(jobs.filter(\.state.over).sorted { $0.ended ?? $0.created < $1.ended ?? $1.created }.dropLast(200).map(\.id)).subtracting(needed)

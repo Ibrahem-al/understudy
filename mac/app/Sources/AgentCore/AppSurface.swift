@@ -410,7 +410,11 @@ package final class AppSurface: Surface, @unchecked Sendable {
         return (own.isEmpty ? [] : [own]) + (depth < 5 ? n.children.flatMap { texts($0, depth + 1, look) } : [])
     }
 
+    /// The user has quit it, or it has quit by itself.
+    var hasQuit: Bool { isTheirs && kill(pid, 0) != 0 && errno == ESRCH }
+
     private func look() throws -> View {
+        if hasQuit { throw Quit(name: name) }
         var v = View(), count = 0
         let (windows, read) = try glance(), bar = isStudio ? Self.commandBar(windows, read) : nil
         var list = windows.map { ($0, read($0)) }.sorted { $0.1.frame.width * $0.1.frame.height > $1.1.frame.width * $1.1.frame.height }, others: [(Piece, Node)] = []
@@ -580,7 +584,8 @@ package final class AppSurface: Surface, @unchecked Sendable {
         if a.kind == "drag", let x = a.toX, let y = a.toY {
             return try await off { [self] in
                 guard let e = at(CGPoint(x: origin.x + x, y: origin.y + y)), case let n = read(e) else { return (true, "") }
-                return (true, String(([n.title, n.detail, n.help] + (Self.large.contains(n.role) ? [] : texts(e))).joined(separator: " ").prefix(300)))
+                let all = [n.title, n.detail, n.help] + (Self.large.contains(n.role) ? [] : texts(e))
+                return (true, String(all.enumerated().filter { !$0.element.isEmpty && all.firstIndex(of: $0.element) == $0.offset }.map(\.element).joined(separator: " ").prefix(300)))
             }
         }
         return Rules.isFinder(path) && Rules.opens(a) ? (false, try await row(a)) : nil
@@ -1021,7 +1026,13 @@ package final class AppSurface: Surface, @unchecked Sendable {
         return nil
     }
     package func picture() async throws -> CGImage {
-        if isTheirs { return try await Screen.picture(of: pid, at: off { [self] in _ = try look(); return origin }) }
+        if isTheirs {
+            let at = try await off { [self] in _ = try look(); return origin }, t = Task { [pid] in try await Screen.picture(of: pid, at: at) }
+            defer { t.cancel() }
+            // Asked by several at once, macOS sometimes never answers.
+            guard let i = try await Commands.first(t, within: 5) else { throw Failure("macOS gives no picture right now; use the text") }
+            return i
+        }
         return try await off { [self] in
             func take(_ of: [String: Any]) throws -> CGImage {
                 let path = NSTemporaryDirectory() + "understudy-\(pid)-\(UInt32.random(in: 0 ..< .max)).png"
