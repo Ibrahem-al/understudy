@@ -1,0 +1,18 @@
+.DS_Store
+.build/
+build/
+build-next/
+DerivedData/
+*.xcuserstate
+# made or downloaded by the setup
+mac/local.env
+mac/models/
+mac/voice/VoiceEngine/Vendor/CTranscribe.xcframework/
+mac/voice/VoiceEngine/Vendor/Shaders/
+windows/**/bin/
+windows/**/obj/
+windows/publish/
+windows/models/
+*.pfx
+*.p12
+.env

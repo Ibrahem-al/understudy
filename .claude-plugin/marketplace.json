@@ -1,0 +1,7 @@
+{
+  "name": "understudy",
+  "owner": { "name": "The Understudy authors" },
+  "plugins": [
+    { "name": "understudy", "source": "./", "description": "Set up Understudy, and use it for work that needs the user's screen, cursor or login." }
+  ]
+}
