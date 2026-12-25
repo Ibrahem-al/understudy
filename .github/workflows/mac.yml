@@ -62,7 +62,7 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/run-tests.sh"
       # WebKit can drop its in-memory network process when web, login and voice tests run in one process, so those groups run separately.
-      # Groups with timing checks get a second try, by themselves, only when the run finished and every failed test was recognised.
+      # Timing-sensitive suites run with --no-parallel so busy runners don't starve their clocks, with a safeguarded second try if needed.
       - name: Tests (AskedTests)
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.AskedTests/'
       - name: Tests (WebTests)
@@ -74,9 +74,13 @@ jobs:
       - name: Tests (ConfinedTests)
         run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.ConfinedTests/'
       - name: Tests (FrontTests)
-        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.FrontTests/'
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter 'AgentCoreTests\.FrontTests/'
+      - name: Tests (SceneTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter 'AgentCoreTests\.SceneTests/'
+      - name: Tests (PageSpeedTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter 'AgentCoreTests\.PageSpeedTests/'
       - name: Tests (the rest)
-        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --skip 'AgentCoreTests\.(AskedTests|WebTests|LoginTests|KeptTests|VoiceTests|ConfinedTests|FrontTests)/'
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --skip 'AgentCoreTests\.(AskedTests|WebTests|LoginTests|KeptTests|VoiceTests|ConfinedTests|FrontTests|SceneTests|PageSpeedTests)/'
       - name: Check every test ran once
         run: |
           expected="$(swift test list --package-path mac/app --skip-build | wc -l | tr -d ' ')"
