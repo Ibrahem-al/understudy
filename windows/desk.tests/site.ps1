@@ -21,10 +21,12 @@ Set-ItemProperty "$firefox\UserMessaging" SkipOnboarding 1 -Type DWord
 Set-ItemProperty "$firefox\Certificates" ImportEnterpriseRoots 1 -Type DWord
 # Firefox asks whether it may put itself on the taskbar, with a message over whatever is in front.
 foreach ($p in 'HKCU:', 'HKLM:') { New-Item -Force "$p\SOFTWARE\Policies\Microsoft\Windows\Explorer" | Out-Null; Set-ItemProperty "$p\SOFTWARE\Policies\Microsoft\Windows\Explorer" NoPinningToTaskbar 1 -Type DWord }
-# The question about Linux comes to the front again and again in the middle of a test, so what asks it starts something else that ends at once.
+# The question about Linux and the window of OneDrive come to the front in the middle of a test, so what shows them starts something else that ends at once.
 Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | ForEach-Object { $by = Get-CimInstance Win32_Process -Filter "ProcessId = $($_.ParentProcessId)"; Write-Host "Here before any test: $($_.CommandLine), started by $($by.Name) $($by.CommandLine)" }
-$linux = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
-New-Item -Force $linux | Out-Null
-Set-ItemProperty $linux Debugger "$env:SystemRoot\System32\systray.exe"
+foreach ($n in 'wsl.exe', 'OneDrive.exe', 'OneDriveSetup.exe') {
+    $starts = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$n"
+    New-Item -Force $starts | Out-Null
+    Set-ItemProperty $starts Debugger "$env:SystemRoot\System32\systray.exe"
+}
 # A machine that has just been set up shows a page about privacy over everything, or the Start menu, and asks whether it should get Linux.
-Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, StartMenuExperienceHost, SearchHost, wsl, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, StartMenuExperienceHost, SearchHost, wsl, OneDrive, OneDriveSetup, SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

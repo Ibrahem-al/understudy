@@ -23,7 +23,7 @@ public class BrowserTests : Real
             s.Accept("practice.example", false);
             // The first time on a new machine a browser takes its time.
             await Until(async () => !(await s.Read()).Text.Contains("(the page is still loading)"), 25);
-            if (await b.Signs(s.Tab) is var signs && signs.Contains("button: none") && !Frame.HidesButtons) Shots.Note($"{file} shows no button to load the page again:\n{signs}");
+            if (await b.Signs(s.Tab) is var signs && signs.Contains("button: none")) Shots.Note($"{file} {(Frame.HidesButtons ? "as it is otherwise" : "shows no button to load the page again")}:\n{signs}");
             await use(b, new Web(s), s, pass);
         }
         // Closed first, because one that was ended brings its tabs back the next time.
