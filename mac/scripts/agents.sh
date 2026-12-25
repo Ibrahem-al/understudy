@@ -41,7 +41,7 @@ place() {
     windsurf) FILE="$HOME/.codeium/windsurf/mcp_config.json";;
     devin) FILE="$HOME/.config/devin/mcp_config.json";;
     opencode)
-        FILE="$HOME/.config/opencode/opencode.json"; [[ ! -f "${FILE}c" ]] || FILE="${FILE}c"
+        FILE="$HOME/.config/opencode/opencode.json"; [[ ! -f "${FILE}c" && ! -L "${FILE}c" ]] || FILE="${FILE}c"
         KEYS=(mcp understudy); ! new_opencode || KEYS=(mcp servers understudy)
         ENTRY="{\"type\": \"local\", \"command\": [\"$PROGRAM\", \"mcp\"], \"enabled\": true}";;
     esac
@@ -96,7 +96,9 @@ keep_copy() {
     BACKUP="$FILE.before-understudy"; [[ ! -e "$BACKUP" ]] || BACKUP="$BACKUP-$(date +%Y%m%d-%H%M%S)"
     cp -p "$FILE" "$BACKUP"
 }
-# Writes beside the real file (following a link) with the same rights, checks nothing changed since it was read, then replaces it in one step.
+has_backup() { local b; for b in "$FILE.before-understudy"*; do [[ -e "$b" || -L "$b" ]] && return 0; done; return 1; }
+drop_tmp() { chmod -N "$1" 2>/dev/null || true; rm -f "$1"; }
+# Writes beside the real file (following a link) with the same rights, xattrs and ACLs, checks nothing changed since it was read, then replaces it in one step.
 rewrite() { # new text, put or remove, snapshot before (empty if new), allow empty (1 for codex remove)
     local new="$1" mode="$2" before="$3" allow_empty="${4:-0}" target tmp
     [[ $allow_empty == 1 || -s "$new" ]] || return 1
@@ -104,26 +106,28 @@ rewrite() { # new text, put or remove, snapshot before (empty if new), allow emp
     if [[ -n "$before" ]]; then
         [[ -f "$FILE" ]] || { echo "$FILE changed while it was being edited"; return 1; }
         target="$(real_path "$FILE")" || return 1
+        [[ -w "$target" ]] || { echo "$FILE is read-only, so it was left alone"; return 1; }
         ! cmp -s "$new" "$before" || return 0
         [[ "$mode" != put || -n "$BACKUP" ]] || keep_copy || return 1
         tmp="$(mktemp "$(dirname "$target")/.understudy.XXXXXX")" || return 1
-        if ! cat "$new" > "$tmp" || ! chmod "$(stat -f '%Mp%Lp' "$target")" "$tmp"; then rm -f "$tmp"; return 1; fi
+        if ! cp -p "$target" "$tmp" || ! cat "$new" > "$tmp"; then drop_tmp "$tmp"; return 1; fi
         if [[ ! -f "$FILE" || "$(real_path "$FILE" 2>/dev/null)" != "$target" ]] || ! cmp -s "$before" "$target"; then
-            rm -f "$tmp"; echo "$FILE changed while it was being edited"; return 1
+            drop_tmp "$tmp"; echo "$FILE changed while it was being edited"; return 1
         fi
-        mv -f "$tmp" "$target" || { rm -f "$tmp"; return 1; }
+        mv -f "$tmp" "$target" || { drop_tmp "$tmp"; return 1; }
     else
         [[ ! -e "$FILE" && ! -L "$FILE" ]] || { echo "$FILE changed while it was being edited"; return 1; }
         mkdir -p "$(dirname "$FILE")"
         tmp="$(mktemp "$(dirname "$FILE")/.understudy.XXXXXX")" || return 1
-        if ! cat "$new" > "$tmp"; then rm -f "$tmp"; return 1; fi
-        if [[ -e "$FILE" || -L "$FILE" ]]; then rm -f "$tmp"; echo "$FILE changed while it was being edited"; return 1; fi
-        mv -f "$tmp" "$FILE" || { rm -f "$tmp"; return 1; }
+        if ! cat "$new" > "$tmp"; then drop_tmp "$tmp"; return 1; fi
+        if [[ -e "$FILE" || -L "$FILE" ]]; then drop_tmp "$tmp"; echo "$FILE changed while it was being edited"; return 1; fi
+        mv -f "$tmp" "$FILE" || { drop_tmp "$tmp"; return 1; }
     fi
 }
 edit() { # put or remove. Codex's file is TOML: there a table of its own stands at the end
     local new before="" ok=0 eol=$'\n' allow=0
     if [[ -L "$FILE" && ! -e "$FILE" ]]; then echo "$FILE is a link that leads nowhere"; return 1; fi
+    if [[ -f "$FILE" && ! -w "$FILE" ]]; then echo "$FILE is read-only, so it was left alone"; return 1; fi
     new="$(mktemp)"
     if [[ -f "$FILE" ]]; then before="$(mktemp)"; cp "$FILE" "$before" || { rm -f "$new" "$before"; return 1; }; fi
     if [[ "$1 $2" == "put codex" ]]; then
@@ -145,7 +149,7 @@ edit() { # put or remove. Codex's file is TOML: there a table of its own stands 
         else
             awk '{
                 s = $0; sub(/\r$/, "", s)
-                if (s ~ /^[ \t]*\[/) {
+                if (depth == 0 && s ~ /^[ \t]*\[\[?[^]]+\]?\][ \t]*(#.*)?$/) {
                     was = skip
                     skip = (s ~ /^[ \t]*\[mcp_servers\.(understudy|"understudy"|'"'"'understudy'"'"')(\]|\.)/)
                     if (skip && !was) { sub(/[^\n]*\n$/, "", empty); trail = "" }
@@ -155,10 +159,24 @@ edit() { # put or remove. Codex's file is TOML: there a table of its own stands 
                         if (!printed) sub(/^([ \t]*\r?\n)+/, "", trail)
                         if (trail != "") { printf "%s", trail; printed = 1; trail = "" }
                     }
+                    if (skip) next
                 }
                 if (skip) {
-                    if (s ~ /^[ \t]*(#.*)?$/) trail = trail $0 "\n"
-                    else trail = ""
+                    if (depth == 0 && s ~ /^[ \t]*(#.*)?$/) { trail = trail $0 "\n"; next }
+                    trail = ""
+                    dq = 0; sq = 0
+                    for (i = 1; i <= length(s); i++) {
+                        c = substr(s, i, 1)
+                        if (dq) { if (c == "\\" && i < length(s)) { i++; continue }; if (c == "\"") dq = 0 }
+                        else if (sq) { if (c == "'"'"'") sq = 0 }
+                        else {
+                            if (c == "#") break
+                            if (c == "\"") dq = 1
+                            else if (c == "'"'"'") sq = 1
+                            else if (c == "[") depth++
+                            else if (c == "]" && depth > 0) depth--
+                        }
+                    }
                     next
                 }
                 if (s ~ /^[ \t]*$/) { empty = empty $0 "\n"; next }
@@ -174,10 +192,10 @@ edit() { # put or remove. Codex's file is TOML: there a table of its own stands 
         fi
     elif [[ "$1" == put ]]; then json put "${before:-$FILE}" "${KEYS[@]}" "$ENTRY" > "$new" || ok=1
     else json remove "${before:-$FILE}" "${KEYS[@]}" > "$new" || ok=1; fi
-    if [[ $ok == 0 && "$1" == remove && ! -L "$FILE" && ! -e "$FILE.before-understudy" ]] && [[ "$(tr -d ' \t\r\n' < "$new")" =~ ^(\{(\"[a-zA-Z]+\":\{(\"servers\":\{\})?\})?\})?$ ]]; then
+    if [[ $ok == 0 && "$1" == remove && ! -L "$FILE" ]] && ! has_backup && [[ "$(tr -d ' \t\r\n' < "$new")" =~ ^(\{(\"[a-zA-Z]+\":\{(\"servers\":\{\})?\})?\})?$ ]]; then
         # Nothing but our entry was in it, and there was no file before: then there is none again.
         if [[ -n "$before" ]]; then
-            if [[ -f "$FILE" ]] && cmp -s "$before" "$FILE"; then rm -f "$FILE"; else echo "$FILE changed while it was being edited"; ok=1; fi
+            if [[ -f "$FILE" && -w "$FILE" ]] && cmp -s "$before" "$FILE"; then rm -f "$FILE"; else echo "$FILE changed while it was being edited"; ok=1; fi
         fi
     elif [[ $ok == 0 ]]; then
         [[ "$1 $2" != "remove codex" ]] || allow=1
@@ -213,17 +231,21 @@ by_hand_codex() {
 skills_folder() { case "$1" in claude) echo "$HOME/.claude/skills";; codex) echo "$HOME/.agents/skills";; *) return 1;; esac; }
 is_our_link() { [[ -L "$1" && "$(readlink "$1")" == */skills/"$(basename "$1")" ]]; }
 link_skills() {
-    local to s; to="$(skills_folder "$1")" || return 0
+    local to parent s; to="$(skills_folder "$1")" || return 0
+    parent="$(dirname "$to")"
+    if [[ -L "$parent" && ! -e "$parent" ]]; then echo "  skipped skills: ${parent/#$HOME/$TILDE} is a link that leads nowhere"; return 0; fi
+    if [[ -L "$to" && ! -e "$to" ]]; then echo "  skipped skills: ${to/#$HOME/$TILDE} is a link that leads nowhere"; return 0; fi
+    if ! mkdir -p "$to" 2>/dev/null; then echo "  skipped skills: could not create ${to/#$HOME/$TILDE}"; return 0; fi
     for s in understudy understudy-setup; do
-        if is_our_link "$to/$s" && [[ ! -e "$to/$s" ]]; then rm "${to:?}/${s:?}"; fi # what it pointed to has gone
+        if is_our_link "$to/$s" && [[ ! -e "$to/$s" ]]; then rm -f "${to:?}/${s:?}" 2>/dev/null || true; fi # what it pointed to has gone
         if [[ -e "$to/$s" || -L "$to/$s" ]]; then continue; fi
-        mkdir -p "$to"; ln -s "$SKILLS/$s" "$to/$s"
+        ln -s "$SKILLS/$s" "$to/$s" 2>/dev/null || { echo "  skipped skill $s: could not link into ${to/#$HOME/$TILDE}"; return 0; }
     done
 }
 unlink_skills() { # only links, and only ours
     local to s; to="$(skills_folder "$1")" || return 0
     for s in understudy understudy-setup; do
-        if is_our_link "$to/$s" && [[ ! -e "$to/$s" || "$(readlink "$to/$s")" == "$SKILLS/$s" ]]; then rm "${to:?}/${s:?}"; rmdir "$to" 2>/dev/null && rmdir "$(dirname "$to")" 2>/dev/null || true; fi
+        if is_our_link "$to/$s" && [[ ! -e "$to/$s" || "$(readlink "$to/$s")" == "$SKILLS/$s" ]]; then rm -f "${to:?}/${s:?}" 2>/dev/null || true; rmdir "$to" 2>/dev/null && rmdir "$(dirname "$to")" 2>/dev/null || true; fi
     done
 }
 
@@ -236,6 +258,7 @@ connect_agents() {
         if [[ -L "$FILE" && ! -e "$FILE" ]]; then line missing "$(name_of "$a")" "${FILE/#$HOME/$TILDE} is a link that leads nowhere, so it was left alone. $(by_hand)"; continue; fi
         c="$(now "$a" 2>/dev/null)" || { line missing "$(name_of "$a")" "${FILE/#$HOME/$TILDE} can't be read, so it was left alone. $(by_hand)"; continue; }
         if [[ -n "$c" ]] && works "$c"; then link_skills "$a"; line ok "$(name_of "$a")" "was connected already"; continue; fi
+        if [[ -f "$FILE" && ! -w "$FILE" ]]; then line missing "$(name_of "$a")" "${FILE/#$HOME/$TILDE} is read-only, so it was left alone. $(by_hand)"; continue; fi
         if [[ "$a" == claude ]] && ! tool claude >/dev/null; then
             line missing "$(name_of "$a")" "its command isn't there. $(by_hand)"; continue
         fi
@@ -249,8 +272,8 @@ connect_agents() {
         if [[ "$(now "$a" 2>/dev/null)" == "$PROGRAM" ]]; then
             link_skills "$a"; line ok "$(name_of "$a")" "connected$([[ -z "$c" ]] || echo ", instead of $c, which is gone")$([[ -z "$BACKUP" ]] || echo ". The settings from before: ${BACKUP/#$HOME/$TILDE}")"
         else
-            [[ -z "$BACKUP" || ! -f "$FILE" ]] || ! cmp -s "$BACKUP" "$FILE" || rm -f "$BACKUP"
-            line missing "$(name_of "$a")" "that didn't work: $(tail -1 "$out" | cut -c1-200). $(by_hand)"
+            if [[ -n "$BACKUP" && -f "$FILE" ]] && cmp -s "$BACKUP" "$FILE"; then rm -f "$BACKUP"; BACKUP=""; fi
+            line missing "$(name_of "$a")" "that didn't work: $(tail -1 "$out" | cut -c1-200)$([[ -z "$BACKUP" ]] || echo ". The settings from before: ${BACKUP/#$HOME/$TILDE}"). $(by_hand)"
         fi
         rm -f "$out"
     done
@@ -267,6 +290,7 @@ remove_agents() {
         if [[ -z "$c" ]]; then continue; fi
         # One that somebody set up differently is theirs.
         if [[ "$c" != "$PROGRAM" ]] && works "$c"; then line ok "$(name_of "$a")" "its entry starts something else ($c), so it stays"; continue; fi
+        if [[ -f "$FILE" && ! -w "$FILE" ]]; then line missing "$(name_of "$a")" "${FILE/#$HOME/$TILDE} is read-only, so it was left alone"; continue; fi
         out="$(mktemp)"; take_out "$a" > "$out" 2>&1 || true
         if [[ -z "$(now "$a" 2>/dev/null)" ]]; then
             kept=""
