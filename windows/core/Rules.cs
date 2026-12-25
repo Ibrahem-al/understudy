@@ -243,6 +243,8 @@ public static partial class Rules
     }
 
     internal static bool Searches(string name) => Understudy.Words.Plain(name) is var s && (Has(s, @"\b(search|find|filter|look ?up)\b") || Languages.Searches(s));
+    /// <summary>What a form has beside the button that it is for.</summary>
+    internal static bool IsAside(string name) => Has(Understudy.Words.Plain(name), @"^\W*(help|cancel|close|back|more)\W*$");
     /// <summary>Of the buttons around a field, the one that Return may press and that needs a yes: the strictest of them. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.</summary>
     /// <param name="around">The text around them, and <paramref name="language"/>, what they are in: in German "Kaufen" needs a yes, and an English page can have a button that is only called so.</param>
     internal static (string? Name, bool IsSure) Risky(IEnumerable<string> names, string around = "", string language = "", bool app = true)

@@ -136,7 +136,7 @@ public sealed class ReadingTests : Checks
     {
         static Node edit(string name) => new() { Key = $"k{++count}", Type = Node.Edit, Name = name, Can = Can.Write, Rect = new(10, y += 22, 120, 18) };
         static Node btn(string name) => new() { Key = $"k{++count}", Type = Node.Button, Name = name, Can = Can.Press, Rect = new(10, y += 22, 120, 18) };
-        foreach (var (aria, inside) in new (string, string[])[] { ("form", []), ("form", ["Cancel"]), ("form", ["Help", "Cancel"]), ("form", ["Clear"]), ("search", []) })
+        foreach (var (aria, inside) in new (string, string[])[] { ("form", []), ("form", ["Cancel"]), ("form", ["Help", "Cancel"]), ("form", ["Close", "Back"]), ("search", []) })
             foreach (var inDialog in new[] { true, false })
             {
                 var field = edit("Title");
@@ -148,6 +148,11 @@ public sealed class ReadingTests : Checks
                 Expect(c?.Submits == "Publish" && Rules.Judge(new("key", "return", 1), c) == Verdict.Ask(Kind.Send), $"{aria} ({inside.Length}, {inDialog}): {c}");
                 Expect(Rules.Judge(new("type", "hi\n", 1, true), c) == Verdict.Ask(Kind.Send), $"{aria} type ({inDialog}): {c}");
             }
+        // A form with its own button (like Find) keeps it, and a form without buttons does not take one from another form.
+        var city = edit("City");
+        var (r2, _) = Read(Doc(Part("form", edit("Name"), btn("Delete project")), Part("form", city, btn("Find")), Part("generic", btn("Buy now"))));
+        var cityControl = r2.About(new("key", "return", r2.IdOf(city)), "", null);
+        Expect(cityControl?.Submits == "Find" && Rules.Judge(new("key", "return", 1), cityControl) == Verdict.Fine, $"{cityControl}");
         // Forms laid out as lists or tables, and a side button like "Add a gift note" or "Save draft" before "Place order" or "Send".
         foreach (var (aside, main, kind) in new[] { ("Add a gift note", "Place order", Kind.Pay), ("Save draft", "Send", Kind.Send) })
         {

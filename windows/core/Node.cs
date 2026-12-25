@@ -417,13 +417,17 @@ public sealed class Reading(bool isPage)
         {
             if (FormOf(n) is { } form)
             {
-                var own = Rules.Strictest(buttons(form), around, language);
-                if (own.Name != null && Rules.Press(own.Name, "button", around, language).Is == Is.Ask) return own;
-                // A button for this form may stand outside of it, such as in a dialog's footer (<button form="f">).
-                var outside = Near(n).Where(x => !x.IsIn(form) && (!Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40)).SelectMany(x => some([x]));
-                if (DialogOf(n) is { } d && d != form) outside = outside.Concat(some(d.All().Where(x => !x.IsIn(form))).Take(40));
-                if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !Rules.Searches(Label(n)));
-                return own;
+                var own = buttons(form);
+                if (own.All(Rules.IsAside))
+                {
+                    // A button for this form may stand outside of it, such as in a dialog's footer (<button form="f">).
+                    var box = DialogOf(n);
+                    bool inOther(Node x) => x.IsIn(form) || DialogOf(x) != box || x.Up().Any(p => p.Aria is "form" or "search" && p != form);
+                    var outside = Near(n).Where(x => !inOther(x) && (!Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40)).SelectMany(x => some([x]));
+                    if (box != null && box != form) outside = outside.Concat(some(box.All().Where(x => !inOther(x))).Take(40));
+                    if (Rules.Risky([.. outside.Distinct()], around, language, app: false).Name is { } outsideRisky) return (outsideRisky, !Rules.Searches(Label(n)));
+                }
+                return Rules.Strictest(own, around, language);
             }
             // Without one it can be any button near it. Return in a search is for the search, so there it is only the nearest box with a button in it, and what stands on the same line.
             var near = Near(n).Where(x => !Rules.Searches(Label(n)) || Math.Abs(x.Rect.MidY - n.Rect.MidY) < 40).SelectMany(x => some([x]));
