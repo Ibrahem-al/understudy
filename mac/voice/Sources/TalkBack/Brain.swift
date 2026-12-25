@@ -27,6 +27,10 @@ struct Errands: Equatable, Sendable {
         var since = 0, settled = false
         /// It has asked for their answer once more. A second time it doesn't.
         var askedAgain = false
+        /// The higher, the later its question was asked.
+        var asked = 0
+        /// They have been told, and its question hasn't been answered yet.
+        var isOpen: Bool { told && asks && !settled && since < 3 }
         /// The question closes after what they say now.
         var isLastTry: Bool { askedAgain || since >= 2 }
     }
@@ -47,8 +51,10 @@ struct Errands: Equatable, Sendable {
     var hasScreenQuestion = false
     /// Those that run or will by themselves, and not those kept until they say go.
     var busy: [Understudy.Job] { open.filter { $0.later != true } }
-    /// The task that ended with a question they haven't answered yet. They may ask something about it first.
-    var openQuestion: Result? { results.last { $0.told && $0.asks && !$0.settled && $0.since < 3 } }
+    /// The task that ended with a question they haven't answered yet; of several, the one that was asked last. They may ask something about it first.
+    var openQuestion: Result? { let open = results.filter(\.isOpen), last = open.map(\.asked).max(); return open.last { $0.asked == last } }
+    /// They have just heard the question of this one.
+    mutating func hasAsked(_ i: Int) { results[i].asked = (results.map(\.asked).max() ?? 0) + 1 }
     /// The one whose question Understudy itself takes the answer to. One that was stopped doesn't go on.
     var answerable: Int? { can.contains(.answers) ? openQuestion.flatMap { ["done", "failed"].contains($0.state) ? $0.task : nil } : nil }
     /// It was the last thing they heard.
@@ -71,8 +77,8 @@ actor Brain {
         case fromTask
         /// They want to end the call. `said`: the reply has a goodbye in it already.
         case ends(said: Bool)
-        /// It couldn't tell what they answered to a task's question, so it asks for that with these words, and the question stays open.
-        case asksAgain(String)
+        /// It couldn't tell what they answered to this task's question, so it asks for that with these words, and the question stays open.
+        case asksAgain(String, task: Int)
     }
 
     /// What a person can want from Understudy. For all but `start`, nil means every task.
@@ -308,7 +314,7 @@ actor Brain {
         let hadTask = errands.map { !$0.open.isEmpty || !$0.results.isEmpty } == true || history.contains { $0.fromTask || $0.done != nil }
         let lastAsked = history.last?.asks == true || errands?.justAsked == true
         let questionOpen = lastAsked || errands?.hasScreenQuestion == true
-        if !several || Addressed.called(words) == true, Goodbye.matches(words, afterTask: hadTask && !questionOpen) { emit(.source(.mac)); emit(.ends(said: false)); return }
+        if !several || Addressed.called(words) == true, Goodbye.matches(words, afterTask: hadTask && !questionOpen, forgets: errands?.open.isEmpty != false) { emit(.source(.mac)); emit(.ends(said: false)); return }
         if errands?.missing != nil, let asked = history.last?.agent, Understudy.offers.contains(where: asked.hasSuffix), Understudy.agrees(last) { emit(.source(.mac)); emit(.order(.settings)); return }
         // What Understudy does without a model needs none here either, so it also works offline and with Claude switched off.
         if !several || called || owed, let e = errands, let w = QuickWords.wish(last.replacing(#/^(Person \d+|Someone): /#, with: "")), e.can.isSuperset(of: [.front, w.needs]), !w.bare || Self.meansWhatPlays(w, e, history) {
@@ -512,7 +518,7 @@ actor Brain {
                 guard let t = errands?.answerable, let q = errands?.openQuestion, !uses[..<n].contains(where: { $0.0 == tool }) else { continue }
                 // With something else in the same breath, their words are more than the answer. A part of them counts only if they said it just like that.
                 let alone = uses.count == 1, all = Self.own(spoken ?? latest), part = (d["part"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let words = alone ? all : all.flatMap({ SpokenText.contains($0, part) ? part : nil }) else { emit(.asksAgain(q.isLastTry ? "Sorry, I didn't get your answer. Please tell me the whole thing again." : alone ? "Could you say that once more, in a few words?" : "And what was your answer to my question?")); continue }
+                guard let words = alone ? all : all.flatMap({ SpokenText.contains($0, part) ? part : nil }) else { emit(.asksAgain(q.isLastTry ? "Sorry, I didn't get your answer. Please tell me the whole thing again." : alone ? "Could you say that once more, in a few words?" : "And what was your answer to my question?", task: t)); continue }
                 // They don't want any of it, and nothing goes on after a no. "Okay" has been said by then.
                 if KeepListening.isOnlyANo(words) { emit(.text("I'll leave it.")); continue }
                 emit(.order(.answer(t, words, whole: SpokenText.followed(q.goal, words), later: alone && Understudy.putsOff(words, marked: false), background: errands?.front == true && Understudy.outOfSight(latest, marked: false, alone: alone))))

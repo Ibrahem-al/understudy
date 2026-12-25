@@ -7,6 +7,11 @@ import Testing
     @Test(arguments: ["How do you say goodbye in Spanish?", "Write a goodbye card for my colleague.", "Stop.", "Stop the task.", "That's all.", "End the video.", "Close this chat.", "Bye the way, what's the time?", "When does the call end?", "Hang up the picture.", "Switch the microphone.", "Hang up please. Wait, one more thing.", "Don't hang up.", "Could you finish this call after the task is done?", "Thanks.", ""])
     func goesOn(_ t: String) { #expect(!Goodbye.matches(t)) }
     @Test func aMereByeIsForAnybody() { #expect(!Goodbye.matches("Bye!", bye: false)); #expect(Goodbye.matches("End the call.", bye: false)) }
+    /// "Forget it" may mean a task that is running or kept. Then it isn't only a goodbye.
+    @Test(arguments: ["Forget it, bye.", "Never mind. Bye!", "No, forget it. Thanks, bye.", "Okay, never mind, good night.", "Never mind, hang up."])
+    func forgetItAndBye(_ t: String) { #expect(Goodbye.matches(t, forgets: true)); #expect(!Goodbye.matches(t)) }
+    @Test(arguments: ["Forget it.", "Never mind.", "Forget it, the second one.", "Never mind the price, bye.", "Forget it and book the other one, bye.", "The second one, thanks. Bye."])
+    func forgetItAndMore(_ t: String) { #expect(!Goodbye.matches(t, forgets: true)) }
     @Test func itKeepsItsWord() {
         #expect(Goodbye.promises("Alright, I'm ending the call now. Bye!")); #expect(Goodbye.promises("Okay, I’ll hang up.")); #expect(Goodbye.promises("I'll end the call now. Call me if you need anything."))
         #expect(!Goodbye.promises("Just say goodbye when you want to stop.")); #expect(!Goodbye.promises("Say goodbye and I'll hang up.")); #expect(!Goodbye.promises("I'll end the call whenever you like."))

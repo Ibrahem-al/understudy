@@ -23,6 +23,8 @@ private final class PretendBackstage: @unchecked Sendable {
     var alsoOpen: () -> Bool = { false }
     /// The one in front, and the app's menus.
     var front: Int?, menuBar: Int?
+    /// How many controls were read one by one.
+    var reads = 0
     /// What has the keyboard, and what can get it.
     var focus = 2, takesFocus: Set<Int> = [2], tabTo: Int?, hasWindow = false
     /// The button that Return presses in the window.
@@ -38,7 +40,7 @@ private final class PretendBackstage: @unchecked Sendable {
     var silent = 0.0, late = 0.0, area: Int?, locks = false
     private var moves: (to: Int, at: Date)?, coming: [(at: Date, to: Int, text: String)] = [], quiet = Date.distantPast
     func settle(_ at: Int) { (focus, moves, coming, quiet) = (at, nil, [], .distantPast) }
-    private func show(_ to: Int, _ t: String) { let was = controls[to]?["value"] as? String ?? ""; controls[to]?["value"] = was + t }
+    private func show(_ to: Int, _ t: String) { let was = controls[to]?["value"] as? String ?? ""; controls[to]?["value"] = was + t.replacingOccurrences(of: "\r\n", with: "\n") }
     /// What lies at any place, and what is selected in the field.
     var lies = 6, selected = ""
     /// The same for one place alone.
@@ -51,7 +53,9 @@ private final class PretendBackstage: @unchecked Sendable {
         func node(_ i: Int) -> [String: Any] { controls[i, default: [:]].merging(["id": i]) { x, _ in x } }
         switch a["op"] as? String {
         case "tree": return ["nodes": controls.keys.sorted().map(node), "windows": alsoOpen() ? [1, 7] : [1]]
-        case "read": return controls[e] == nil ? [:] : ["node": node(e)]
+        case "read":
+            reads += 1
+            return controls[e] == nil ? [:] : ["node": node(e)]
         case "get" where name == "AXSelectedText": return ["value": selected]
         case "get": return name == "AXFocusedUIElement" ? focus == 0 || quiet > Date() ? [:] : ["element": focus] : name == "AXFocusedWindow" ? front.map { ["element": $0] } ?? [:] : name == "AXMenuBar" ? menuBar.map { ["element": $0] } ?? [:] : name == "AXWindows" ? ["elements": [1]] : name == "AXTopLevelUIElement" ? preset == nil ? [:] : ["element": 1] : name == "AXDefaultButton" ? preset.map { ["element": $0] } ?? [:] : name == "AXParent" ? controls.first { ($0.value["children"] as? [Int])?.contains(e) == true }.map { ["element": $0.key] } ?? [:] : [:]
         case "set": if name == "AXValue" { controls[e]?["value"] = a["value"] } else if name != "AXFocused" { return ["ok": true] } else if takesFocus.contains(e) { focus = e }; return ["ok": true]
@@ -217,6 +221,9 @@ private final class PretendBackstage: @unchecked Sendable {
             #expect(!r.r.failed && !["changed the text", "moves on"].contains(where: r.r.text.contains), "\(name): \(r)")
             #expect(r.keys.map { $0.dropFirst(5) }.joined() == letter && letter.hasPrefix(shown.isEmpty ? "?" : shown), "\(name): \(shown.debugDescription)")
         }
+        // Both ways to write a line break are the same one.
+        let lines = try await steps([("type", "Dear Ada,\r\nsee you at two.\r\nZoë", "Notes")], isTheirs: true) { $0.keeps = true }[0]
+        #expect(!lines.r.failed && !lines.r.text.contains("typed, but"), "\(lines)")
         // Said as it is: nothing about the keyboard any more, and only a part of the text so far.
         let gone = try await steps([("type", letter, "Notes")], isTheirs: true) { $0.silent = 60 }[0]
         #expect(gone.r.text.contains("doesn't say any more where the keyboard is") && gone.keys == ["type Dear Ada,", "type \n"], "\(gone)")
@@ -274,6 +281,8 @@ private final class PretendBackstage: @unchecked Sendable {
             }
             return i
         }
+        // Nothing of the page before is left to be taken for this one.
+        b.controls = b.controls.filter { $0.key < 3 }
         b.controls[2]!["children"] = all.map(add)
         b.takesFocus = Set(b.controls.keys)
     }
@@ -281,6 +290,94 @@ private final class PretendBackstage: @unchecked Sendable {
     private func list(_ role: String, _ all: [Part]) -> Part { .box(role, "", all) }
     private func form(_ all: [Part]) -> Part { .box("AXGroup", "AXLandmarkForm", all) }
     private func dialog(_ all: [Part]) -> Part { .box("AXGroup", "AXApplicationDialog", all) }
+    private static func row(_ all: Part...) -> Part { .box("AXRow", "", all.map { .box("AXGroup", "", [$0]) }) }
+    private static func item(_ all: Part...) -> Part { .box("AXGroup", "", all) }
+    private static func form(_ all: Part...) -> Part { .box("AXGroup", "AXLandmarkForm", all) }
+    private static func dialog(_ all: Part...) -> Part { .box("AXGroup", "AXApplicationDialog", all) }
+    private static func list(_ all: Part...) -> Part { .box("AXList", "", all) }
+    private static func table(_ all: Part...) -> Part { .box("AXTable", "", all) }
+    private static func deep(_ n: Int, _ p: Part) -> Part { (0..<n).reduce(p) { p, _ in .box("AXGroup", "", [p]) } }
+    private static let order = Part.button("Place order"), text = Part.box("AXStaticText", "", [])
+    /// To-do lists, logins, settings and searches, in forms and dialogs.
+    private static let quiet: [(String, [Part])] = [
+        ("Add a task", [form(.field("Add a task"), .button("Add task"), list(row(.button("Buy milk"), .button("Delete")), row(.button("Pay rent"), .button("Delete"))))]),
+        ("Add a task", [dialog(.field("Add a task"), list(row(.button("Buy milk"), .button("Delete")), row(.button("Pay rent"), .button("Delete"))))]),
+        ("Add a task", [dialog(.field("Add a task"), table(row(text, .button("Delete"))))]), ("Add an item", [dialog(form(.field("Add an item"), .button("Add"), .button("Cancel")), list(row(.button("Buy milk"))), .button("Delete checklist"))]),
+        ("@Name", [dialog(table(row(.field("Name")), row(text, .button("Delete")), row(text, .button("Delete"))))]),
+        ("Email", [form(.field("Email"), .button("Continue"), list(row(.button("Forgot password?")), row(.button("Sign in with a passkey"))))]), ("User name", [dialog(form(.field("User name"), .button("Show password"), .button("Sign in")), .button("Create account"), .button("Close"))]),
+        ("Display name", [dialog(list(row(.button("Account")), row(.button("Billing")), row(.button("Delete account"))), .field("Display name"), .button("Save changes"))]), ("List name", [dialog(form(.field("List name"), .button("Save changes")), .button("Delete list"))]),
+        ("Search", [dialog(form(.field("Search"), .button("Clear")), list(row(.button("Delete history"))))]),
+        ("@Title", [deep(60, form(.field("Title"), .button("Next")))]),
+        // A form with a button of its own has nothing to do with those around it, and neither has what is beside one person in a list.
+        ("Coupon", [dialog(form(.field("Coupon"), .button("Apply")), .button("Send"))]), ("List name", [dialog(form(.field("List name"), .button("Rename"), .button("Cancel")), .button("Delete list"))]), ("User name", [dialog(form(.field("User name"), .button("Log in")), .button("Subscribe"))]),
+        ("Group name", [dialog(.field("Group name"), list(row(text, .button("Email Bob"))), .button("Close"))]), ("Group name", [dialog(.field("Group name"), list(row(text, .button("Email Bob")), row(text, .button("Email Ann"))))]),
+        ("Display name", [form(.field("Display name"), .button("Save changes"), .button("Delete account"))]), ("Display name", [dialog(.field("Display name"), .button("Save changes"), .button("Close account"), .button("Deactivate account"))]),
+        ("@Name", [dialog(table(row(text, .button("Delete")), row(.field("Name")), row(text, .button("Delete"))))]),
+    ]
+    private static let risky: [(String, String, [Part])] = [
+        // What is added or saved on the side isn't what the form is for.
+        ("Address", "Place order", [form(.field("Address"), .button("Add promo code"), .button("Add a gift note"), order)]), ("Title", "Send", [form(.field("Title"), .button("Save draft"), .button("Send"))]), ("Title", "Publish", [dialog(.field("Title"), .button("Add image"), .button("Publish"))]),
+        // Forms that are laid out as lists and tables, whose columns have the same buttons once more.
+        ("Coupon", "Place order", [form(.field("Coupon"), list(row(order), row(.button("Cancel"))))]), ("Coupon", "Place order", [form(.field("Coupon"), .button("Help"), list(order))]), ("Coupon", "Place order", [form(.field("Coupon"), table(row(text, order), .box("AXColumn", "", [order])))]),
+        ("@Street", "Place order", [form(table(row(.field("Street")), row(.button("Cancel"), order)))]), ("@Reason", "Delete project", [dialog(list(row(.field("Reason")), row(.button("Delete project"))))]),
+        // A form that has only something harmless of its own.
+        ("Reason", "Delete project", [dialog(form(.field("Reason"), .button("Help"), .button("Cancel")), .button("Delete project"))]),
+        ("@Coupon", "Place order", [form(deep(60, .field("Coupon")), order)]),
+        // The same button in several rows doesn't hide the one for the form, and doesn't hide itself in the list that the field is in.
+        ("Street", "Place order", [form(list(item(.field("Street")), item(.field("City"), .button("Clear")), item(.field("Zip"), .button("Clear")), item(order)))]), ("Title", "Send", [form(list(item(.field("Title")), item(.button("Help")), item(.button("Help")), item(.button("Send"))))]),
+        ("Reason", "Delete project", [dialog(list(item(.field("Reason")), item(.button("Help")), item(.button("Help")), item(.button("Delete project"))))]), ("Coupon", "Place order", [form(list(item(.field("Coupon")), item(order), item(order)))]),
+        ("@Street", "Place order", [form(table(row(.field("Street")), row(.field("City"), .button("Clear")), row(.field("Zip"), .button("Clear")), row(order)))]), ("@Coupon", "Place order", [form(table(row(.field("Coupon")), row(order), row(order)))]), ("@Text", "Send", [form(table(row(.field("Text")), row(.button("Send")), row(.button("Send"))))]),
+        ("Coupon", "Place order", [form(.field("Coupon"), list(row(.button("Clear")), row(.button("Clear")), row(order)))]), ("Coupon", "Place order", [form(.field("Coupon"), list(row(.button("")), row(.button(""), order)))]), ("Coupon", "Place order", [form(.field("Coupon"), .button("Add a gift note"), list(row(order)))]),
+        // Money can be sent as well as a mail, and a half of a mail.
+        ("To", "Send", [dialog(.field("To"), .field("Amount"), .button("Send"))]), ("To", "Send ($500)", [dialog(.field("To"), .button("Send ($500)"))]), ("To", "Send", [dialog(.field("To"), .field("Subject"), .field("Text", "AXTextArea"), .button("Send"))]), ("Subject", "Send", [form(.field("Your name"), .field("Subject"), .field("Message", "AXTextArea"), .button("Send"))]),
+    ]
+    /// The names of these fields look like a message. What Return may press there is said every time, to the model and to the user.
+    @Test(arguments: [false, true]) func theButtonIsAlwaysNamed(isTheirs: Bool) async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: isTheirs)
+        var said: [String] = []
+        let s = Session(askedByUser: isTheirs, opener: { _ in w }, ask: { _, d in said.append(d); return false }, login: { _, _, _ in true })
+        _ = try await s.open("Shop")
+        for field in ["Postal code", "Order comments", "Gift message", "Reply", "Coupon"] {
+            for button in ["Place order", "Pay now", "Buy now", "Delete post"] {
+                put([Self.form(.field(field), .button(button))], on: b)
+                let i = Int(try #require(Words.matches(#"\[(\d+) field ""# + field, try await s.look().text).first)[1])!
+                for a in [Action(["do": "type", "text": "10115\n", "id": i, "harmless": true]), Action(["do": "key", "text": "return", "id": i, "harmless": true])] {
+                    let r = try await s.act([a])
+                    #expect(r.failed && r.text.contains("Return may press \"\(button)\"") && r.text.contains("the user has to agree first"), "\(field) \(a.kind): \(r)")
+                    said = []
+                    _ = try await s.askUser("Use it?", id: nil, action: a)
+                    #expect(said.count == 1 && said[0].contains(a.kind == "type" ? "into “\(field)” in Shop, where Return may press “\(button)”" : "that may press “\(button)”"), "\(field) \(button) \(a.kind): \(said)")
+                }
+            }
+        }
+        await s.close()
+    }
+    /// A table with a thousand rows isn't read to its end each time.
+    @Test func aLongTableIsNotReadWhole() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: true), rows = (0..<1000).map { _ in Self.row(.button("Open")) }
+        for (page, button) in [([form([.field("Name"), .box("AXTable", "", rows), .button("Help")])], nil), ([form([.field("Name"), .box("AXTable", "", rows)]), Self.order], nil), ([dialog([form([.box("AXTable", "", [Self.row(.field("Name"))] + rows)]), Self.order])], nil), ([form([Self.order, .field("Name"), .box("AXTable", "", rows)])], "Place order")] {
+            put(page, on: b)
+            b.focus = try #require(b.controls.first { $0.value["description"] as? String == "Name" }).key
+            let before = b.reads, c = try await w.about(Action(["do": "key", "text": "return"]))
+            #expect(b.reads - before < 450 && c?.name == "Name" && c?.submits == button, "\(b.reads - before): \(String(describing: c))")
+        }
+        // Wherever in a long to-do list that ends, no task is taken for what the form is for.
+        for n in 0..<6 {
+            put([dialog([.field("Name")] + Array(repeating: Self.text, count: n) + [.box("AXList", "", (0..<80).map { _ in Self.row(.button("Buy milk \(UUID().uuidString.prefix(4))"), .button("Delete")) })])], on: b)
+            b.focus = try #require(b.controls.first { $0.value["description"] as? String == "Name" }).key
+            #expect(try await w.about(Action(["do": "key", "text": "return"]))?.submits == nil, "\(n)")
+        }
+    }
+    /// Said with one reason where that is the only one, and without a name where nothing is known.
+    @Test func whyReturnAsks() async throws {
+        let reply = try await steps([("type", "Yes\n", "Reply"), ("key", "return", "Reply")], isTheirs: true, harmless: true) { self.put([.field("Reply"), .button("Delete")], on: $0) }
+        #expect(reply[0].r.text.contains("\"Reply\" sends or publishes something") && reply[0].r.text.contains(", and Return may press \"Delete\", so") && reply[1].r.text.contains("Return may press \"Delete\", and that deletes something"), "\(reply)")
+        for r in try await steps([("type", "x\n", "@Coupon"), ("key", "return", "@Coupon")], isTheirs: false, harmless: true, { self.put([Self.deep(120, .field("Coupon")), Self.order], on: $0) }) { #expect(r.r.text.contains("Return may press a button that isn't known here, and that may be hard to undo") && r.keys.isEmpty, "\(r)") }
+    }
     @Test func everydayFormsStayQuiet() async throws {
         let rows = [row([.button("Buy milk"), .button("Delete")]), row([.button("Pay rent"), .button("Delete")])]
         let pages: [(String, [Part])] = [
@@ -294,7 +391,7 @@ private final class PretendBackstage: @unchecked Sendable {
             ("What do you want to read?", [.box("AXGroup", "AXLandmarkSearch", [form([.field("What do you want to read?"), .button("Delete history")])])]),
             ("Neue Aufgabe", [.field("Neue Aufgabe"), .button("Hinzufügen"), .button("Löschen")]), ("Nova tarefa", [.field("Nova tarefa"), .button("Adicionar"), .button("Excluir")]), ("مهمة جديدة", [.field("مهمة جديدة"), .button("إضافة"), .button("حذف")]),
         ]
-        for (n, (field, page)) in pages.enumerated() {
+        for (n, (field, page)) in (pages + Self.quiet).enumerated() {
             for (a, r) in zip(["type", "key"], try await steps([("type", "Eggs\n", field), ("key", "return", field)], isTheirs: n % 2 == 0) { $0.keeps = true; self.put(page, on: $0) }) { #expect(!r.r.failed && !r.keys.isEmpty, "\(n) \(field) \(a): \(r)") }
         }
     }
@@ -307,11 +404,11 @@ private final class PretendBackstage: @unchecked Sendable {
             // A named part of a form or dialog isn't the whole of it, and a dialog can have its buttons outside of the form.
             ("Coupon", "Place order", [form([.box("AXGroup", "AXLandmarkRegion", [.field("Coupon")]), .button("Help"), .button("More"), .button("Terms"), order])]), ("Coupon", "Place order", [dialog([.box("AXGroup", "AXLandmarkRegion", [.field("Coupon")]), order])]),
             ("Reason", "Delete project", [dialog([form([.field("Reason")]), .button("Delete project")])]), ("Street", "Place order", [form([list("AXList", [row([.field("Street")]), row([order])])])]), ("Coupon", "Place order", [form([order, .field("Coupon")])]),
-            // "Save and pay" does more than to take what is in the field, so the search goes on after it.
-            ("Address", "Pay now", [.field("Address"), .button("Save and pay"), .button("Pay now")]),
+            // It does more than to take what is in the field.
+            ("Address", "Save and pay", [.field("Address"), .button("Save and pay"), .button("Pay now")]),
             ("Gutschein", "Jetzt kaufen", [.field("Gutschein"), .button("Jetzt kaufen")]), ("Nom", "Supprimer", [.field("Nom"), .button("Supprimer")]), ("Titre", "Envoyer", [.field("Titre"), .button("Envoyer")]), ("Nombre", "Eliminar", [.field("Nombre"), .button("Eliminar")]),
         ]
-        for (n, (field, button, page)) in pages.enumerated() {
+        for (n, (field, button, page)) in (pages + Self.risky).enumerated() {
             for (a, r) in zip(["type", "key", "shift", "cmd"], try await steps([("type", "2\n", field), ("key", "return", field), ("key", "shift+return", field), ("key", "cmd+return", field)], isTheirs: n % 2 == 0, harmless: true) { self.put(page, on: $0) }) {
                 #expect(r.r.failed && r.r.text.contains("Return may press \"\(button)\", and that ") && r.r.text.contains("the user has to agree first") && r.keys.isEmpty, "\(n) \(field) \(a): \(r)")
             }
@@ -336,6 +433,12 @@ private final class PretendBackstage: @unchecked Sendable {
         #expect(try await s.askUser("Use the coupon?", id: nil, action: key).yes == true)
         #expect(try await !s.act([key]).failed && b.calls.last == "key return")
         #expect(try await s.act([key]).failed)
+        // In a field for a message it sends as well.
+        answer = false
+        put([.field("Reply"), .button("Delete")], on: b)
+        let reply = Int(try #require(Words.matches(#"\[(\d+) field "Reply""#, try await s.look().text).first)[1])!
+        #expect(try await s.askUser("Send it?", id: nil, action: Action(["do": "type", "text": "Yes\n", "id": reply])).yes == false && said.last == "enters “Yes ⏎” into “Reply” in Shop, where Return may press “Delete”", "\(said)")
+        #expect(try await s.askUser("Send it?", id: nil, action: Action(["do": "key", "text": "return", "id": reply])).yes == false && said.last?.contains("that may press “Delete”") == true, "\(said)")
         await s.close()
     }
     @Test func noKeysHiddenInAText() async throws {

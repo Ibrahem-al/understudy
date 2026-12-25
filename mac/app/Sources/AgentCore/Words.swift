@@ -197,6 +197,11 @@ package enum Words {
         guard now.range(of: "^(?!(?:make|change|set|do) (?:it|that|them) (?!later|now|in|on))" + wish, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
         return (String(t[..<at.lowerBound]).trimmingCharacters(in: .init(charactersIn: " ,.;:-–—")), now)
     }
+    /// Whether they only don't want to see it for the moment: "find me two hotels, don't open anything yet".
+    static func isOnlyYet(_ s: String) -> Bool {
+        let rest = clean(s).replacingOccurrences(of: #"(?:n['’]t|\b(?:dont|not|never|without|no need))\b[^.,;:!?]*\byet\b"#, with: "", options: [.regularExpression, .caseInsensitive])
+        return background(s) == true && rest != clean(s) && background(rest) != true
+    }
     /// Whether the user wants a task's page left behind the button on the pill ("in the background", "don't open it"), or opened (false). nil when they
     /// said neither. By a fixed rule, so that a page never opens against their word: any "not" before "open" counts, and "open it" only as a whole sentence.
     static func background(_ s: String) -> Bool? {

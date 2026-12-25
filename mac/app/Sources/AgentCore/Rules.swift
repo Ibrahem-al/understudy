@@ -273,16 +273,32 @@ package enum Rules {
     }
 
     static func searches(_ name: String) -> Bool { has(Words.plain(name), #"\b(search|find|filter|look ?up)\b"#) || Languages.searches(Words.plain(name)) }
+    /// What a form has beside the button that it is for.
+    static func isAside(_ name: String) -> Bool { has(Words.plain(name), #"^\W*(help|cancel|close|back|more)\W*$"#) }
+    /// The names that more than one row has.
+    static func repeated(_ rows: [[String]]) -> Set<String> { Set(Dictionary(grouping: rows.flatMap(Set.init)) { $0 }.filter { $0.value.count > 1 }.keys) }
     /// Of the buttons that come after a field, the one that Return may press and that needs a yes: the strictest of them. One that plainly takes what is in the field, such as Add or
-    /// Save, is the one for Return when it comes before those. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.
-    static func risky(_ names: [String]) -> String? {
-        var other: String?
+    /// Save, is the one for Return when it comes before those. In a form "Add a gift note" and "Save draft" are only something on the side when it is sent or paid for in the end.
+    static func risky(_ names: [String], inForm: Bool = false) -> String? {
+        var other: String?, isTaken = false
         for name in names {
-            let s = Words.plain(name)
-            if case .ask = press(s, role: "button") { return name }
-            if has(s, #"^\W*submit\b"#) || Languages.risk(s).map({ $0 != .agree && $0 != .replace }) == true { other = other ?? name } else if takes(s) { break }
+            if let r = risk(name) {
+                if isTaken, r.kind == .delete || r.kind == .account { continue }
+                if r.isSure { return name }
+                other = other ?? name
+            } else if takes(name) {
+                if !inForm || takes(name, alone: true) { break }
+                isTaken = true
+            }
         }
         return other
+    }
+    /// What a button does that needs a yes, by its name. What only may be risky, such as Share, stands beside many a title and doesn't count, but Submit does.
+    static func risk(_ name: String) -> (kind: Kind, isSure: Bool)? {
+        let s = Words.plain(name)
+        if case .ask(let k) = press(s, role: "button") { return (k, true) }
+        if has(s, #"^\W*submit\b"#) { return (.send, false) }
+        return Languages.risk(s).flatMap { $0 == .agree || $0 == .replace ? nil : ($0, false) }
     }
     /// What Return does to the button it presses there. One that only may be it was taken because of its name, so nobody but the user can say that it is harmless.
     static func submits(_ c: Control) -> Verdict {
@@ -290,15 +306,17 @@ package enum Rules {
         if c.isGuess, case .unsure(let k) = v { return .ask(k) }
         return v
     }
-    private static func takes(_ s: String) -> Bool {
+    /// `alone`: that is its whole name.
+    static func takes(_ name: String, alone: Bool = false) -> Bool {
+        let s = Words.plain(name)
         if Languages.takes(s) { return true }
         guard case .fine = press(s, role: "button") else { return false }
-        return has(s, #"^\W*(add|save|ok(ay)?|create|done)\b"#) && !has(s, #"&|\b(and|then|send|pay(ment)?|orders?|publish|post|submit|buy|purchase|bid|book(ing)?|delete|remove|release|invoice)\b"#)
+        return has(s, #"^\W*(add|save|ok(ay)?|create|done)\b"# + (alone ? #"\W*$"# : "")) && !has(s, #"&|\b(and|then|send|pay(ment)?|orders?|publish|post|submit|buy|purchase|bid|book(ing)?|delete|remove|release|invoice)\b"#)
     }
 
     // MARK: Buttons
 
-    private static let innocent = #"^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments?$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))"#
+    private static let innocent = #"^(orders?( (by|history|details|status|number|summary))|book (details|info|club)|send feedback|pay(ment)? (history|details|methods?)|pay (attention|later (options?|settings|info|details)|stubs?|periods?|scales?|grades?|dates?)$|e?mail (address|alerts?|notifications?|preferences|settings)|share price|contact (us|details|info)|comments?$|register (of|book)|delete (nothing|none)|releases?( notes)?$|reset (zoom|view|filters?)|clear (search|filters?|selection|field|input)|remove filters?|merge (cells|rows|columns|layers|shapes|down|visible)|deploy(ment)? (history|logs?|settings|status)|install(ation|ed)? (guide|instructions|docs|notes))"#
     private static let must: [(Kind, String)] = [
         (.account, #"^(yes,? )?(allow|approve)( (access|app|this app|once|always|(and|&) continue))?[.!]?$"#),
         (.account, #"^((change|reset|update|save) (my |your |the )?password|(deactivate|close|delete|disable) (my |your |this |the )?account|revoke|grant|authori[sz]e|allow access|make (it |this )?(public|private|admin|owner)|transfer ownership|(turn off|disable|remove) (two|2|passkey)|sign out (of )?(all|everywhere)|(add|create|save) (an? |the |new |this )*([\w-]+ ){0,2}(ssh|gpg|deploy|api|access|signing) key|add (an? |the |new |this )*(web ?hook|collaborators?|members?|admins?|owners?|maintainers?|delegates?)|(add|enable|turn on) (a |the |mail |email |automatic )*forwarding( address)?)\b|^add (key|people|.* to this repository)$"#),
@@ -310,9 +328,13 @@ package enum Rules {
         (.replace, #"^(overwrite|replace (the |this )?(existing |current |old )?(files?|documents?|items?|versions?|photos?|images?))\b"#),
         (.delete, #"^(delete|erase|permanently|empty (the )?(trash|bin)|destroy|wipe|uninstall|move (it |them )?to (the )?(trash|bin))\b"#),
     ]
+    /// A paying word anywhere in the name of a button, such as "Save and pay".
+    private static let pays = #"\b(pay|buy)\b|(\band|&|\+|\bthen) (pay|buy|purchase|donate|subscribe|place (an |my |your |the )?order)\b|^(make|finali[sz]e) (an? |my |your |the )?(payment|purchase|order|donation|booking)$"#
+    /// What only tells about it: "Weekly pay", "How to pay", "Things to buy", "Can I pay with cash?". "Slide to pay" does it.
+    private static let paysNothing = #"\b(pay|buy)[ -](history|details?|info(rmation)?|methods?|(later )?(options?|settings|preferences)|later (info|details)|attention|stubs?|slips?|che(ck|que)s?|periods?|rates?|scales?|grades?|ranges?|bands?|gap|dates?|days?|schedules?|guides?|lists?|reports?|runs?|rise|cut|equity)\b|(?<!\b(slide|swipe|tap|click|press|hold|agree|confirm) )\bto (pay|buy)\b|\b(sort|filter)(ed|s)? by (pay|buy)\b|[?？]$|\b(best|good|equal|sick|holiday|vacation|base|basic|gross|net|total|home|overtime|severance|maternity|paternity|parental|weekly|monthly|hourly|average|merit|don.?t|do not|never|without) (pay|buy)\b"#
     private static let maybe: [(Kind, String)] = [
         (.send, #"^(submit|reply|forward|comment|share|invite|register|sign ?up|rsvp|vote|contact)\b"#),
-        (.pay, #"^(upgrade|downgrade|renew|cancel (my |your |the |this )?(subscription|membership|order|booking|plan|reservation))\b"#),
+        (.pay, #"^((continue|proceed|go|next)( on)? to (pay|buy)|upgrade|downgrade|renew|cancel (my |your |the |this )?(subscription|membership|order|booking|plan|reservation))\b"#),
         (.delete, #"^(remove|discard|clear|reset|void|trash|unpublish|disconnect|leave|archive)\b"#),
         (.replace, #"^replace\b"#),
         (.install, #"^(get|update all|update now|install updates?)$"#),
@@ -348,7 +370,13 @@ package enum Rules {
         // A page that wants to let somebody into the account can mention cookies too, mostly in a link at the bottom.
         let isNotice = has(around, Self.cookieNotice + "|" + Languages.cookieNotice), letsIn = has(around, Self.lettingIn + "|" + Languages.lettingIn) || !isNotice && has(around, Self.mayLetIn)
         let isCookie = !letsIn && (isNotice || has(label, "cookie"))
-        if let k = must.first(where: { has(label, $0.1) })?.0 {
+        // Before all others, because "Agree and pay" is about the money.
+        let sure = must.first { has(label, $0.1) }?.0
+        let mayPay = has(label, pays) && !has(label, paysNothing)
+        if mayPay, !["link", "tab"].contains(role), sure != nil || ["button", "menuitem", "menu item", "clickable", ""].contains(role) { return .ask(.pay) }
+        // A row can be a note, such as one to buy milk. It is never less than what the rest says about it.
+        let nothing: Verdict = mayPay ? .unsure(.pay) : .fine
+        if let k = sure {
             if k == .account, isCookie, has(label, #"\ballow"#) { return .fine }
             if k == .agree {
                 // Cookie notices don't need the user, unless they come with something to sign.
@@ -363,17 +391,18 @@ package enum Rules {
         // "OK" means what the question next to it asks.
         if has(label, #"^(ok(ay)?|yes\b.{0,30}|confirm\b.{0,30}|continue|proceed|go ahead|i.?m sure|i understand.{0,30})[.!]?$"#), let q = question(in: around) {
             // In a long text the question may be about something else.
-            guard case .ask(let k) = dialog(q) else { return around.count <= 400 ? .unsure(.other) : .fine }
+            guard case .ask(let k) = dialog(q) else { return around.count <= 400 ? .unsure(.other) : nothing }
             return around.count <= 400 ? .ask(k) : .unsure(k)
         }
         let foreign = Languages.isForeign(label, around: around, language: language)
         if let k = Languages.risk(label), !(k == .account && isCookie && Languages.onlyAllows(label)) {
             // In several languages "accept" is also the word for OK, and "replace" is harmless inside a text.
-            if k == .agree { return has(around, "cookie") && !letsIn && !has(around, terms) ? .fine : has(label + " " + around, terms) && !has(around, "cookie") && foreign ? .ask(k) : .unsure(k) }
-            return foreign && k != .replace && role != "link" && role != "tab" ? .ask(k) : .unsure(k)
+            if k == .agree { return has(around, "cookie") && !letsIn && !has(around, terms) ? nothing : has(label + " " + around, terms) && !has(around, "cookie") && foreign ? .ask(k) : .unsure(k) }
+            // Paying is asked about whatever the rest of the page is written in. Two of the words are English as well.
+            return (foreign || k == .pay && !has(label, #"\b(commander|payer)\b"#)) && k != .replace && role != "link" && role != "tab" ? .ask(k) : .unsure(k)
         }
         // A name the lists can't judge: the model reads the language, so it has to say that this is harmless.
-        return foreign && ["button", "menuitem", "menu item", "clickable"].contains(role) && label.contains(where: \.isLetter) ? .unsure(.other) : .fine
+        return foreign && ["button", "menuitem", "menu item", "clickable"].contains(role) && label.contains(where: \.isLetter) ? .unsure(.other) : nothing
     }
 
     /// Whether this is part of a "Really?" that a step has just brought up. `before` is what the window showed until then: a question that was there

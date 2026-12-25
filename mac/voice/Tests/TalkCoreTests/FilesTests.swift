@@ -54,6 +54,14 @@ import Testing
         #expect(goal.contains("~/Letters/garden plan.pdf") && !goal.contains(home)); #expect(Files.isIn(goal, plan)); #expect(Files.isIn("Print \(plan.path)", plan))
         #expect(!Files.isIn(goal, Files.Found(home + "/Letters/plan.pdf"))); #expect(!Files.isIn("Print my garden plan.", plan))
     }
+    /// The name of the one is the beginning of the other's.
+    @Test func theLongerNameCounts() {
+        let old = Files.Found("/Users/me/Games/tower.rbxl"), new = Files.Found("/Users/me/Games/tower.rbxlx"), goal = "Open it. The file they mean is: "
+        for f in [[old, new], [new, old]] { #expect(Files.named(in: goal + new.path, f) == new); #expect(Files.named(in: goal + old.path, f) == old); #expect(Files.named(in: "Open my tower.", f) == nil) }
+        #expect(Files.named(in: goal + old.path, [new]) == nil)
+        // Two in one wish that are as long: the first, which is the task's own.
+        let one = Files.Found("/Users/me/a.txt"), two = Files.Found("/Users/me/b.txt"); #expect(Files.named(in: "Compare \(two.path) with \(one.path)", [one, two]) == one)
+    }
 
     /// Only one that is called just what they said, and nothing else that fits: then there is nothing to ask.
     @Test func clearWithoutAsking() {

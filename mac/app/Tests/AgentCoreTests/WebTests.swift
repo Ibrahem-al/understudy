@@ -175,12 +175,12 @@ import WebKit
         let w = try await page("""
         <input role=textbox aria-label="Card number" value=4111><input aria-label="Card number" value=4222><input autocomplete=cc-csc aria-label=Code value=4333><input type=password role=textbox aria-label=Word value=4444>
         <input style='-webkit-text-security:disc' aria-label=Pin value=4555><input role=textbox style='-webkit-text-security:disc' aria-label=Pin value=4666><div contenteditable role=textbox style='-webkit-text-security:disc'>4777</div>
-        <div contenteditable style='-webkit-text-security:square'>4888</div><input aria-label="Empty card number"><input role=textbox aria-label=Town value=Lisbon>
+        <div contenteditable style='-webkit-text-security:square'>4888</div><div role=textbox style='-webkit-text-security:disc'>4999</div><input aria-label="Empty card number"><input role=textbox aria-label=Town value=Lisbon>
         <div contenteditable>My account number is on the letter</div><textarea aria-label="Message, with your account number">It is on the letter</textarea>
         """)
         let t = try await text(w)
-        #expect(!["4111", "4222", "4333", "4444", "4555", "4666", "4777", "4888"].contains { t.contains($0) }, "\(t)")
-        #expect(t.components(separatedBy: "= \"•••\"").count == 9 && t.contains("\"Empty card number\" = \"\"") && t.contains("\"Town\" = \"Lisbon\""), "\(t)")
+        #expect(!["4111", "4222", "4333", "4444", "4555", "4666", "4777", "4888", "4999"].contains { t.contains($0) }, "\(t)")
+        #expect(t.components(separatedBy: "= \"•••\"").count == 10 && t.contains("\"Empty card number\" = \"\"") && t.contains("\"Town\" = \"Lisbon\""), "\(t)")
         #expect(t.contains("= \"My account number is on the letter\"") && t.contains("= \"It is on the letter\""), "\(t)")
         #expect(try await w.about(Action(["do": "set", "id": try await id(w, "Card number"), "text": "4"]))?.card == true)
         await w.close()
