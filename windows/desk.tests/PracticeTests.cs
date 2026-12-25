@@ -115,17 +115,22 @@ public class PracticeTests : Real
         {
             Expect(await Win.ComeForward(main));
             Expect(await p.Do("do", "click", "id", name) is null);
-            var intoFirst = p.Real.Type(new string('b', 4000));
-            Expect(await Until(async () => (await p.Said()).Contains("name is b")), p.Why());
+            var intoFirst = p.Real.Type(string.Concat(Enumerable.Repeat("b ", 1500)));
+            Expect(await Until(async () => { try { return (await p.Said()).Contains("name is b"); } catch (Busy) { return false; } }), p.Why());
             Expect(await Win.ComeForward(second));
             try { await intoFirst; Fail("typing did not stop when another window of the same app came forward"); }
             catch (Failure e) { Expect(e.Message.Contains("another window came to the front"), e.Message); }
         }
-        finally { if (!second.IsNull) Win.AskToClose(second); await Win.ComeForward(main); }
+        finally
+        {
+            if (!second.IsNull) { Win.AskToClose(second); await Until(() => Task.FromResult(Win.All().All(h => h != second))); }
+            await Win.ComeForward(main);
+        }
         // Stopped in the middle of a word.
+        Expect(await p.Do("do", "set", "id", name, "text", "") is null);
         Expect(await p.Do("do", "click", "id", name) is null);
         var typing = p.Real.Type(new string('a', 4000));
-        Expect(await Until(async () => (await p.Said()).Contains("a")), p.Why());
+        Expect(await Until(async () => { try { return (await p.Said()).Contains("name is a"); } catch (Busy) { return false; } }), p.Why());
         p.Pass.End();
         Expect(await Throws<Failure>(() => typing));
         var said = await p.Said();

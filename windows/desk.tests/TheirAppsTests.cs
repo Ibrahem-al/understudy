@@ -39,7 +39,7 @@ public class TheirAppsTests : Real
             await Keep(app, "notepad-saves");
             var dialogText = (await app.Read()).Text;
             var fileMatch = Rx.Make(@"\[(\d+) field ""File name:""").Match(dialogText);
-            Expect(fileMatch.Success, dialogText);
+            Expect(fileMatch.Success && dialogText.Contains("select \"Save as type:\""), dialogText);
             if (fileMatch.Success)
             {
                 var fileId = int.Parse(fileMatch.Groups[1].Value);
@@ -53,8 +53,8 @@ public class TheirAppsTests : Real
             Expect(save is { IsInDialog: true, Name: "File name:", Submits: { } button } && Rules.Press(button, "button") == Verdict.Fine && !button.Contains("Page") && !button.Contains("amount"), $"{save}");
             r = await s.Do([new("key", "escape")]);
             Expect(!r.Failed && await Until(async () => !(await app.Read()).Text.Contains("File name")), $"{r.Text}\n{(await app.Read()).Text}");
-            // Pausing while OneByOne waits for characters stops promptly.
-            var slow = real.Type(new string('A', 200));
+            // Pausing while typing stops promptly, also in OneByOne.
+            var slow = real.Type(new string('A', 4000));
             Expect(await Until(async () => (await Keyboard(real))?.Value?.Contains("AA") == true), $"{(await Keyboard(real))?.Value}");
             var pausedAt = Awake.Now;
             pass.Pause();

@@ -197,8 +197,8 @@ internal sealed class Eyes
         if (hasSelection) can |= Can.Select;
         var state = canOpen ? Number(e, Id.UIA_ExpandCollapseExpandCollapseStatePropertyId) : 3;
         if (canOpen && state != 3) can |= Can.Open;
-        // A list on a page says that it can be written into, and it can't. Only what holds a text can.
-        var isList = isPage && type == Understudy.Node.ComboBox && !Flag(e, Id.UIA_IsTextPatternAvailablePropertyId);
+        // A list on a page, or a closed dropdown in an app, often says that it can be written into when it can't. Only what holds a text or an edit box can.
+        var isList = type == Understudy.Node.ComboBox && !Flag(e, Id.UIA_IsTextPatternAvailablePropertyId) && (isPage || !Inside(e).Any(c => Number(c, Id.UIA_ControlTypePropertyId) == Understudy.Node.Edit && !Flag(c, Id.UIA_ValueIsReadOnlyPropertyId)));
         if ((hasValue && !isReadOnly && !isList || isPassword) && type is Understudy.Node.Edit or Understudy.Node.Document or Understudy.Node.ComboBox or Understudy.Node.Spinner or Understudy.Node.Custom or Understudy.Node.Group or Understudy.Node.Text && !(type == Understudy.Node.Document && isPage && depth == 0)) can |= Can.Write;
         if (Flag(e, Id.UIA_IsScrollPatternAvailablePropertyId)) can |= Can.Scroll;
         var toggle = hasToggle ? Number(e, Id.UIA_ToggleToggleStatePropertyId) : -1;
