@@ -49,8 +49,7 @@ And on Windows as such:
 - Programs that tell screen readers nothing, such as most games. It then has only pictures of the window and the cursor to go by, and is much worse at it.
 - Firefox doesn't say what a list on a page offers. Claude then has to say that a wrong choice would be harmless; Understudy chooses by name and looks whether it worked.
 - Some apps only answer to a real click, not to what screen readers use. A press then does nothing, and the next look shows that. In front of you it can then click with the cursor instead.
-- Edge and Chrome don't say which button belongs to a field. So Return on a page asks when a button near the field needs a yes, and a click on the right button asks less. It can still miss a button that belongs to a form but stands outside of it, such as at the lower edge of a dialog, and one far away from the field. So have an eye on the screen when a task orders, posts or sends something.
-- Typing stops when another app comes to the front, but not when another window of the same app does.
+- Edge and Chrome don't say which button belongs to a field. So Return on a page asks when a button near the field needs a yes, and a click on the right button asks less. It can still miss a button far away from the field. So have an eye on the screen when a task orders, posts or sends something.
 - Tasks leave private windows alone: they aren't read, and nothing is done in them. What you say yourself about tabs counts for them too: "close this tab", "close the other tabs", "next tab", "close all tabs" and "close all tabs except …".
 
 ## What keeps you safe, and what doesn't
@@ -71,7 +70,7 @@ Every push runs on two fresh machines at GitHub: Windows Server 2025 on an x64 p
 
 | | How it was tried |
 |---|---|
-| The line, the rules, your words, limits, tools for agents | 293 tests, on macOS too |
+| The line, the rules, your words, limits, tools for agents | 299 tests, on macOS too |
 | Reading and using apps | a practice app of our own, with the cursor and without |
 | Clicks by a place in a picture | a window 1,800 pixels wide on a display of 1920 x 1080, with everything drawn at 100 % and at 150 %, and with an app that knows nothing of that and is made larger by Windows |
 | Edge, Chrome and Firefox | a practice site on the same machine: read, type, press, scroll, follow links, files to save, questions of a page, private windows |
@@ -103,4 +102,4 @@ C# on .NET 10. `dotnet build windows` and `dotnet test windows` work everywhere,
 
 A copy that leaves the installed one alone: set `UNDERSTUDY_HOME` to an empty folder before you start it. It has its own settings, pipe and list, and no key.
 
-Packages: [CsWin32](https://github.com/microsoft/CsWin32) (MIT, only for building), [WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) (BSD) and [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0), and [xunit](https://xunit.net) (Apache-2.0) for the tests.
+Packages: [CsWin32](https://github.com/microsoft/CsWin32) (MIT, only for building), [WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) (BSD) and [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0), and [xunit](https://xunit.net) (Apache-2.0) for the tests. See [docs/THIRD_PARTY.md](../docs/THIRD_PARTY.md).

@@ -7,7 +7,7 @@ Everything of version 1 is there, but no person has used it yet. This file says 
 There: the line of tasks, the rules, what the user's words mean, names of sites and apps, the loop with Claude, spending limits, the pipe's protocol, the command, the MCP server, and how a window or a page is turned into
 text with numbered controls. No Windows in it, so its tests run on every system.
 
-Tried: 293 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
+Tried: 299 tests, on macOS and in GitHub Actions on Windows (x64 and ARM). Most are the Mac app's own tests with Windows's words, keys and programs in them. A browser and an app made of a few named things take the place of real ones.
 
 Not taken over from the Mac's tests:
 
@@ -18,7 +18,7 @@ Not taken over from the Mac's tests:
 
 Some things are stricter than on the Mac, partly because Windows says less:
 
-- A key without a number goes only to what had the keyboard when it was judged. When a page doesn't say what has it, nothing is pressed. In an app it is pressed then only if Claude says that it is harmless.
+- A key without a number goes only to what had the keyboard when it was judged. When a page doesn't say what has it, nothing is pressed. When an app doesn't say what has it, Return, space and typing are refused there too; only keys that only move and window shortcuts without Return, Delete or paste go out.
 - A tab that comes up right after a step counts as the step's only when it leads where the link leads, or when the user has pressed nothing themselves.
 - What is set counts as pressed when it is a button that stays down, and in a list the entry that is chosen counts, by its whole name. Letters and arrows in a closed list need somebody who says that they are harmless.
 - Right before a step, what it is about and what Return would press there are compared once more with what was judged.

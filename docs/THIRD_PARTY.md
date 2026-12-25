@@ -1,6 +1,6 @@
 # What others have made
 
-Nothing of this lies in the repo, except one patch and the notices. `mac/setup.sh` gets it from where its makers put it, always the same version, and checks it by its SHA-256 (`mac/scripts/models.sh`, `mac/voice/scripts/build-engine.sh`). Without the voice (`--no-voice`) the Mac app needs none of it.
+Nothing of this lies in the repo, except one patch and the notices. On the Mac `mac/setup.sh` gets what the voice needs from where its makers put it, always the same version, and checks it by its SHA-256 (`mac/scripts/models.sh`, `mac/voice/scripts/build-engine.sh`). Without the voice (`--no-voice`) the Mac app needs none of it. On Windows `dotnet` gets the NuGet packages pinned in `windows/*/*.csproj`.
 
 ## In the voice of the Mac app
 
@@ -17,9 +17,17 @@ A built app has the notices and licence texts inside: [ThirdPartyNotices.txt](..
 
 How PS4 was converted: `mac/voice/tools/convert-ps4.py`.
 
-## Only to build it
+## In the Windows app
 
-CMake (BSD-3-Clause) and Ninja (Apache-2.0), from PyPI into a folder that is deleted afterwards.
+| | What for | Licence | May it be passed on? |
+|---|---|---|---|
+| [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2) 1.0.4443.33 by Microsoft | hidden web pages | BSD | yes, with the licence |
+| [PdfPig](https://github.com/UglyToad/PdfPig) 0.1.16 by UglyToad | reads PDFs from hidden pages | Apache-2.0 | yes, with the licence and notice |
+
+## Only to build and test it
+
+- Mac: CMake (BSD-3-Clause) and Ninja (Apache-2.0), from PyPI into a folder that is deleted afterwards.
+- Windows: [CsWin32](https://github.com/microsoft/CsWin32) 0.3.382 (MIT, build-time code generation only), and for the tests [xunit](https://xunit.net) 2.9.3 (Apache-2.0), [xunit.runner.visualstudio](https://www.nuget.org/packages/xunit.runner.visualstudio) 3.1.4 (Apache-2.0) and [Microsoft.NET.Test.Sdk](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk) 17.14.1 (MIT).
 
 ## Online
 
