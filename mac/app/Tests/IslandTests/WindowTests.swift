@@ -1,4 +1,4 @@
-import AgentCore
+@testable import AgentCore
 @testable import understudy
 import AppKit
 import Testing
@@ -105,6 +105,18 @@ import Testing
         try FileManager.default.createSymbolicLink(at: f.appending(path: "2026-01-23 12.00.00.txt"), withDestinationURL: URL(fileURLWithPath: "/dev/zero"))
         #expect(c.page().parts[0].rows.count == 1)
     }
+    /// Saving a key clears the clipboard only while it still holds that key.
+    @Test func clipboardClearedOnlyWhenHoldingSavedKey() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let key = "sk-" + "ant-" + String(repeating: "x", count: 24)
+        pb.clearContents(); pb.setString("  \(key)\n", forType: .string)
+        Engine.clearClipboard(holding: key, on: pb)
+        #expect(pb.string(forType: .string) == nil)
+        pb.clearContents(); pb.setString("something else", forType: .string)
+        Engine.clearClipboard(holding: key, on: pb)
+        #expect(pb.string(forType: .string) == "something else")
+    }
     /// With a folder of its own, because the engine would otherwise be the user's.
     @Test(.enabled(if: Home.test != nil)) func takingEverythingBack() throws {
         let e = Engine()
@@ -117,5 +129,10 @@ import Testing
         let done = e.home([]), access = e.access()
         #expect(done.title == "Nothing is going on" && access.parts.count == 4 && access.parts[0].rows.map(\.id).prefix(2) == ["microphone", "screen"])
         #expect(e.home([ask]).title == "One thing needs you")
+        var j = Job(id: 1, goal: "x", from: "You", byUser: true)
+        (j.state, j.answer) = (.failed, "It didn't work: no page.")
+        #expect(Engine.over(j).text == "It didn't work: no page.")
+        j.answer = "The page is gone."
+        #expect(Engine.over(j).text == "Didn’t work. The page is gone.")
     }
 }

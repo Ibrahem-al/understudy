@@ -2,7 +2,7 @@ import Foundation
 
 /// The app's name and files in one place.
 package enum Home {
-    package static let name = "Understudy", bundleID = "dev.understudy.app"
+    package static let name = "Understudy", bundleID = Ids.app
     /// A test copy gets its own folder, so it never touches the real one's tasks or settings.
     package static let test = ProcessInfo.processInfo.environment["UNDERSTUDY_HOME"]
     package static let folder: URL = {

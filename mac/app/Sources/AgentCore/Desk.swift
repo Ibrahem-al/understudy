@@ -167,11 +167,28 @@ package final class Desk {
     package var active: [Job] { jobs.filter { running[$0.id] != nil && !$0.state.over } }
     /// Not begun yet, the next one first.
     package var waiting: [Job] { line.compactMap(job) }
-    /// The user is only asked one thing at a time, and about the screen only while nobody has it. A call for help can stay for long, and so can
-    /// signing in, so those hold up nothing. This order is the only one: the pill and Talk Back both go by it.
-    package var question: Question? {
-        questions.first { [.approve, .login, .loginOnce, .safariOnce, .appOnce].contains($0.kind) } ?? questions.first { [.yourTurn, .prove, .turnOn].contains($0.kind) } ?? questions.first { $0.kind.isSigningIn && !isSigningIn($0.detail) }
-            ?? questions.first { $0.kind == .screen && turn == nil && !isUserWatching } ?? questions.first { $0.kind == .help } ?? questions.first { $0.kind.isSigningIn }
+    /// The user is asked one thing at a time, and first what their own tasks need. This order is the only one: the pill, the window and Talk Back all go by it.
+    package var question: Question? { asking.first }
+    /// Everything that can be answered now, the next one first. About the screen only while nobody has it. A call for help can stay for long, and so can signing in.
+    package var asking: [Question] {
+        func rank(_ q: Question) -> Int? {
+            let own = q.job.flatMap(job)?.byUser == true ? 0 : 10
+            return switch q.kind {
+            case .approve, .login, .loginOnce, .safariOnce, .appOnce: own
+            case .yourTurn, .prove, .turnOn: own + 1
+            // They are at it in the window for it, so this one comes after everything else.
+            case .signIn, .signInOnce: isSigningIn(q.detail) ? 20 : own + 2
+            case .screen: turn == nil && !isUserWatching ? own + 3 : nil
+            case .help: own + 4
+            }
+        }
+        return questions.enumerated().compactMap { i, q in rank(q).map { ($0, i, q) } }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
+    }
+    /// What shows at the notch. While a task of theirs waits for something that takes them a while, the next question that is only a yes or a no stands under it.
+    package var shown: [Question] {
+        let all = asking
+        guard let first = all.first, [.yourTurn, .prove, .turnOn].contains(first.kind), let next = all.dropFirst().first(where: { [.approve, .login, .loginOnce, .safariOnce, .appOnce].contains($0.kind) }) else { return Array(all.prefix(1)) }
+        return [first, next]
     }
     package var turn: Turn? { turns.first { $0.state == .granted } }
     package func turn(_ id: Int) -> Turn? { turns.first { $0.id == id } }
@@ -421,8 +438,8 @@ package final class Desk {
             default: !j.doing.isEmpty ? j.doing : j.byUser ? "starting" : "its turn"
             } }()
         }
-        return running.map { TaskLine(id: $0.id, title: $0.goal, status: status($0, nil), state: $0.state, byUser: $0.byUser) }
-            + all.enumerated().map { i, j in TaskLine(id: j.id, title: j.goal, status: status(j, i), state: j.state, byUser: j.byUser, canGoUp: i > 0, canGoDown: i + 1 < all.count, isInLine: true) }
+        return running.map { TaskLine(id: $0.id, title: $0.title, status: status($0, nil), state: $0.state, byUser: $0.byUser) }
+            + all.enumerated().map { i, j in TaskLine(id: j.id, title: j.title, status: status(j, i), state: j.state, byUser: j.byUser, canGoUp: i > 0, canGoDown: i + 1 < all.count, isInLine: true) }
     }
 
     // MARK: While it runs

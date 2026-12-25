@@ -33,7 +33,7 @@ package enum Named: Equatable, Sendable {
         if kind != .app, let u = address(name) { return .page(u) }
         // A name, and nothing that could be a wish for more or be about what is there already.
         guard name.range(of: #"^[\p{L}\p{N}&+'.-]+( [\p{L}\p{N}&+'.-]+){0,3}$"#, options: .regularExpression) != nil else { return nil }
-        let key = plain(name), site = kind == .app ? nil : sites[key].flatMap { Session.shown("https://" + $0) }
+        let key = plain(name), site = kind == .app ? nil : (sites[key] ?? Meant.place(of: key)).flatMap { Session.shown("https://" + $0) }
         if site == nil, Words.isNoName(name) { return nil }
         // What they have meant by it before goes first. When that went wrong the last time, the model has another look. "My mail" can be another one than "Mail".
         if let j = before.last(where: { $0.byUser && $0.state.over && $0.added == nil && wish($0.goal).map { plain($0.name) == key && $0.kind == kind && $0.isMine == isMine && $0.isBare == isBare } == true }) {
@@ -43,12 +43,12 @@ package enum Named: Equatable, Sendable {
             return nil
         }
         // Where there is an app and a site of that name, nobody can tell which one they mean.
-        let own = kind == .site || everyday.contains(key) ? nil : app(name)
+        let own = kind == .site || kind != .app && everyday.contains(key) ? nil : app(name)
         // "Show me the numbers", "open my photos", "open the preview" are rarely about the app of that name.
         guard own == nil || kind == .app || isBare else { return nil }
         switch (site, own) { case (let u?, nil): return .page(u); case (nil, _?): return .app(name); default: return nil }
     }
-    private static func plain(_ s: String) -> String { s.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter { $0.isLetter || $0.isNumber || $0 == "+" } }
+    static func plain(_ s: String) -> String { s.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter { $0.isLetter || $0.isNumber || $0 == "+" } }
 
     /// The usual ends of an address. "Notes.txt" and "main.rs" are files.
     private static let ends: Set<String> = ["com", "org", "net", "edu", "gov", "io", "ai", "co", "dev", "tv", "me", "us", "uk", "ca", "de", "fr", "es", "it", "nl", "ch", "at", "eu", "au", "nz", "in", "jp", "kr", "br", "mx", "se", "no", "dk", "fi", "pl", "ie", "be", "info", "fm", "gg", "so"]

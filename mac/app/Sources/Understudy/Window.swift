@@ -6,14 +6,14 @@ struct Page: Equatable {
     enum Mark: Equatable { case none, working, asking, waiting, paused, good, bad }
     enum Tag: Equatable {
         case card(Card.Tag), pause(Int), goOn(Int), first(Int), again(Int), apps(Bool), agents(Bool), away(Bool), screen(Double), microphone(Bool), microphoneSettings, keep(Bool), claude(Bool), signIn(String), signOut(String), ask(String), closeApp(String), everything
-        case connect(String), shortcut(String), atLogin(Bool), delete(String)
+        case connect(String), shortcut(String), atLogin(Bool), delete(String), key, checkKey, monthLimit(Double), dayLimit(Double)
     }
     struct Act: Equatable {
         let title: String, tag: Tag
         /// Agrees to something. Then no click that was on its way may count.
         var isYes: Bool { switch tag { case .goOn: true; default: false } }
         /// Allows something from now on.
-        var gives: Bool { switch tag { case .apps(true), .agents(true), .microphone(true), .away(true): true; case .screen(let n): n > 0; default: false } }
+        var gives: Bool { switch tag { case .apps(true), .agents(true), .microphone(true), .away(true): true; case .screen(let n): n > 0; case .monthLimit, .dayLimit: true; default: false } }
     }
     struct Row: Equatable {
         let id: String
@@ -302,7 +302,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     var page: (Section) -> Page, run: (Page.Tag) -> Void
     /// What stands at the lower end of the list: how to talk to it.
     var hint: () -> String?, opens: (Section) -> Void
-    private var window: NSWindow?, view: PageView?, list: NSStackView?, section = Section.home
+    private(set) var window: NSWindow?
+    private var view: PageView?, list: NSStackView?, foot: NSStackView?, key: String?, section = Section.home
     init(page: @escaping (Section) -> Page, hint: @escaping () -> String?, opens: @escaping (Section) -> Void = { _ in }, run: @escaping (Page.Tag) -> Void) { (self.page, self.hint, self.opens, self.run) = (page, hint, opens, run) }
 
     /// Also while it lies in the Dock: what it shows then is what comes back.
@@ -326,7 +327,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
     func windowWillClose(_: Notification) {
-        (window, view, list) = (nil, nil, nil)
+        (window, view, list, foot) = (nil, nil, nil, nil)
         DispatchQueue.main.async { [weak self] in
             guard self?.window == nil else { return }
             NSApp.setActivationPolicy(.accessory)
@@ -348,6 +349,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         guard let view else { return }
         view.show(page(section))
         for case let b as SideButton in list?.arrangedSubviews ?? [] { b.isChosen = b.section == section }
+        showKey()
+    }
+    private func showKey() {
+        let k = hint()
+        guard let foot, k != key || foot.arrangedSubviews.isEmpty else { return }
+        key = k
+        foot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if let k { foot.addArrangedSubview(KeyCap(k, Paint.text, Paint.grey)); foot.addArrangedSubview(Look.label("talk or type", 13, .regular, Paint.grey)) }
     }
     @objc func go(_ i: NSMenuItem) { if let s = Section(rawValue: i.tag) { choose(s) } }
     private func choose(_ s: Section) { section = s; opens(s); refresh(); view?.up() }
@@ -357,7 +366,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         (l.orientation, l.alignment, l.spacing) = (.vertical, .leading, 4)
         for b in l.arrangedSubviews { b.widthAnchor.constraint(equalTo: l.widthAnchor).isActive = true }
         foot.spacing = 10
-        if let k = hint() { foot.addArrangedSubview(KeyCap(k, Paint.text, Paint.grey)); foot.addArrangedSubview(Look.label("talk or type", 13, .regular, Paint.grey)) }
+        (self.foot, key) = (foot, nil)
+        showKey()
         for x in [l, foot] { x.translatesAutoresizingMaskIntoConstraints = false; side.addSubview(x) }
         (all.spacing, all.alignment, all.distribution) = (0, .top, .fill)
         NSLayoutConstraint.activate([

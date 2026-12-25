@@ -1,0 +1,170 @@
+# Runs the real mac/setup.sh from a fresh clone with the voice and a self-made certificate, verifies that Understudy and its voice
+# accept each other, checks how macOS Keychain behaves across self-signed rebuilds, and runs uninstall --everything.
+name: Whole Mac setup
+on:
+  push:
+    branches: [main]
+    paths: ["mac/setup.sh", "mac/scripts/**", "mac/*/scripts/**", ".github/workflows/whole.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: whole-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
+jobs:
+  whole:
+    name: Setup, voice, Keychain and uninstall
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+
+      - name: Check environment and Metal toolchain
+        run: |
+          echo 'SIGN_IDENTITY=self' > mac/local.env
+          mac/setup.sh check || true
+          if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
+            echo "Downloading Metal toolchain …"
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          mac/setup.sh check || true
+
+      - name: Run mac/setup.sh with voice and self-made certificate
+        run: |
+          mac/setup.sh
+          codesign --verify --strict --deep /Applications/Understudy.app
+          test -d /Applications/Understudy.app/Contents/Helpers/Voice.app
+          codesign --verify --strict /Applications/Understudy.app/Contents/Helpers/Voice.app
+
+      - name: Start app and check app <-> voice mutual acceptance
+        run: |
+          SOCK="$HOME/Library/Application Support/Understudy/understudy.sock"
+          for i in $(seq 30); do [ -S "$SOCK" ] && break; sleep 0.5; done
+          if [ ! -S "$SOCK" ]; then
+            open -g /Applications/Understudy.app
+            for i in $(seq 40); do [ -S "$SOCK" ] && break; sleep 0.5; done
+          fi
+          test -S "$SOCK"
+          /Applications/Understudy.app/Contents/Helpers/Voice.app/Contents/MacOS/TalkBack --status
+          answer="$(printf '{"command":"ping","args":{"voice":true},"who":""}\n' | nc -w 20 -U "$SOCK" | head -1)"
+          echo "ping with voice probe: $answer"
+          if [[ "$answer" != *'"voice":"ok"'* ]]; then
+            log show --last 2m --style compact --predicate 'process == "TalkBack" OR process == "understudy"' || true
+            exit 1
+          fi
+          mac/setup.sh check || true
+
+      - name: Check signing keychain failure guard
+        run: |
+          source mac/scripts/common.sh
+          read_settings
+          SIGN_KIND=self
+          SIGN_AS="$(/usr/bin/openssl x509 -in "$SIGNING/certificate.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+          BAD="$(mktemp -d)"
+          trap 'rm -rf "$BAD"' EXIT
+          cp -R "$SIGNING" "$BAD/Signing"
+          echo "wrong-password" > "$BAD/Signing/password"
+          SIGNING="$BAD/Signing"
+          if perl -e 'alarm 15; exec @ARGV' bash -c '
+            source mac/scripts/common.sh
+            SIGNING="$1"; SIGN_KIND=self; SIGN_AS="$2"
+            sign /bin/true
+          ' _ "$SIGNING" "$SIGN_AS" > "$BAD/out" 2>&1; then
+            echo "FAILED: sign succeeded with wrong keychain password"
+            cat "$BAD/out"
+            exit 1
+          fi
+          cat "$BAD/out"
+          grep -q 'could not be opened' "$BAD/out"
+
+      - name: Check Keychain update across self-signed builds
+        run: |
+          set -euo pipefail
+          source mac/scripts/common.sh
+          read_settings; choose_identity
+          WORK="$(mktemp -d)"
+          cleanup() {
+            security delete-generic-password -s understudy-keychain-probe >/dev/null 2>&1 || true
+            rm -rf "$WORK"
+          }
+          trap cleanup EXIT
+          security delete-generic-password -s understudy-keychain-probe >/dev/null 2>&1 || true
+          cat > "$WORK/probe.swift" <<'SWIFT'
+          import Foundation
+          import Security
+
+          let tag = "BUILD_TAG"
+          let mode = CommandLine.arguments[1]
+          let svc = "understudy-keychain-probe", acct = "anthropic-api-key"
+          let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: svc, kSecAttrAccount: acct]
+
+          SecKeychainSetUserInteractionAllowed(false)
+          func read(_ ui: CFString) -> String {
+              var out: CFTypeRef?
+              let q = item.merging([kSecReturnData: true, kSecUseAuthenticationUI: ui]) { $1 }
+              let s = SecItemCopyMatching(q as CFDictionary, &out)
+              if s == errSecSuccess, let d = out as? Data { return "ok(\(String(decoding: d, as: UTF8.self)))" }
+              return "err(\(s))"
+          }
+
+          if mode == "save" {
+              let add = item.merging([kSecValueData: Data("v1".utf8), kSecAttrLabel: "Understudy Keychain check"]) { $1 }
+              let s = SecItemAdd(add as CFDictionary, nil)
+              print("probe1(\(tag)) add=\(s) read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
+          } else {
+              print("probe2(\(tag)) before_update: read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
+              let u = SecItemUpdate(item as CFDictionary, [kSecValueData: Data("v2".utf8)] as CFDictionary)
+              print("probe2(\(tag)) after_update: update=\(u) read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
+              let d = SecItemDelete(item as CFDictionary)
+              let a = SecItemAdd(item.merging([kSecValueData: Data("v3".utf8), kSecAttrLabel: "Understudy Keychain check"]) { $1 } as CFDictionary, nil)
+              print("probe2(\(tag)) after_delete_add: delete=\(d) add=\(a) read_skip=\(read(kSecUseAuthenticationUISkip)) read_fail=\(read(kSecUseAuthenticationUIFail))")
+          }
+          SWIFT
+          sed 's/BUILD_TAG/build-one-alpha/' "$WORK/probe.swift" > "$WORK/p1.swift"
+          sed 's/BUILD_TAG/build-two-beta/' "$WORK/probe.swift" > "$WORK/p2.swift"
+          swiftc -O "$WORK/p1.swift" -o "$WORK/probe1"
+          swiftc -O "$WORK/p2.swift" -o "$WORK/probe2"
+          sign --identifier dev.understudy.keychainprobe "$WORK/probe1"
+          sign --identifier dev.understudy.keychainprobe "$WORK/probe2"
+          h1="$(codesign -dvvv "$WORK/probe1" 2>&1 | sed -n 's/^CDHash=//p')"
+          h2="$(codesign -dvvv "$WORK/probe2" 2>&1 | sed -n 's/^CDHash=//p')"
+          echo "probe1 CDHash: $h1"
+          echo "probe2 CDHash: $h2"
+          test -n "$h1" && test -n "$h2" && test "$h1" != "$h2"
+          perl -e 'alarm 15; exec @ARGV' "$WORK/probe1" save | tee "$WORK/out1"
+          perl -e 'alarm 15; exec @ARGV' "$WORK/probe2" update | tee "$WORK/out2"
+          grep -q 'add=0 read_skip=ok(v1)' "$WORK/out1"
+          grep -q 'after_update: update=0 read_skip=ok(v2)' "$WORK/out2"
+
+      - name: Uninstall everything and verify nothing is left
+        run: |
+          mac/setup.sh uninstall --everything </dev/null
+          for p in \
+            /Applications/Understudy.app \
+            "$HOME/.local/bin/understudy" \
+            "$HOME/Library/Application Support/Understudy" \
+            "$HOME/Library/Application Support/Talk Back" \
+            mac/models \
+            mac/build \
+            mac/app/build \
+            mac/app/.build \
+            mac/voice/build \
+            mac/voice/.build \
+            mac/voice/VoiceEngine/.build \
+            mac/voice/VoiceEngine/Vendor/CTranscribe.xcframework \
+            mac/voice/VoiceEngine/Vendor/Shaders \
+            mac/app/Sources/AgentCore/IdsLocal.swift \
+            mac/voice/Sources/TalkCore/IdsLocal.swift
+          do
+            if [ -e "$p" ] || [ -L "$p" ]; then
+              echo "FAILED: still present after uninstall: $p"
+              ls -la "$p" || true
+              exit 1
+            fi
+          done
+          test -f mac/local.env
+          echo "Uninstall left nothing except mac/local.env."

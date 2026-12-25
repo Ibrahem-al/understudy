@@ -3,11 +3,12 @@ import Synchronization
 import TalkCore
 
 /// The VoiceEngine helper: a small program that holds one of NVIDIA's speech models on the GPU for one call and then quits, so macOS gets
-/// all of its memory back: Parakeet for the words, or Nemotron 3 Diarization for who is talking. (Adapted from Voice Dictation in this repo, which also downloads the model file.)
+/// all of its memory back: Parakeet for the words, or Nemotron 3 Diarization for who is talking.
 final class VoiceEngine: @unchecked Sendable {
-    /// Parakeet: Voice Dictation's copy, or else T3 Code's, the same file.
+    /// Parakeet, where the setup put it. A private copy looks in its own folder first.
     static var parakeet: URL? {
-        ["Library/Application Support/Voice Dictation/Models/", ".t3/userdata/speech/models/"].map { URL.homeDirectory.appending(path: $0 + "parakeet-unified-en-0.6b-Q8_0.gguf") }
+        let own = UnderstudyLink.isPrivate ? ProcessInfo.processInfo.environment["UNDERSTUDY_HOME"].map { URL(filePath: $0).appending(path: "Models") } : nil
+        return [own, URL.homeDirectory.appending(path: "Library/Application Support/Understudy/Models"), Ids.models.map { URL(filePath: $0) }].compactMap { $0?.appending(path: "parakeet-unified-en-0.6b-Q8_0.gguf") }
             .first { (try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int) == 731_357_568 }
     }
 

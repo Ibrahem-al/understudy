@@ -46,6 +46,24 @@ private final class PretendClaude: URLProtocol {
     }
     private func problem(_ a: [PretendClaude.Answer], pace: Double = 200) async -> String { do { _ = try await ask(a, pace: pace); return "" } catch { return "\(error)" } }
 
+    /// Asked before a key is saved, and when the user wants to know.
+    @Test func whetherTheKeyWorks() async throws {
+        func works(_ a: PretendClaude.Answer) async throws -> Bool { PretendClaude.reset([a]); return try await Claude(purse: Purse(limit: 0), answers: PretendClaude.self, pace: 1).isAccepted() }
+        #expect(try await works(.says(200, "{}")))
+        #expect(try await !works(.says(401, "{}")))
+        // Neither yes nor no.
+        for a in [PretendClaude.Answer.fails(.notConnectedToInternet), .says(529, "busy")] { await #expect(throws: (any Error).self) { try await works(a) } }
+    }
+    @Test func aLimitCanBeChanged() async throws {
+        let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), p = Purse(file: f, month: 20, day: 2)
+        defer { try? FileManager.default.removeItem(at: f) }
+        await p.add(3)
+        await #expect(throws: Failure.self) { try await p.check() }
+        await p.limit(month: 20, day: 5)
+        try await p.check()
+        await p.limit(month: 2, day: 5)
+        await #expect(throws: Failure.self) { try await p.check() }
+    }
     @Test func aGoodAnswer() async throws {
         let (r, waits, spent) = try await ask([.says(200, Self.good)])
         #expect(r.stop == "tool_use" && (r.blocks.first?["input"] as? [String: Any])?["target"] as? String == "example.com" && waits.isEmpty && r.held == 0)

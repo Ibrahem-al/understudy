@@ -9,6 +9,8 @@ final class PracticeServer: @unchecked Sendable {
     struct Reply { var status = 200, headers: [String] = [], body = "" }
     private let listener: NWListener, queue = DispatchQueue(label: "practice")
     private var log: [String] = [], port: UInt16 = 0
+    /// "/slow" doesn't come before this is over, however long a busy machine takes to look.
+    var isHeld = false
     /// "GET www.shop.example/x [cookies]", oldest first.
     var seen: [String] { queue.sync { log } }
 
@@ -40,6 +42,8 @@ final class PracticeServer: @unchecked Sendable {
             func header(_ n: String) -> String { lines.first { $0.lowercased().hasPrefix(n + ":") }.map { $0.dropFirst(n.count + 1).trimmingCharacters(in: .whitespaces) } ?? "" }
             let host = header("host"), cookie = header("cookie")
             log.append("\(p[0]) \(host)\(p[1]) [\(cookie)]")
+            let late = Date().addingTimeInterval(20)
+            while p[1] == "/slow", isHeld, Date() < late { Thread.sleep(forTimeInterval: 0.01) }
             let r = Self.answer(host, p[1], cookie), type = r.headers.contains { $0.hasPrefix("Content-Type") } ? "" : "Content-Type: text/html; charset=utf-8\r\n"
             c.send(content: Data(("HTTP/1.1 \(r.status) OK\r\nContent-Length: \(r.body.utf8.count)\r\nConnection: close\r\n\(type)" + r.headers.map { $0 + "\r\n" }.joined() + "\r\n" + r.body).utf8), completion: .contentProcessed { _ in c.cancel() })
         }
@@ -123,9 +127,12 @@ final class PracticeServer: @unchecked Sendable {
         return kept
     }
     static func load(_ p: SignInPage, _ u: String) async throws {
-        p.go(URL(string: u)!)
-        for _ in 0..<200 { try await Task.sleep(for: .milliseconds(20)); if p.web.url?.absoluteString == u, !p.web.isLoading, p.host == p.web.url?.host() { return } }
-        throw Failure("\(u) did not load: \(p.note)")
+        // With many tests at once WebKit sometimes starts its network process anew, and what was loading then never comes. So it is tried again.
+        for _ in 0..<3 {
+            p.go(URL(string: u)!)
+            for _ in 0..<400 { try await Task.sleep(for: .milliseconds(20)); if p.web.url?.absoluteString == u, !p.web.isLoading, p.host == p.web.url?.host() { return } }
+        }
+        throw Failure("\(u) did not load: \(p.note.isEmpty ? "it isn't there after three tries" : p.note)")
     }
     func open(_ u: String, byUser: Bool = false) async throws -> WebSurface {
         let url = URL(string: u)!, w = WebSurface(url, askedByUser: byUser, login: try await accounts.pass(for: Logins.site(url.host()!)), downloads: folder.appendingPathComponent("Downloads"))

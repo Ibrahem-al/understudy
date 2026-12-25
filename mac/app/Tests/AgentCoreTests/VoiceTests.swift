@@ -1,5 +1,6 @@
 @testable import AgentCore
 import Foundation
+import Security
 import Testing
 
 /// Talks to the voice socket as Talk Back would.
@@ -640,6 +641,21 @@ private final class Caller: @unchecked Sendable {
         line.startCall()
         await until("refused") { !line.problem.isEmpty && line.call == nil }
         await until("ended") { !all()[0].isRunning }
+    }
+    /// By the Apple team, or by the very certificate that was made on this Mac. Without either nobody is let in.
+    @Test func whatTheOtherSignatureHasToBe() throws {
+        let made = String(repeating: "ab", count: 20)
+        #expect(Ids.requirement("a.b", team: nil, certificate: nil) == nil)
+        #expect(Ids.requirement("a.b", team: "TEAM", certificate: nil) == "anchor apple generic and identifier \"a.b\" and certificate leaf[subject.OU] = \"TEAM\"")
+        #expect(Ids.requirement("a.b", team: nil, certificate: made) == "identifier \"a.b\" and certificate leaf = H\"\(made)\"")
+        for r in [Ids.requirement("a.b", team: "TEAM", certificate: nil), Ids.requirement("a.b", team: nil, certificate: made)] {
+            var rule: SecRequirement?, code: SecStaticCode?
+            #expect(try SecRequirementCreateWithString(#require(r) as CFString, [], &rule) == errSecSuccess)
+            // A program of macOS's own: validly signed, and by neither.
+            #expect(SecStaticCodeCreateWithPath(URL(fileURLWithPath: "/bin/ls") as CFURL, [], &code) == errSecSuccess)
+            let ls = try #require(code)
+            #expect(SecStaticCodeCheckValidity(ls, [], nil) == errSecSuccess && SecStaticCodeCheckValidity(ls, [], rule) != errSecSuccess)
+        }
     }
     /// Nothing that this app has open or was started with gets into it.
     @Test func itGetsOnlyWhatItNeeds() async throws {

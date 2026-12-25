@@ -53,12 +53,14 @@ extension SafariBridge {
     /// until it is there. `place` tells each time where the tab is, or nil when it is gone. A click or key of the user's ends it: then they are where they want to be.
     @discardableResult func bring(for limit: Double = 4, _ place: () async throws -> (tab: SafariTab, address: String)?) async throws -> Bool {
         let began = Date()
+        var known = began
         while let p = try await place() {
             var since: Double { -began.timeIntervalSinceNow }
             // A page that is just loading may have another address by now.
-            do { try await show(p.tab, from: p.address) } catch let e as Failure { guard since < 1 else { throw e }; try await Task.sleep(for: .milliseconds(60)); continue }
+            do { try await show(p.tab, from: p.address) } catch let e as Failure { guard -known.timeIntervalSinceNow < 1, since < limit else { throw e }; try await Task.sleep(for: .milliseconds(60)); continue }
             for _ in 0..<12 { if isSeen(p.tab.window) { return true }; try await Task.sleep(for: .milliseconds(75)) }
             guard since < limit, sincePressed > since else { return isSeen(p.tab.window) }
+            known = Date()
         }
         return false
     }

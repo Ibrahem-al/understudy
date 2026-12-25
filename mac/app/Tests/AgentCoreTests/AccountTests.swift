@@ -280,7 +280,7 @@ import WebKit
         var asked: [Question.Kind] = []
         for _ in 0..<2 {
             let s = p.session(byUser: true, spoken: true) { k, _, _ in asked.append(k); return true }
-            for _ in 0..<2 { #expect(try await !s.open("web.snapchat.com/account", keep: true, account: true).failed) } // one task
+            for _ in 0..<2 { let r = try await s.open("web.snapchat.com/account", keep: true, account: true); #expect(!r.failed, "\(r.text) \(p.server.seen) \(s.log)") } // one task
             await s.close()
         }
         #expect(asked == [.loginOnce, .loginOnce])
@@ -373,6 +373,7 @@ import WebKit
             let w = try await p.open(shop + (byUser ? "/moves" : "/account"), byUser: byUser), old = byUser ? "it is Bob" : "Account of Ada"
             if byUser { try await click(w, "Messages"); try await w.settle() }
             #expect(try await text(w).contains(old))
+            p.server.isHeld = true
             #expect(await w.goSignedIn(to: URL(string: shop + "/slow")!))
             for _ in 0..<15 {
                 let t = try await text(w)
@@ -386,6 +387,7 @@ import WebKit
             // Away from a page that hangs, and the one that was given up doesn't count as arrived.
             #expect(await w.goSignedIn(to: URL(string: shop + "/slow#part")!))
             for _ in 0..<5 { #expect(try await !text(w).contains(old)); try await Task.sleep(for: .milliseconds(20)) }
+            p.server.isHeld = false
             try await w.settle()
             #expect(try await text(w).contains("Here at last"))
             _ = try await w.picture()

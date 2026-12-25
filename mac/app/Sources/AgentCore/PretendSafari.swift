@@ -91,12 +91,19 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
         guard let i = place(t) else { throw Failure("there is no such tab") }
         ran.append(pages[i].address)
         if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-        return try await pages[i].web.evaluateJavaScript(script) as? String
+        do { return try await pages[i].web.evaluateJavaScript(script) as? String }
+        // The page was replaced in this very moment. Safari gives nothing back then, and that is what the real one makes of it.
+        catch let e as NSError where e.domain == WKErrorDomain && e.code == WKError.javaScriptResultTypeIsUnsupported.rawValue { return "" }
     }
     /// The pages in which a script was run.
     package var ran: [String] = []
     package func close(_ some: [OpenTab]) async throws {
         try ready("close \(some.count)")
-        for t in some.sorted(by: { $0.tab.index > $1.tab.index }).dropLast(stuck ? 1 : 0) { if let i = place(t.tab), pages[i].address == t.address { pages.remove(at: i) } }
+        for t in some.sorted(by: { $0.tab.index > $1.tab.index }).dropLast(stuck ? 1 : 0) { if let i = place(t.tab), pages[i].address == t.address {
+            pages.remove(at: i)
+            // The one in front stays there, whatever closes beside it.
+            let w = t.tab.window, n = shown[w] ?? 1
+            shown[w] = max(1, min(t.tab.index < n ? n - 1 : n, pages.filter { $0.window == w }.count))
+        } }
     }
 }

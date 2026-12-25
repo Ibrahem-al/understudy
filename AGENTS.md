@@ -4,19 +4,21 @@ You were probably given this repo for one of three reasons.
 
 ## 1. "Set this up on my computer"
 
-1. Clone it to a folder that will stay, for example `~/understudy`. Updates are built from there.
+1. Clone it to a folder that will stay, for example `~/understudy`. Updates are built from there. On Windows, look first whether `windows\setup.ps1` is in it: that version is still being built, and until the script is there, tell the user so and stop.
 2. Find out what is missing. This changes nothing:
    - Mac: `mac/setup.sh check`
    - Windows (PowerShell): `windows\setup.ps1 -Check`
-3. Tell the user in one or two sentences what will be installed and what you will need them for. Then run it:
-   - Mac: `mac/setup.sh`
-   - Windows: `windows\setup.ps1`
+3. If Xcode is missing on a Mac, ask the user whether they want Understudy with or without talking: talking needs Xcode from the App Store, typing only needs the Command Line Tools (`mac/setup.sh --no-voice`).
+4. Tell the user in one or two sentences what will be installed and what you will need them for. Then run it, giving the command a long time limit (or running it in the background and reading its output):
+   - Mac: `mac/setup.sh` (or `mac/setup.sh --no-voice`)
+   - Windows: `windows\setup.ps1` (or `windows\setup.ps1 -NoVoice`)
 
-   It says for every step whether it worked. The first build takes several minutes and downloads about 1 GB of speech models; `--no-voice` / `-NoVoice` leaves those out.
-4. Connect the agents on this computer: `mac/setup.sh agents` or `windows\setup.ps1 -Agents`. It says which ones it found and what it writes, and it keeps a copy of every settings file it changes.
-5. Run `check` again, and tell the user what is left for them.
+   Without an Apple developer certificate it makes one that is only for this Mac; tell the user what [docs/SETUP.md](docs/SETUP.md#ids-and-certificate) says about that. It says for every step whether it worked. The first build takes several minutes and downloads about 1 GB of speech models; `--no-voice` / `-NoVoice` leaves those out.
+5. Connect the agents on this computer: `mac/setup.sh agents` or `windows\setup.ps1 -Agents`. It says which ones it found and what it writes, keeps a copy of every settings file it changes, and links the skills into `~/.claude/skills` and `~/.agents/skills`. A running agent only sees the new tools after a restart; say so.
+6. Run `check` again (without talking: `mac/setup.sh check --no-voice`), and tell the user what is left for them.
 
 **Only the user does these. Never do them for them, and never ask for the values in the chat:**
+- entering the Mac's password for `sudo` (for example `sudo xcode-select -s`), agreeing to Apple's licence, and installing Xcode from the App Store
 - pasting the Anthropic API key. The app has a field for it and keeps it in the Keychain or the Windows Credential Manager. If they don't have one, they make it at https://platform.claude.com
 - pressing Allow in the system's own permission windows
 - signing in to websites

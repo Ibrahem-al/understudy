@@ -123,6 +123,16 @@ import Testing
         #expect(o.click(at: at(20.3)) == false && o.results == [6], "that click was on its way to something else")
         #expect(o.click(at: at(21)) && o.results.isEmpty)
     }
+    /// Our own shortcut does nothing in the app that is in front.
+    @Test func ourShortcutIsKnown() throws {
+        let e = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
+        e.flags = .maskAlternate
+        #expect(Hotkey.isIt("option+space", e) && !Hotkey.isIt("option+shift+space", e) && !Hotkey.isIt("option+return", e))
+        e.flags = [.maskAlternate, .maskShift]
+        #expect(Hotkey.isIt("option+shift+space", e) && !Hotkey.isIt("option+space", e))
+        e.flags = []
+        #expect(Hotkey.choices.allSatisfy { !Hotkey.isIt($0, e) })
+    }
     /// Two long results and a question under them were taller than the screen, with the buttons off it.
     @Test func theShapeFitsOnTheScreen() throws {
         _ = NSApplication.shared
@@ -152,6 +162,8 @@ import Testing
         all = []
         b.show(Call(number: 1, state: .resting), "")
         #expect(isThere("Done") && !isThere("Microphone"))
+        b.show(nil, "The voice isn’t answering. You can type.")
+        #expect(isThere("to close") && !isThere("to talk"), "the key does nothing else then")
         b.show(Call(number: 1, state: .listening, heard: "find a train", problem: "There is no connection to the internet."), "")
         #expect(isThere("find a train") && isThere("There is no connection to the internet."))
     }
@@ -178,6 +190,12 @@ import Testing
         #expect(o.click(at: at(510)) && o.arrange([ask], ["question 1"], at: at(510)) == [sign])
         #expect(o.arrange([ask], ["question 1", "question 2"], at: at(511)) == [ask])
         #expect(o.click(at: at(520)) && o.arrange([ask], ["question 1", "question 2"], at: at(520)).first?.count == 2 && o.arrange([ask], ["question 2"], at: at(521)) == [sign])
+    }
+    /// An agent that works has no paused task, however it is folded.
+    @Test func anAgentThatWorksIsntPaused() {
+        let o = Shown(), agent = Card(kind: .hidden, title: "Codex is using a hidden window", text: "", buttons: [.init(title: "Stop", tag: .stopAgent("a"))], count: 1)
+        _ = o.arrange([agent], [], at: at(0))
+        #expect(o.click(at: at(5)) && o.arrange([agent], [], at: at(5)) == [agent])
     }
     @Test func pausedWorkFoldsAndACallStays() {
         let o = Shown()

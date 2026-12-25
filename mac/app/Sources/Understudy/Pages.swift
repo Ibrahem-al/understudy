@@ -5,13 +5,12 @@ import ServiceManagement
 /// What each section of the window shows right now.
 extension Engine {
     func home(_ asks: [Card]) -> Page {
-        let lines = desk.lines, later = Set(desk.waiting.map(\.id)), more = desk.questions.count - asks.count
+        let lines = desk.lines, later = Set(desk.waiting.map(\.id))
         let others = commands.busy.filter { b in !desk.jobs.contains { !$0.byUser && $0.owner == b.session && !$0.state.over } }
             .map { Page.Row(id: "agent \($0.session)", mark: .working, title: "\($0.who) is using a hidden window", acts: [.init(title: "Stop", tag: .card(.stopAgent($0.session)))]) }
         let old = desk.jobs.filter { $0.state.over && !$0.isUnnamed }.suffix(40).reversed(), midnight = Calendar.current.startOfDay(for: Date())
         let isToday: (Job) -> Bool = { ($0.ended ?? $0.created) >= midnight }
-        var n = asks.count + max(more, 0)
-        if asks.isEmpty { n = 0 }
+        let n = asks.count
         return Page(title: n == 0 ? lines.isEmpty && others.isEmpty ? "Nothing is going on" : "Nothing needs you" : n == 1 ? "One thing needs you" : "\(n) things need you", act: lines.count + others.count > 1 ? .init(title: "Stop all", tag: .card(.stopAll)) : nil, asks: asks, parts: [
             .init(title: "Now", rows: lines.filter { !later.contains($0.id) }.map(Self.line) + others),
             .init(title: "In line", rows: lines.filter { later.contains($0.id) }.map(Self.line)),
@@ -29,7 +28,7 @@ extension Engine {
     /// A task that is over. An agent's words are never without its name.
     static func over(_ j: Job) -> Page.Row {
         let answer = j.answer.trimmingCharacters(in: .whitespacesAndNewlines), first = answer.split(separator: "\n").first.map(String.init) ?? "", who = j.byUser ? "" : "\(j.from): "
-        let text = who + (j.state == .stopped ? j.cut == true ? first : "Stopped." : j.state == .failed ? "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
+        let text = who + (j.state == .stopped ? j.cut == true ? first : "Stopped." : j.state == .failed ? first.isEmpty ? "Didn’t work." : first.hasPrefix("It didn") ? first : "Didn’t work. \(first)" : first.isEmpty ? "Done." : first)
         var acts: [Page.Act] = [.init(title: "Copy", tag: .card(.copy(j.id)))]
         if j.byUser { acts.append(.init(title: "Do it again", tag: .again(j.id))) }
         let page = j.page.flatMap(Session.shown) != nil
@@ -40,7 +39,7 @@ extension Engine {
     func access() -> Page {
         let s = settings, until = desk.openUntil.flatMap { $0 > Date() ? $0 : nil }
         var mac: [Page.Row] = [Engine.voiceApp == nil
-            ? .init(id: "microphone", title: "Microphone", text: "The part that listens is missing. Install \(Home.name) again.")
+            ? .init(id: "microphone", title: "Microphone", text: "The part that listens isn’t installed. Run mac/setup.sh again, without --no-voice.")
             : .init(id: "microphone", title: "Microphone", text: "On only while you talk. You start it, nobody else can.", choice: [.init(title: "Allow", tag: .microphone(true)), .init(title: "Off", tag: .microphone(false))], chosen: s.voice ? 0 : 1)]
         if s.voice, Engine.voiceApp != nil, Access.microphone == .off { mac.append(.init(id: "deaf", title: "macOS doesn’t allow the microphone", text: "Switch \(Home.name) on in macOS’s Settings, under Microphone. Until then you can type.", acts: [.init(title: "Open Settings", tag: .microphoneSettings)])) }
         let title = "Your screen and cursor"
@@ -53,9 +52,9 @@ extension Engine {
         // It belongs right beside "Ask each time".
         if s.agentsMayUse { mac.append(.init(id: "away", title: "When you’re away for 5 minutes", text: "Agents may use them until you’re back, unless a video plays or it’s locked.", choice: [.init(title: "Allow", tag: .away(true)), .init(title: "Wait for me", tag: .away(false))], chosen: s.whileAway ? 0 : 1)) }
         if !Access.isAllowed { mac.append(.init(id: "accessibility", title: Access.pageName, text: "macOS doesn’t allow it yet. \(Home.name) needs it to press play and pause for you, and for its steps in apps on your screen.", acts: [.init(title: "Open Settings", tag: .card(.settings))])) }
-        mac.append(!s.apps || FileManager.default.fileExists(atPath: s.backstage)
+        mac.append(FileManager.default.fileExists(atPath: s.backstage)
             ? .init(id: "apps", title: "Mac apps, hidden", text: "Each in a copy of its own. An app that is signed in as you is asked for first.", choice: [.init(title: "Allow", tag: .apps(true)), .init(title: "Off", tag: .apps(false))], chosen: s.apps ? 0 : 1)
-            : .init(id: "apps", title: "Mac apps, hidden", text: "The part that hides them is missing. Install \(Home.name) again."))
+            : .init(id: "apps", title: "Mac apps, hidden", text: "Off. It needs Backstage, a separate app that isn’t on this Mac. Web pages work out of sight without it."))
         for a in commands.apps { mac.append(.init(id: "app \(a.session) \(a.app)", mark: .working, title: a.app, text: "Open for \(a.who), \(a.isOnScreen ? "on your screen" : "hidden"). All windows of \(a.who) close with it.", acts: [.init(title: "Close without saving", tag: .closeApp(a.session))])) }
         var sites: [Page.Row] = []
         if s.logins {
@@ -76,7 +75,9 @@ extension Engine {
 
     func options(shortcutWorks: Bool, spent: Double) -> Page {
         let keys = Hotkey.choices, atLogin = SMAppService.mainApp.status == .enabled
-        return Page(title: "Settings", parts: [
+        // Without a key that is the first thing to do.
+        let costs = Page.Part(title: "What it costs", rows: costs(spent: spent)), isThere = ApiKey.isThere
+        return Page(title: "Settings", parts: (isThere ? [] : [costs]) + [
             .init(title: "How you call it", rows: [
                 .init(id: "key", title: "Shortcut", text: shortcutWorks ? "Opens it and listens. Press it again to end." : "Another app has this shortcut. Choose another one.", list: (Hotkey.shown(settings.shortcut), keys.map { .init(title: Hotkey.shown($0), tag: .shortcut($0)) }, keys.firstIndex(of: settings.shortcut))),
             ]),
@@ -87,10 +88,7 @@ extension Engine {
             .init(title: "This Mac", rows: [
                 .init(id: "login", title: "Open when you log in", text: "It waits out of sight and uses next to no power.", choice: [.init(title: "On", tag: .atLogin(true)), .init(title: "Off", tag: .atLogin(false))], chosen: atLogin ? 0 : 1),
             ]),
-            .init(title: "What it costs", rows: [
-                .init(id: "spent", title: String(format: "$%.2f of $%.0f this month", spent, settings.monthLimit), text: String(format: "Only your own tasks cost something, at most $%.0f a day. What agents do themselves is free here.", settings.dayLimit)),
-            ]),
-        ])
+        ] + (isThere ? [costs] : []))
     }
 
     /// Which sites are allowed is sealed, and the key is in the Keychain. Read once when Access opens, and not at every change there.

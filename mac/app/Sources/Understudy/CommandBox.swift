@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 @MainActor
 private final class TaskRow: NSView {
     enum Press { case up, down, add, pause, resume, stop }
-    private static let all: [(Press, String, String)] = [(.up, "chevron.up", "Do this earlier"), (.down, "chevron.down", "Do this later"), (.add, "text.bubble", "Add something or change it"), (.pause, "pause.fill", "Pause"), (.resume, "play.fill", "Go on"), (.stop, "xmark", "Stop")]
+    private static let all: [(Press, String, String)] = [(.up, "chevron.up", "Do this earlier"), (.down, "chevron.down", "Do this later"), (.add, "text.bubble", "Add something or change it"), (.pause, "pause.fill", "Pause"), (.resume, "play.fill", "Go on"), (.stop, "stop.fill", "Stop")]
     private let title = Look.label("", 15, .semibold), status = Look.label("", 13, .regular, Look.grey), ring = Ring(15), mark = Look.icon("line.3.horizontal", 12, Look.grey)
     private var buttons: [(Press, NSButton)] = [], line: TaskLine?, isInside = false
     private let pressed: (Press, TaskLine) -> Void
@@ -46,7 +46,7 @@ private final class TaskRow: NSView {
         setAccessibilityLabel("\(l.title). \(l.status)")
         setAccessibilityCustomActions(Self.all.filter { can($0.0, l) }.map { p, _, what in NSAccessibilityCustomAction(name: what) { [weak self] in self?.pressed(p, l); return true } })
     }
-    private func can(_ p: Press, _ l: TaskLine) -> Bool { switch p { case .up: l.canGoUp; case .down: l.canGoDown; case .add: l.byUser; case .pause: l.state != .paused; case .resume: l.state == .paused; case .stop: true } }
+    private func can(_ p: Press, _ l: TaskLine) -> Bool { switch p { case .up: l.canGoUp; case .down: l.canGoDown; case .add: l.byUser; case .pause: l.state != .paused && l.state != .asking; case .resume: l.state == .paused; case .stop: true } }
     /// Moving and changing it come up under the pointer, so that the list stays easy to read.
     private func arrange() { if let l = line { for (p, b) in buttons { b.isHidden = !can(p, l) || [.up, .down, .add].contains(p) && !isInside } } }
     override func mouseEntered(with _: NSEvent) { isInside = true; arrange() }
@@ -180,7 +180,13 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         (call, problem) = (c, why)
         if was != isTalking { showsList = !isTalking; update() } // the words have the room while they talk
         // It has the task. The box makes room for the work, unless they are typing.
-        if isRested, panel.isVisible, isEmpty, c?.problem.isEmpty != false { return goAway() }
+        if isRested, panel.isVisible, isEmpty, c?.problem.isEmpty != false {
+            // Opened again by the ring, it is a new box and shows nothing of that call.
+            for t in [heard, said] { (t.stringValue, t.isHidden) = ("", true) }
+            waving.isHidden = true
+            wave.hear("")
+            return goAway()
+        }
         func set(_ t: NSTextField, _ s: String) { if t.stringValue != s { t.stringValue = s }; if t.isHidden != s.isEmpty { t.isHidden = s.isEmpty } }
         let words = c?.heard ?? "", answer = c?.said ?? "", isSpeaking = (c?.state == .speaking || c?.state == .resting) && !answer.isEmpty
         // While it speaks, the answer is what matters, with the question small above it.
@@ -210,7 +216,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         button.isHidden = hides
         (voice.isHidden, ring.isHidden) = (!isSpeaking, isSpeaking || call?.state != .thinking && (call?.isOpen != false || running == 0))
         let press = talkKey()
-        let words = isTalking ? call?.state == .speaking ? "Talk over it any time" : "ends it" : call == nil && !counts.isEmpty ? counts : press != nil ? "to talk" : ""
+        let words = isTalking ? call?.state == .speaking ? "Talk over it any time" : "ends it" : call == nil && !counts.isEmpty ? counts : press == nil ? "" : call == nil && !problem.isEmpty ? "to close" : "to talk"
         hint.stringValue = words
         for v in key.arrangedSubviews { v.removeFromSuperview() }
         if let press, isTalking ? call?.state != .speaking : call != nil || all.isEmpty { key.addArrangedSubview(KeyCap(press)) }
@@ -378,6 +384,20 @@ final class Hotkey {
         s.split(separator: "+").map { ["option": "⌥", "shift": "⇧", "command": "⌘", "control": "⌃", "space": "Space", "return": "↩", "escape": "Esc"][String($0)] ?? $0.uppercased() }.joined()
     }
 
+    /// The key and what is held with it, as Carbon counts them.
+    private static func keys(_ s: String) -> (code: Int, mods: Int)? {
+        let parts = s.split(separator: "+").map(String.init)
+        guard let last = parts.last, let code = ["space": kVK_Space, "return": kVK_Return, "escape": kVK_Escape][last] else { return nil }
+        let mods = parts.dropLast().reduce(0) { $0 | (["option": optionKey, "shift": shiftKey, "command": cmdKey, "control": controlKey][$1] ?? 0) }
+        return mods == 0 ? nil : (code, mods)
+    }
+    /// Whether this key press is the shortcut `s`. It opens our box, and does nothing in the app that is in front.
+    static func isIt(_ s: String, _ e: CGEvent) -> Bool {
+        guard let k = keys(s) else { return false }
+        let held = [(CGEventFlags.maskAlternate, optionKey), (.maskShift, shiftKey), (.maskCommand, cmdKey), (.maskControl, controlKey)].reduce(0) { e.flags.contains($1.0) ? $0 | $1.1 : $0 }
+        return e.getIntegerValueField(.keyboardEventKeycode) == Int64(k.code) && held == k.mods
+    }
+
     /// False when another app has this shortcut.
     func set(_ s: String) -> Bool {
         drop()
@@ -395,11 +415,7 @@ final class Hotkey {
             }, 1, &kind, Unmanaged.passUnretained(self).toOpaque(), &handler)
         }
         // The settings are only a file: nothing in it may make the microphone's key out of one that is used while typing.
-        guard Self.choices.contains(s) || s == Self.takeBack else { return false }
-        let parts = s.split(separator: "+").map(String.init)
-        guard let last = parts.last, let code = ["space": kVK_Space, "return": kVK_Return, "escape": kVK_Escape][last] else { return false }
-        let mods = parts.dropLast().reduce(0) { $0 | (["option": optionKey, "shift": shiftKey, "command": cmdKey, "control": controlKey][$1] ?? 0) }
-        guard mods != 0 else { return false }
+        guard Self.choices.contains(s) || s == Self.takeBack, let (code, mods) = Self.keys(s) else { return false }
         return RegisterEventHotKey(UInt32(code), UInt32(mods), EventHotKeyID(signature: 0x5553_5459, id: id), GetApplicationEventTarget(), 0, &key) == noErr
     }
 }
@@ -407,6 +423,13 @@ final class Hotkey {
 /// Tells a finger from a program that presses keys or clicks: what programs send carries their number.
 enum Press {
     static func isReal(_ e: CGEvent?) -> Bool { e.map { $0.getIntegerValueField(.eventSourceUnixProcessID) == 0 } ?? false }
+    /// Whether this press lands in a window of ours. Where one of them lets clicks through, it doesn't.
+    @MainActor static func isInOurWindow(_ e: CGEvent, _ isKey: Bool) -> Bool {
+        if isKey { return NSApp.keyWindow?.isVisible == true }
+        // Where it was pressed, because the mouse may have moved on since. It counts from the top of the first screen, and windows from the bottom.
+        let at = NSPoint(x: e.location.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - e.location.y), n = NSWindow.windowNumber(at: at, belowWindowWithWindowNumber: 0)
+        return NSApp.windows.contains { $0.isVisible && $0.windowNumber == n }
+    }
     /// For tests, which have no mouse.
     @MainActor static var event: () -> NSEvent? = { NSApp.currentEvent }
     /// Whether what is going on right now came from the user's own mouse or keys. A press through Accessibility has no event of its own: then there is an old one, or none.

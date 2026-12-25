@@ -26,6 +26,7 @@ They do their own work with their own tools. Here they get a place in your line,
 
 - A risky button with an unusual name, or an icon without one, is only caught by the model's own judgment.
 - All programs under your user account are equal to the system. Understudy keeps well-behaved agents apart and out of trouble. It can't stop malware that already runs as you.
+- On a Mac without an Apple certificate, setup makes a local certificate in `~/Library/Application Support/Understudy/Signing` with its password beside it. Any program that runs as you could sign itself as Understudy with it and might get Understudy's permissions. Use an Apple developer certificate if you have one, or if you run untrusted programs under the same macOS account.
 - An agent that uses your screen with tools of its own can only be told to stop.
 - A yes to a site's login counts for every agent, and the question says so.
 - A model can misunderstand you. Everything that is hard to undo asks first, but an ordinary wrong click is possible.

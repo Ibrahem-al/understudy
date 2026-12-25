@@ -311,13 +311,14 @@ private final class PretendBackstage: @unchecked Sendable {
     // MARK: The user's own apps, for their own tasks
 
     private static let editor = "/System/Applications/TextEdit.app"
-    private func theirs(_ b: PretendBackstage, _ stage: Stage, isAllowed: @escaping () -> Bool = { true }, inFront: @escaping () -> String? = { nil }, who: @escaping () -> pid_t? = { nil }, opened: @escaping (String) -> Void = { _ in }, sure: @escaping (String, String) async throws -> Bool = { _, _ in false }, turnOn: @escaping (@escaping @MainActor () async -> Bool) async throws -> Bool = { _ in false }) -> Front {
+    private func theirs(_ b: PretendBackstage, _ stage: Stage, isAllowed: @escaping () -> Bool = { true }, inFront: @escaping () -> String? = { nil }, who: @escaping () -> pid_t? = { nil }, opened: @escaping (String) -> Void = { _ in }, passed: @escaping (Pass) -> Void = { _ in }, sure: @escaping (String, String) async throws -> Bool = { _, _ in false }, turnOn: @escaping (@escaping @MainActor () async -> Bool) async throws -> Bool = { _ in false }) -> Front {
         var apps = Front.Apps(running: { [] }, open: { _ in })
         apps.isAllowed = isAllowed
         apps.inFront = inFront
         apps.who = who
         apps.work = { p, files, pass, _ in
             opened(([p] + files).joined(separator: " "))
+            passed(pass)
             _ = b.stand() // a program without a window
             return AppSurface(theirs: b.last, path: p, pass: pass, eyes: BackstageEyes(stage, b.last), hand: nil, reach: stage)
         }
@@ -460,7 +461,7 @@ private final class PretendBackstage: @unchecked Sendable {
         let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
         defer { b.stop() }
         menus(b)
-        let f = theirs(b, stage), s = session(f, "copy the text in TextEdit", ask: { _, _ in f.pressed(); return true })
+        let f = theirs(b, stage), s = session(f, "copy the text in TextEdit", ask: { _, _ in true })
         func menu(_ way: String) async throws -> Session.Result { try await s.act([Action(["do": "menu", "text": way])]) }
         _ = try await s.open("TextEdit")
         #expect(try await !menu("File > New").failed && b.calls.last == "AXPress 62")
@@ -499,7 +500,7 @@ private final class PretendBackstage: @unchecked Sendable {
         defer { b.stop() }
         b.controls[6]!["title"] = "Delete"
         var meanwhile: () -> Void = {}, here = true
-        let f = theirs(b, stage, who: { here ? b.last : 1 }), s = session(f, "delete the old note in TextEdit", ask: { _, _ in meanwhile(); f.pressed(); return true })
+        let f = theirs(b, stage, who: { here ? b.last : 1 }), s = session(f, "delete the old note in TextEdit", ask: { _, _ in meanwhile(); return true })
         f.redraw = 0.02
         func note(_ t: String) { b.controls[2]!["value"] = t }
         /// They press something in the app that was in front until then, and another one comes to the front by it.
@@ -551,14 +552,15 @@ private final class PretendBackstage: @unchecked Sendable {
         (b.controls[4], b.controls[5]) = (nil, nil)
         b.controls[1]!["children"] = [2, 3, 7]
         var meanwhile: () -> Void = {}
-        let f = theirs(b, stage, who: { b.last }), s = session(f, "delete the old note in TextEdit", ask: { _, _ in meanwhile(); f.pressed(); return true })
-        f.redraw = 0.3
+        let f = theirs(b, stage, who: { b.last }), s = session(f, "delete the old note in TextEdit", ask: { _, _ in meanwhile(); return true })
+        // A slow app has 0.8 seconds here.
+        f.redraw = 0.08
         func note(_ t: String) { b.controls[2]!["value"] = t }
-        func clicks() { f.pressed(); Task { try await Task.sleep(for: .milliseconds(120)); note("Shopping") } }
+        func clicks() { f.pressed(); Task { try await Task.sleep(for: .milliseconds(40)); note("Shopping") } }
         let v = try await s.open("TextEdit").text, button = try #require(v.range(of: #"\[\d+ button "Delete""#, options: .regularExpression).flatMap { Int(v[$0].dropFirst().prefix { $0.isNumber }) }, "\(v)")
         func ask() async throws -> Session.Result { try await s.askUser("Delete “Old”?", id: button) }
         func press() async throws -> Session.Result { try await s.act([Action(["do": "click", "id": button])]) }
-        func fresh() async throws { meanwhile = {}; note("Old"); try await Task.sleep(for: .milliseconds(320)); _ = try await s.look() }
+        func fresh() async throws { meanwhile = {}; note("Old"); try await Task.sleep(for: .milliseconds(820)); _ = try await s.look() }
         // Right before the question.
         try await fresh()
         clicks()
@@ -570,6 +572,32 @@ private final class PretendBackstage: @unchecked Sendable {
         _ = try await s.look()
         #expect(try await s.act([Action(["do": "wait", "seconds": 0.02])]).text.contains("Nothing changed"), "that look has read Shopping")
         #expect(try await ask().yes == true, "and a question after it is about Shopping, which the model has read")
+        // A slow app: the look after the click still shows the old one, and the question sees the difference.
+        try await fresh()
+        f.pressed()
+        _ = try await s.look()
+        note("Shopping")
+        #expect(try await ask().text.contains("Not asked"))
+        // Slower still. The question only comes up once such an app has had its time, and that is what it is about then.
+        func slowly(_ after: Double) { f.pressed(); Task { try await Task.sleep(for: .seconds(after)); note("Shopping") } }
+        try await fresh()
+        slowly(0.45)
+        _ = try await s.look()
+        #expect(try await ask().text.contains("Not asked"))
+        // Nothing was pressed before the look, and then something was before the question.
+        try await fresh()
+        slowly(0.45)
+        #expect(try await ask().text.contains("Not asked"))
+        // Clicked while the question is open, and Allow right after it.
+        try await fresh()
+        meanwhile = { slowly(0.45) }
+        #expect(try await ask().yes == nil)
+        #expect(try await press().failed)
+        // Right after Allow.
+        try await fresh()
+        #expect(try await ask().yes == true)
+        slowly(0.45)
+        #expect(try await press().failed)
         // While the question is open, and right after the yes.
         try await fresh()
         meanwhile = clicks
@@ -633,7 +661,7 @@ private final class PretendBackstage: @unchecked Sendable {
         menus(b)
         b.controls[6]!["title"] = "Delete"
         var meanwhile: () -> Void = {}, here = true, asked = 0
-        let f = theirs(b, stage, who: { here ? b.last : 1 }), s = session(f, "delete the old note in TextEdit", ask: { _, _ in asked += 1; meanwhile(); f.pressed(); return true })
+        let f = theirs(b, stage, who: { here ? b.last : 1 }), s = session(f, "delete the old note in TextEdit", ask: { _, _ in asked += 1; meanwhile(); return true })
         f.redraw = 0.02
         let v = try await s.open("TextEdit").text, button = try #require(v.range(of: #"\[\d+ button "Delete""#, options: .regularExpression).flatMap { Int(v[$0].dropFirst().prefix { $0.isNumber }) }, "\(v)")
         func done() -> Int { b.calls.filter { $0 == "AXPress 6" }.count }
@@ -641,6 +669,9 @@ private final class PretendBackstage: @unchecked Sendable {
         for (i, way) in ([{}, { here = false }, { b.controls[2]!["value"] = "10:01" }, { b.controls[2]!["value"] = "10:02"; here = false; for _ in 0..<5 { f.pressed() } },
                           { here = false; f.pressed(); let t = Task { try await f.now { here = true; f.arrived() } }; _ = t }] as [() -> Void]).enumerated() {
             (here, meanwhile) = (true, way)
+            // Some time after they last did something there: `redraw` times ten.
+            f.arrived()
+            try await Task.sleep(for: .milliseconds(220))
             _ = try await s.look()
             #expect(try await s.askUser("Delete “Old”?", id: button).yes == true, "\(i)")
             let r = try await s.act([Action(["do": "click", "id": button])])
@@ -652,6 +683,21 @@ private final class PretendBackstage: @unchecked Sendable {
         #expect(try await s.askUser("Delete “Old”?", id: button).yes == true)
         f.pressed()
         #expect(try await !s.act([Action(["do": "click", "id": button])]).failed && done() == 6)
+        // The time runs, and they have pressed something right before the look: one more look, and no question more than there has to be.
+        (here, meanwhile) = (true, {})
+        f.pressed()
+        _ = try await s.look()
+        b.controls[2]!["value"] = "11:01"
+        let n = asked
+        #expect(try await s.askUser("Delete “Old”?", id: button).text.contains("Not asked") && asked == n)
+        meanwhile = { b.controls[2]!["value"] = "11:02" }
+        for i in 7...8 {
+            _ = try await s.look()
+            #expect(try await s.askUser("Delete “Old”?", id: button).yes == true, "\(i)")
+            b.controls[2]!["value"] = "11:0\(i)"
+            #expect(try await !s.act([Action(["do": "click", "id": button])]).failed && done() == i && asked == n + i - 6, "\(i)")
+        }
+        meanwhile = {}
         // The yes was asked for with the menu's name alone, and the step says it in another way: Allow itself is no reason to look again.
         #expect(try await s.askUser("Move it to the Trash?", id: nil, action: Action(["do": "menu", "text": "File > Move to Trash"])).yes == true)
         #expect(try await !s.act([Action(["do": "menu", "text": "File > Move to Trash"])]).failed && b.calls.last == "AXPress 63")
@@ -678,6 +724,37 @@ private final class PretendBackstage: @unchecked Sendable {
         b.controls[2]!["value"] = "Shopping"
         #expect(try await s.act([Action(["do": "menu", "text": "File > New"])]).text.contains("the user has used the mouse or the keyboard"))
         #expect(try await !s.act([Action(["do": "menu", "text": "File > New"])]).failed)
+        await s.close()
+    }
+    /// They click a note while another app is in front, and a step comes before this one is there. The click counts all the same.
+    @Test func aStepForgetsNoClickThatBringsThemHere() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        menus(b)
+        var here = true, pass: Pass?
+        let f = theirs(b, stage, who: { here ? b.last : 1 }, passed: { pass = $0 }), s = session(f, "make new files in TextEdit", ask: { _, _ in false })
+        _ = try await s.open("TextEdit")
+        here = false
+        f.pressed()
+        let before = f.touches
+        #expect(try await !s.act([Action(["do": "menu", "text": "File > New"])]).failed)
+        #expect(f.touches == before)
+        here = true
+        f.arrived()
+        #expect(f.touches == before + 1, "the step has taken the click away")
+        // They type in another app, and a step that needs the keyboard brings this one to the front. That is us, and not they.
+        here = false
+        f.pressed()
+        try #require(pass).brings()
+        here = true
+        f.arrived()
+        #expect(f.touches == before + 1, "that was the step")
+        // Once they have pressed something there again, it is they.
+        here = false
+        f.pressed()
+        here = true
+        f.arrived()
+        #expect(f.touches == before + 2)
         await s.close()
     }
     /// As the real keyboard does it: one task at a time has it, and a step that needs it before its turn does nothing.
@@ -917,6 +994,41 @@ private final class PretendBackstage: @unchecked Sendable {
         let open = ["/Applications/Notes.app", "/Applications/Safari.app", "/Applications/1Password.app", "/System/Applications/Utilities/Terminal.app", "/Applications/PayPal.app", "/Applications/KeePassXC.app"].map(Open.init)
         let f = Front(safari: PretendSafari { _ in nil }, knowsPrivate: true, apps: .init(running: { open }, open: { _ in }), media: { _ in "" }, turn: { _, _ in false }, sure: { _, _ in false }, accessibility: { _ in false })
         #expect(try await f.app("list", "", goal: "which apps are open").text == "Open apps, the front one first: Notes, Safari.")
+    }
+    /// A window with thousands of parts: what is on show is read, what has the keyboard first, and it says that this isn't all.
+    @Test func aHugeWindowIsReadTheWayTheySeeIt() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        b.controls = [1: ["role": "AXWindow", "title": "Big", "frame": [0, 0, 800, 600], "children": [2, 3]], 2: ["role": "AXScrollArea", "frame": [0, 0, 400, 600], "children": Array(100..<1100)], 3: ["role": "AXGroup", "frame": [400, 0, 400, 600], "children": [4]], 4: ["role": "AXTextField", "description": "Search", "value": "", "frame": [410, 10, 200, 20]]]
+        for i in 100..<1100 { b.controls[i] = ["role": "AXStaticText", "value": "line \(i)", "frame": [0, (i - 500) * 20, 400, 20]] }
+        b.focus = 4
+        let s = session(theirs(b, stage), "look for line 510 in TextEdit"), t = try await s.open("TextEdit").text
+        #expect(t.contains("line 510") && t.contains("line 529") && !t.contains("line 499\n") && !t.contains("line 531") && t.contains("more than can be read at once"), "\(t.prefix(1500))")
+        let field = try #require(t.range(of: "Search")), line = try #require(t.range(of: "line 510"))
+        #expect(field.lowerBound < line.lowerBound)
+        // A long chat that doesn't say what can be seen of it, and is scrolled to its end, or grows upwards.
+        for isUp in [false, true] {
+            for i in 100..<1100 { b.controls[i]!["frame"] = [0, (isUp ? 1090 - i : i - 1080) * 20, 400, 20] }
+            let t = try await s.open("TextEdit").text
+            #expect((isUp ? ["line 1062", "line 1090"] : ["line 1080", "line 1099"]).allSatisfy(t.contains) && !t.contains("line 500\n"), "\(isUp) \(t.prefix(900))")
+        }
+        // Rows without a size among them: a day between two messages, or what isn't loaded yet.
+        for i in 100..<1100 { b.controls[i]!["frame"] = i % 7 == 0 || (500..<508).contains(i) ? [0, 0, 0, 0] : [0, (i - 510) * 20, 400, 20] }
+        let some = try await s.open("TextEdit").text
+        #expect(some.contains("line 510") && some.contains("line 529") && !some.contains("line 480\n") && !some.contains("line 545"), "\(some.prefix(900))")
+        // None has a size, and each is made of several pieces: the newest is there.
+        for i in 100..<1100 { b.controls[i] = ["role": "AXGroup", "frame": [0, 0, 0, 0], "children": [i * 10 + 20000, i * 10 + 20001, i * 10 + 20002]]; for k in 0..<3 { b.controls[i * 10 + 20000 + k] = ["role": "AXStaticText", "value": "row \(i) part \(k)", "frame": [0, 0, 400, 20]] } }
+        let none = try await s.open("TextEdit").text
+        #expect(none.contains("row 1099 part 0"), "\(none.suffix(900))")
+        // The first, the middle and the last are small, and all the others large.
+        for i in 100..<1100 where ![100, 600, 1099].contains(i) { b.controls[i]!["children"] = (0..<12).map { i * 20 + 40000 + $0 }; for k in 0..<12 { b.controls[i * 20 + 40000 + k] = ["role": "AXStaticText", "value": "row \(i) piece \(k)", "frame": [0, 0, 400, 20]] } }
+        let uneven = try await s.open("TextEdit").text
+        #expect(uneven.contains("row 1099 part 0") && uneven.contains("row 1098 piece 11"), "\(uneven.suffix(900))")
+        // Only what is in sight is loaded, somewhere in the middle.
+        for i in 100..<1100 { b.controls[i] = (700..<730).contains(i) ? ["role": "AXStaticText", "value": "line \(i)", "frame": [0, (i - 700) * 20, 400, 20]] : ["role": "AXGroup", "frame": [0, 0, 0, 0]] }
+        let middle = try await s.open("TextEdit").text
+        #expect(middle.contains("line 700") && middle.contains("line 729"), "\(middle.prefix(900))")
+        await s.close()
     }
     @Test func waitsForTheSwitchForApps() async throws {
         let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }

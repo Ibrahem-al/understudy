@@ -133,7 +133,7 @@ package struct Agent {
         t[2]["description"] = "Read the whole window again. In an app you get a picture with the control ids drawn on it."
         return t + [
             tool("show", "Open a page in front of the user and end the task. Only before you have opened anything yourself.", ["address"], ["address": ["type": "string", "description": "The full https address"]]),
-            tool("tabs", "The tabs that are open in the user's Safari. show: bring the tab with these words to the front. next, previous: the one beside it. close: close every tab with these words in its title or address, or the one in front without words. close_all: all of them. list: their titles, only when the task is about what is open.", ["do"],
+            tool("tabs", "The tabs that are open in the user's Safari. show: bring the tab with these words to the front. next, previous: the one beside it. close: close every tab with these words in its title or address, or the one in front without words. close_others: every tab but those with these words (several with commas between them), or but the one in front without words. close_all: all of them. list: their titles, only when the task is about what is open.", ["do"],
                  ["do": ["type": "string", "enum": Front.Tabs.allCases.map(\.rawValue)], "name": ["type": "string", "description": "The user's own words for the tab, such as \"youtube\"."]]),
             tool("media", "Play, pause or skip what is playing on this Mac, in any app or tab.", ["do"], ["do": ["type": "string", "enum": Media.allCases.map(\.rawValue)]]),
             tool("mac", "The Mac itself: how loud it is, how bright the screen is, and dark mode.", ["what", "to"], ["what": ["type": "string", "enum": ["volume", "mute", "brightness", "dark_mode"]], "to": ["type": "string", "description": "volume and brightness: a number from 0 to 100, up or down. mute and dark_mode: on or off."]]),
@@ -323,10 +323,10 @@ package struct Agent {
                     fruitless = r.failed || r.text.hasSuffix("Nothing changed in the window.") ? fruitless + 1 : 0
                     acted = true
                 case "tabs" where front != nil:
-                    guard let what = Front.Tabs(rawValue: input["do"] as? String ?? "") else { r = Session.Result(text: "do is one of show, next, previous, close, close_all and list.", failed: true); break }
+                    guard let what = Front.Tabs(rawValue: input["do"] as? String ?? "") else { r = Session.Result(text: "do is one of show, next, previous, close, close_others, close_all and list.", failed: true); break }
                     if what == .list, !Words.mentionsTabs(goal) { r = Session.Result(text: "Not done: the task isn't about the user's tabs. Open a page by its address.", failed: true); break }
                     o.wantsToSee = false
-                    await say([.close, .closeAll].contains(what) ? "closing tabs" : what == .list ? "looking at your tabs" : "switching to a tab", "")
+                    await say([.close, .closeOthers, .closeAll].contains(what) ? "closing tabs" : what == .list ? "looking at your tabs" : "switching to a tab", "")
                     session.note("tabs \(what.rawValue) \"\((input["name"] as? String ?? "").prefix(60))\"")
                     r = try await front!.tabs(what, input["name"] as? String ?? "", goal: goal)
                     if what == .list, !r.failed { session.hasSeenTabs() }

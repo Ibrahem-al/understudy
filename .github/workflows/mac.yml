@@ -1,0 +1,103 @@
+# Tests of the Mac app and its voice, and a build the way anybody would do it, without the voice's models.
+name: Mac
+on:
+  push:
+    branches: [main]
+    paths: ["mac/**", "scripts/**", ".github/workflows/mac.yml"]
+  pull_request:
+    paths: ["mac/**", "scripts/**", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
+jobs:
+  personal:
+    name: Nothing personal
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: scripts/check-personal.sh
+
+  app:
+    name: App
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          swift build --package-path mac/app --build-tests
+          : > "$RUNNER_TEMP/ran"
+          cat > "$RUNNER_TEMP/run-tests.sh" <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          retry=0
+          if [[ "${1:-}" == --retry ]]; then retry=1; shift; fi
+          rc=0
+          swift test --package-path mac/app --skip-build "$@" 2>&1 | tee tests.log || rc=$?
+          sed -nE 's/^(✔|✘) Test run with ([0-9]+) tests? .*$/\2/p' tests.log | awk '{s+=$1} END{print s+0}' >> "$RUNNER_TEMP/ran"
+          [[ $rc == 0 ]] && exit 0
+          [[ $retry == 1 ]] || exit $rc
+          started="$(grep -c '^◇ Test run started\.' tests.log || true)"
+          ended="$(grep -cE '^(✔|✘) Test run with ' tests.log || true)"
+          [[ $started -gt 0 && $started -eq $ended ]] || exit $rc
+          failed="$(grep -E '^✘ Test .+ failed after ' tests.log | grep -vc '^✘ Test run ' || true)"
+          names="$(sed -nE 's/^✘ Test ([A-Za-z0-9_]+)\([^)]*\) failed after .* with [0-9]+ issues?\.$/\1/p' tests.log)"
+          recognised="$(printf '%s\n' "$names" | grep -c . || true)"
+          total_issues="$(sed -nE 's/^✘ Test run .* failed after .* with ([0-9]+) issues?\.$/\1/p' tests.log | awk '{s+=$1} END{print s+0}')"
+          seen_issues="$(sed -nE 's/^✘ Test [A-Za-z0-9_]+\([^)]*\) failed after .* with ([0-9]+) issues?\.$/\1/p' tests.log | awk '{s+=$1} END{print s+0}')"
+          [[ $failed -gt 0 && $recognised -eq $failed && $total_issues -gt 0 && $seen_issues -eq $total_issues ]] || exit $rc
+          again="$(printf '%s\n' "$names" | sort -u | paste -sd'|' -)"
+          echo "::warning::Second try: $again"
+          swift test --package-path mac/app --skip-build --no-parallel --filter "/($again)\(" 2>&1 | tee retry.log
+          retried="$(sed -nE 's/^(✔|✘) Test run with ([0-9]+) tests? .*$/\2/p' retry.log | awk '{s+=$1} END{print s+0}')"
+          [[ $retried -ge $failed ]]
+          EOF
+          chmod +x "$RUNNER_TEMP/run-tests.sh"
+      # WebKit can drop its in-memory network process when web, login and voice tests run in one process, so those groups run separately.
+      # Groups with timing checks get a second try, by themselves, only when the run finished and every failed test was recognised.
+      - name: Tests (AskedTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.AskedTests/'
+      - name: Tests (WebTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.WebTests/'
+      - name: Tests (LoginTests and KeptTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.(LoginTests|KeptTests)/'
+      - name: Tests (VoiceTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.VoiceTests/'
+      - name: Tests (ConfinedTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.ConfinedTests/'
+      - name: Tests (FrontTests)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.FrontTests/'
+      - name: Tests (the rest)
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --skip 'AgentCoreTests\.(AskedTests|WebTests|LoginTests|KeptTests|VoiceTests|ConfinedTests|FrontTests)/'
+      - name: Check every test ran once
+        run: |
+          expected="$(swift test list --package-path mac/app --skip-build | wc -l | tr -d ' ')"
+          actual="$(awk '{s+=$1} END{print s+0}' "$RUNNER_TEMP/ran")"
+          echo "Ran $actual tests (listed: $expected)"
+          [[ "$actual" -eq "$expected" ]]
+
+  voice:
+    name: Voice
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: swift test --package-path mac/voice
+
+  setup:
+    name: Setup without the voice
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: mac/scripts/test.sh

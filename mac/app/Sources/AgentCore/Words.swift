@@ -36,23 +36,24 @@ package enum Words {
     }
     private static let openIt = #"^((ok(ay)?|no|yes|now|please|actually|wait|and|then|just|can you|could you|would you|you can),? )*((open|show me|show|pull up|bring up) (it|that|this|the page|that page|the video)|(pull|bring) (it|that|the page) up|take me there|go there)( up| now| please| for me| after all)*[.!?]*$"#
     /// What is done at once, without a model: a sentence that is nothing but one of these.
-    package enum Quick: Equatable, Sendable { case media(Media), knob(Knob), settings(SettingsPage), closeAll, closeTab, nextTab, previousTab }
+    package enum Quick: Equatable, Sendable { case media(Media), knob(Knob), settings(SettingsPage), closeAll, closeOthers, closeTab, nextTab, previousTab }
     package static func quick(_ s: String) -> Quick? {
         let polite = #"(ok(ay)?|hey|please|can you|could you|would you|will you|just|now|and|then|go ahead and|i want you to|i need you to)"#
         let thing = #"((youtube|spotify) )?(videos?|movie|film|show|music|songs?|track|album|playlist|podcast|audio|sound|playback|media|youtube|spotify|clip|stream)"#
         let place = #"( (that is|that's|thats|which is|i'm|i am))?( (currently|right now|now))?( (playing|watching|listening to|open))?( (currently|right now|now))?( (in|on) (the|my|this) (web )?(browser|safari|tab|computer|mac|screen|laptop|background))*( in safari)?( on (youtube|spotify))?( right now)?"#
         let t = clean(s).lowercased().replacingOccurrences(of: "’", with: "'")
-        func says(_ p: String) -> Bool { t.range(of: "^(\(polite),? )*(\(p))( again| for me| please| now| for a (moment|second|minute|sec))*[.!?]*$", options: .regularExpression) != nil }
-        let bare = t.replacingOccurrences(of: "^(\(polite),? )*", with: "", options: .regularExpression).replacingOccurrences(of: "( again| for me| please| now| for a (moment|second|minute|sec))*[.!?]*$", with: "", options: .regularExpression)
+        func says(_ p: String) -> Bool { t.range(of: "^(\(polite),? )*(\(p))(,?( again| for me| please| now| thanks| thank you| for a (moment|second|minute|sec)))*[.!?]*$", options: .regularExpression) != nil }
+        let bare = t.replacingOccurrences(of: "^(\(polite),? )*", with: "", options: .regularExpression).replacingOccurrences(of: "(,?( again| for me| please| now| thanks| thank you| for a (moment|second|minute|sec)))*[.!?]*$", with: "", options: .regularExpression)
         if let k = knob(bare) { return .knob(k) }
         if let p = settings(bare) { return .settings(p) }
         let its = "( (it|this|that|the|my|whatever|what|whatever's|what's))?( (is|current))?"
         if says("(pause|hold)\(its)( \(thing))?\(place)|stop (the |my |this |that )?\(thing)\(place)") { return .media(.pause) }
-        if says("(play|resume|unpause|continue|keep playing|start)( (it|this|that|the|my))?( \(thing))?( (playing|again))?\(place)"), !says("(continue|start|resume)( (it|this|that))?|(play|start)( (the|my))? (youtube|spotify)|(play|start) (.*\\b)?(on (youtube|spotify)|spotify (music|songs?|playlists?|albums?)|youtube music)( .*)?") { return .media(.play) }
+        if says("(play|resume|unpause|continue|keep playing|start)( (it|this|that|the|my))?( \(thing))?( (playing|again))?\(place)"), !says("(continue|start|resume)( (it|this|that))?|(play|start)( (the|my))? (youtube|spotify)|(play|start) (.*\\b)?(on (youtube|spotify)|spotify (music|songs?|tracks?|playlists?|albums?|podcasts?)|youtube (music|videos|playlists?|songs?|clips?))( .*)?") { return .media(.play) }
         if says("skip( (it|this|that|the))?( (song|video|track|one))?|(play |go to |skip to |put on )?(the )?next (song|video|track)|next one") { return .media(.next) }
         if says("(play |go (back )?to |skip (back )?to |put on )?(the )?previous (song|video|track)|(play |go back to )the last (song|video|track)|go back (a|one) (song|video|track)") { return .media(.previous) }
         if says("close (all|every|each)( of)?( (the|my|single|open))*( (web|browser|safari|open))* tabs?( (that are |that is )?(currently |right now )?open)?( (that )?i have open)?( (in|on) (safari|my browser|the browser|my mac|this mac|the mac|my computer))?") { return .closeAll }
         if says("close (this|the|the current|my current|current|that) (current )?(web |browser |safari )?tab") { return .closeTab }
+        if says("close ((all( of)? )?((the|my) )?other (open |browser |safari )?tabs|every other (open |browser |safari )?tab)( (in|on) (safari|my browser|the browser))?") { return .closeOthers }
         if says("(go to |switch to |show( me)? |open )?(the )?next tab") { return .nextTab }
         if says("(go (back )?to |switch (back )?to |show( me)? |open )?(the )?(previous|last) tab") { return .previousTab }
         return nil
@@ -73,6 +74,8 @@ package enum Words {
         case thisTab, allTabs
         /// By its name, in small letters and without spaces. `isTab`: it was called a tab or page, and so is no app. `isMany`: more than one may go.
         case named(String, isTab: Bool, isMany: Bool)
+        /// All but the tabs with these names, as they were said, or but the one in front when there are none. `everywhere`: in all windows, and otherwise only in the one in front.
+        case others(keep: [String], everywhere: Bool)
     }
     static func parts(_ s: String) -> [String] { s.lowercased().folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init) }
     private static func name(_ s: String) -> String { parts(s).map { $0.replacingOccurrences(of: "'", with: "") }.joined() }
@@ -117,7 +120,20 @@ package enum Words {
         if isAlone, !["clear", "quit", "exit", "kill"].contains(verb), ["it", "this", "that", "this one", "that one"].contains(what) { return [.thisTab] }
         let place = #"(?: (?:in|on|from) (?:safari|my browser|the browser|this browser|my mac|this mac|the mac|my computer|this computer|the computer|my screen))?"#
         if verb != "clear", group(#"(?:this|that|the|my)(?: (?:current|open|active|front))?(?: (?:web|browser|safari))? (?:tab|page|webpage)(?: (?:here|in front|in front of me|i'm on|i am on|i'm looking at|i am looking at|that is open|that's open))?"# + place, what) != nil { return [.thisTab] }
-        if group(#"(?:all|every|each)(?: single)?(?: of)?(?: (?:the|my))?(?: (?:single|open|current|web|browser|safari))* tabs?(?: (?:open|i have|i have open|that i have open|that are open|that are currently open|i've got open))?"# + place, what) != nil { return [.allTabs] }
+        let every = #"(?:all|every|each)(?: single)?(?: of)?(?: (?:the|my))?(?: (?:single|open|current|web|browser|safari))* tabs?(?: (?:open|i have|i have open|that i have open|that are open|that are currently open|i've got open))?"# + place
+        if group(every, what) != nil { return [.allTabs] }
+        // "Close the other tab" is about one of them, and nobody knows which.
+        if group(#"(?:(?:all(?: of)? )?(?:(?:the|my) )?(?:other|rest of (?:the|my))(?: (?:open|web|browser|safari))* tabs|every other(?: (?:open|web|browser|safari))* tab)"# + place, what) != nil { return [.others(keep: [], everywhere: false)] }
+        // "All tabs except this one", "all my tabs but github and gmail".
+        if let m = group(every + #",? (?:except(?: for)?|but(?: not)?|besides|apart from|aside from|other than) (.+?)"# + place, what) {
+            if group(#"this|(?:this|the|my)(?: (?:current|open|active|front))?(?: (?:one|tab|page))(?: (?:in front|in front of me|i'm on|i am on|i'm looking at|i am looking at))?"#, m[1]) != nil { return [.others(keep: [], everywhere: true)] }
+            var keep: [String] = []
+            for p in m[1].replacingOccurrences(of: ", and ", with: " and ").replacingOccurrences(of: ", ", with: " and ").components(separatedBy: " and ") {
+                guard let n = group(#"(?:(?:the|my) )?(.+?)(?: (?:tabs?|pages?|ones?))?"#, p), isName(n[1]) else { return [] }
+                keep.append(n[1])
+            }
+            return [.others(keep: keep, everywhere: true)]
+        }
         guard verb != "clear" else { return [] }
         if let m = group(#"(all(?: of)? |both(?: of)? )?(?:the |my )?(tabs?|pages?) (?:about|on|with|for|called|named|from) (?:the )?(.+?)"# + place, what) {
             return isName(m[3]) && m[3] != "safari" ? [.named(name(m[3]), isTab: true, isMany: m[2].hasSuffix("s"))] : []
@@ -164,10 +180,10 @@ package enum Words {
     static func background(_ s: String) -> Bool? {
         if let now = instead(s)?.now, now != clean(s) { return background(now) ?? (now.range(of: #"^(open|show|go to|pull up|bring up|take me)\b"#, options: [.regularExpression, .caseInsensitive]) != nil ? false : nil) }
         // What is running there already is no wish to work there ("what is it doing in the background"), unless it is to stay there.
-        let about = #"(?<!\b(keep|leave|have) (it|that|this|them) )(?<!\b(keep|leave|let|have|continue|go on) )\b(running|playing|going( on)?|happening|working|doing|done|that's|thats|that is|which is|is|are|was|were|tasks?|apps?|agents?)( (right now|now|currently|already|still|there))? (in|on) (the )?back ?ground\b"#
+        let about = #"(?<!\b(keep|leave|have|want|need|get) (it|that|this|them) )(?<!\b(want|need) you )(?<!\b(this|it|that|should|can|to|must) be )(?<!\b(do|run|start|finish) (all|all the|these|those|the|my|both) )(?<!\b(keep|leave|let|have|continue|go on) )\b(running|playing|going( on)?|happening|working|doing|done|that's|thats|that is|which is|is|are|was|were|tasks?|apps?|agents?)( (right now|now|currently|already|still|there))? (in|on) (the )?back ?ground\b"#
         // "Turn down the music in the background", "blur the person in the background", "who is the man in the background": that says what they mean, and not where to work.
-        let the = #"\b(?:the|this|that|these|those|my|his|her|their) (?:(?!newest|latest|best|first|last|top|new|cheapest)[\w-]+ )?"#, sound = "music|songs?|audio|sound|noise|videos?|tv", seen = "person|people|man|woman|guy|objects?|cars?|wall|trees?|sky|buildings?|colou?rs?"
-        let what = #"^(?![^.,;:!?]*\b(?:and|then) (?:(?:then|also|please) )*"# + verb + #"[^.,;:!?]*\bback ?ground\b)((?:(?:ok|okay|hey|um+|uh+|so|please|can you|could you|would you|will you|just|and|then|now),? )*(?:(?:play|put on)\b(?![^.,;:!?]*\b(?:it|that|this|videos?|clips?|movies?|episodes?)\b)[^.,;:!?]*|(?:turn|mute|unmute|pause|stop|lower|raise|skip)\b[^.,;:!?]*"# + the + "(?:" + sound + #")|(?:blur|remove|erase|crop|cut|delete|change|replace)\b[^.,;:!?]*"# + the + "(?:" + seen + #")|(?:what|what's|who|who's|whose|which|where|is|are|does|why|how)\b[^.,;:!?]*"# + the + "(?:" + sound + "|" + seen + #"|images?|photos?|pictures?|text|things?))) (?:in|on) (?:the )?back ?ground\b"#
+        let the = #"\b(?:the|this|that|these|those|my|his|her|their) (?:(?!newest|latest|best|first|last|top|new|cheapest)[\w-]+ )?"#, sound = "music|songs?|audio|sound|volume|noise|videos?|tabs?|tv", seen = "person|people|man|woman|guy|objects?|cars?|wall|trees?|sky|buildings?|colou?rs?"
+        let what = #"^(?![^.,;:!?]*\b(?:and|then|while) (?:(?:then|also|please|can you|could you|would you|will you|you) )*"# + "(?:add\\b|" + verb + ")" + #"[^.,;:!?]*\bback ?ground\b)((?:(?:ok|okay|hey|um+|uh+|so|please|can you|could you|would you|will you|just|and|then|now),? )*(?:(?:play|put on)\b(?![^.,;:!?]*\b(?:it|(?:that|this)(?= (?:in|on|for|please|now|one|again|video|clip|movie|episode)\b)|videos?|clips?|movies?|episodes?)\b)[^.,;:!?]*|(?:turn|mute|unmute|pause|stop|lower|raise|skip|close)\b[^.,;:!?]*"# + the + "(?:" + sound + #")|(?:blur|remove|erase|crop|cut|delete|change|replace)\b[^.,;:!?]*"# + the + "(?:" + seen + #")|(?:what|what's|who|who's|whose|which|where|is|are|does|why|how)\b[^.,;:!?]*(?:\bthere (?:an?|any|some) |"# + the + ")" + "(?:" + sound + "|" + seen + #"|images?|photos?|pictures?|text|things?))) (?:in|on) (?:the )?back ?ground\b"#
         let all = clean(s).lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: what, with: "$1 going on there", options: .regularExpression).replacingOccurrences(of: about, with: "going on there", options: .regularExpression)
         // "Don't open a new tab, use this one" says where, and not that they don't want to see it.
         let another = #"(n't|\b(dont|do not|not|never|without|no need to|stop|instead of)) open(ing)? (up )?(another|((a|an|any) )?(new|more|other|extra|second|separate|different)) (browser )?(tabs?|windows?|pages?|one)\b"#
@@ -177,13 +193,13 @@ package enum Words {
         func says(_ p: String) -> Bool { t.range(of: p, options: .regularExpression) != nil }
         if says(#"\b(in|on|to) (the )?back ?ground\b"#) { return true }
         // "Why doesn't this page open" and "is the library not open today" ask something. Only that part of it, because "don't open the page" may follow.
-        let question = #"(?:^|[.,;:!?] *|\b(?:but|and|so|just|me|out|know|see|check) )(?:(?:ok|okay|hey),? )*(?:(?:why|how come)(?: (?:do|did|does|is|are|was|were|wo|ca|have|has)n't| dont)?|(?:(?:what|which|who|when|where|how) )?(?:is|are|was|were|does|did)\b(?! it (?:ok|okay|fine|alright|possible)\b))\b(?:(?!\b(?:but|and|just|without|(?:i|you) (?:do|did)(?:n't|nt| not)|i'll|i will|don't|dont|do not|no need|avoid)\b)[^.,;:!?])*"#
+        let question = #"(?:^|[.,;:!?] *|\b(?:but|and|so|just|me|out|know|see|check) )(?:(?:ok|okay|hey),? )*(?:(?:why|how come)(?: (?:do|did|does|is|are|was|were|wo|ca|have|has)n't| dont)?|(?:(?:what|which|who|when|where|how) )?(?:is|are|was|were|does|did)\b(?! it (?:ok|okay|fine|alright|possible)\b))\b(?:(?!\b(?:without|(?:i|you) (?:do|did)(?:n't|nt| not)|i'll|i will|i'd (?:rather|prefer)|i would (?:rather|prefer)|make sure|(?:and|but|so|then|please|just) (?:please )?never|let'?s not|(?:and|but|so|then) (?!(?:why|how|what|which|who|when|where|whether|if|is|are|was|were|does|did|not \w+ing)\b)|(?:can|could|would|will) you (?:please )?not|don't|dont|do not|no need|avoid)\b)[^.,;:!?])*"#
         let wish = t.replacingOccurrences(of: question, with: " , ", options: .regularExpression)
         // "It does not show the price" says what is wrong, and not what they don't want.
-        let no = #"((?<!\b(ca|wo|have|has|had|is|was|are|were|does|did))n't|\b(dont|shouldnt|neednt|never|without|no need|avoid)|\b(rather (that )?you )(didn't|didnt|did not)|\blet'?s not|(?<!\b(does|did|is|are|was|were|will|would|has|have|had|could) )(?<!'s )\bnot)\b[^.,;:!?]{0,30}\b(open(ing)?(?! (on (mon|tue|wed|thu|fri|sat|sun|week|holi|christ)|until|till|before|after))|show(ing)?|pull(ing)?|bring(ing)?|pop(ping)?|take me|go there|launch(ing)?)\b"#
-        let more = #"|((?<!\b(ca|wo|have|has|had|is|was|are|were|does|did))n't|\b(dont|do not|without|no need))\b[^.,;:!?]{0,30}\b(opened|shown)\b|(^|[.,;:!?] *|\b(but|and|please) )(don't|dont|do not) open\b"#
-            + #"|\b(make sure|so that|as long as) [^.,;:!?]{0,20}\b(doesn't|does not|don't|do not) (open|show|pop)|\bif you (didn't|did not|don't|do not) (open|show|pull|bring)|\bnot (necessary|needed|required) (for you )?to (open|show)"#
-            + #"|\b(i|you) (didn't|didnt|did not) (really )?(want|ask|need|have|mean)( for)?( you| it| this| that)?( to)? (to )?(open|show)|\bi (don't|dont|do not|didn't) (really )?(need|want|have) to (see|watch|look at)\b|\bopen(ing)? [^.,;:!?]{0,20}\bmyself\b|\bi('ll| will) open\b"#
+        let no = #"((?<!\b(ca|wo|have|has|had|is|was|are|were|does|did))n't|\b(dont|shouldnt|neednt|never|without|no need|avoid)|\b((rather|prefer)( it)?( if)? (that )?(you|it) )(didn't|didnt|did not|doesn't)|\blet'?s not|(?<!\b(does|did|is|are|was|were|will|would|has|have|had|could) )(?<!'s )\bnot)\b[^.,;:!?]{0,30}\b(open(ing)?(?! (on (mon|tue|wed|thu|fri|sat|sun|week|holi|christ)|until|till|before|after|today|tonight|(right )?now|yet|late|early|24))|show(ing)?|pull(ing)?|bring(ing)?|pop(ping)?|take me|go there|launch(ing)?)\b"#
+        let more = #"|((?<!\b(ca|wo|have|has|had|is|was|are|were|does|did))n't|\b(dont|do not|without|no need))\b[^.,;:!?]{0,30}\b(opened|shown)\b|(^|[.,;:!?] *|\b(but|and|please) )(just )?(don't|dont|do not) open\b"#
+            + #"|\b(make sure|so that|as long as) [^.,;:!?]{0,20}\b(doesn't|does not|don't|do not) (open|show|pop)(?! ([a-z]+ )?(at|on|during|when|after|every time) (?:(?:i|it|(?:my |the )?(?:mac|macbook|imac|mac mini|laptop|computer|machine)) )?(start(s|ing)?( ?up)?|log(s|ging)? ?(in|on)|login|boot(s|ing)?( up)?|launch|turn(s|ing)? on|restart(s|ing)?|wake(s|ing)?( up)?)\b)|\b(don't|dont|do not|without|no need|let'?s not)\b(?:(?!\b(?:if|whether|know|think|is|it's|are|was|were|see|remember|sure|why|when|what)\b)[^.,;:!?]){0,30}\bopen(ing)?( it| that| this| the page)?( up)? (yet|(right )?now)\b|\bif you (didn't|did not|don't|do not) (open|show|pull|bring)(?![^.;:!?]*\b(yet|already)\b)|\b(it|page) (doesn't|does not) (need|have) to (be )?(open|show)|\bnot (necessary|needed|required) (for you )?to (open|show)"#
+            + #"|\b(i|you) (didn't|didnt|did not) (really )?(want|ask|tell|say|need|have|mean for)( for)?( you| it| this| that| the page)?( to)? (to )?(open|show|pop|pull|bring)|\bi (don't|dont|do not|didn't) (really )?(need|want|have) to (see|watch|look at)\b|\bopen(ing)? [^.,;:!?]{0,20}\bmyself\b|\bi('ll| will) open\b"#
         if wish.range(of: no + more, options: .regularExpression) != nil { return true }
         return t != all || isOpenIt(t) ? false : nil
     }
@@ -216,7 +232,7 @@ package enum Words {
         if let (before, now) = instead(s), !before.isEmpty { return later(now).map { ["do it", "do that"].contains($0.lowercased()) ? before.prefix(1).uppercased() + before.dropFirst() : $0 } }
         let t = clean(s), done = #"(?:when|once|after) (?:you(?:'re| are|’re)|(?:that|this|it)(?:'s|’s| is)|you(?:'ve| have|’ve)) (?:done|finished|through|ready)(?: with (?:that|this|it|everything|the (?:other|rest)[^,.]*))?"#, put = #"(?:add|put|queue|line)(?: up)?"#
         // The list of this app, and not one of theirs, such as what they have to do or buy: "the list" alone is theirs.
-        let place = #"(?:to|on|in|at) (?:(?:the |my |your )?(?:very )?(?:(?:end|back|bottom) of (?:the |my |your )?)?(?:queue|line|waiting list|end)|(?:the (?:end|back|bottom) of )?(?:your (?:task )?list|the task list)|your tasks)"#, polite = #"(?:(?:ok|okay|hey|please|and|then|also|can you|could you|just),? )*"#, end = #"(?:,? (?:please|for me|thanks|thank you))*[.!?]*$"#
+        let place = #"(?:to|on|in|at) (?:(?:the |my |your )?(?:very )?(?:(?:end|back|bottom) of (?:the |my |your )?)?(?:queue|line|waiting list)|(?:the (?:end|back|bottom) of )?(?:your (?:task )?list|the task list)|(?:the (?:end|back|bottom) of )?your tasks)"#, polite = #"(?:(?:ok|okay|hey|please|and|then|also|can you|could you|just),? )*"#, end = #"(?:,? (?:please|for me|thanks|thank you))*[.!?]*$"#
         // "Tell Grace I'll call her later": that is part of what they want said.
         let isSaid = #"\b(i|we|you|he|she|it|they)( |['’])(ll|d|m|re|s|am|are|is|can|can['’]t|could|would|should|may|might|have|has|want|need)\b|\b(tell|say|reply|answer|write|send|message|email)\b.*\b(i|we|he|she|they)\b|\btell .*\bto \w|\b(until|till|not)$"#
         func rest(_ p: String, _ n: Int = 1) -> String? {
@@ -224,11 +240,12 @@ package enum Words {
             let g = m[n].trimmingCharacters(in: .init(charactersIn: " ,.;:-–—")), isTask = g.range(of: "^" + polite + verb, options: [.regularExpression, .caseInsensitive]) != nil
             return isTask ? g.prefix(1).uppercased() + g.dropFirst() : nil
         }
-        guard t.range(of: #"\b(remind|reminder|alarm|timer|snooze|sooner or later|watch later|read later|buy later|for later|later (today|tonight|this|that|in|on|at|than|version|episode|one|date|train|flight)|(see|talk to|call|text) you later|(talk|speak|chat|catch up|ttyl) later|\w+ (minutes?|hours?|days?|weeks?|months?|years?) later)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        guard t.range(of: #"\b(remind|reminder|alarm|timer|snooze|sooner or later|watch later|read later|buy later|for later|later (today|tonight|this|that|in|on|at|than|version|episode|one|date|train|flight)|(see|talk to|call|text) you later|(talk|speak|chat|catch up|ttyl) later|(message|text|dm|tell|e-?mail|send|reply to|answer|write|write to) (my )?(?!(?:the|a|an|it|this|that|them|down|up|my|me)\b)[\w'’]+(,? | (?!(?:the|an?|my|his|her|their|our|your|that|this|it|some)\b)[\w'’]+, )(let['’]?s|maybe|probably|ok|okay|sure|yes|no|not|sorry|thanks|call|meet|come|hey|hi)\b[^.;!?]* later|\w+ (minutes?|hours?|days?|weeks?|months?|years?) later)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
         if let g = rest(#"(?:later(?: on)?|after that|afterwards|"# + done + #"),? (.+?)"# + end) ?? rest(#"(.+?),? (?:do (?:it|that) )?"# + done + end), g.range(of: isSaid, options: [.regularExpression, .caseInsensitive]) == nil || t.range(of: "^" + polite + "(?:later|after|when|once)", options: [.regularExpression, .caseInsensitive]) != nil { return g }
         // "Check if it's going to rain later" and "find a place that's open later" are about later, and for now.
         if let g = rest(#"(.+?),? (?:later(?: on)?|after that|afterwards)"# + end), g.range(of: #"\b(if|whether|what|when|who|whose|whom|which|where|why|how|that's|going to|gonna|will|was|were|happen(s|ed|ing)?|leaving|starting|playing|showing|airing|arriving|coming|opening|closing|streaming)\b|\w \w*\bopen$|(is|are|'s|’s|be|stays?|still) open\b|"# + isSaid, options: [.regularExpression, .caseInsensitive]) == nil { return g }
         guard t.range(of: #"\b(songs?|music|tracks?|albums?|playlists?|spotify|podcasts?|episodes?|cart|wish ?list|shopping|grocer(y|ies))\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        // "The end" alone is more often that of what they are writing than that of our list.
         return rest(#"(.+?)[,.;:]? (?:and |but |then )*"# + put + " (?:it|this|that) " + place + end) ?? rest(put + " (?:(?:this|it|that) )?" + place + #"[:,.]? (?:to )?(.+?)"# + end) ?? rest(put + #" (?:a task )?(?:to )?(.+?) "# + place + end)
     }
     /// Only "go on", said about what isn't finished.

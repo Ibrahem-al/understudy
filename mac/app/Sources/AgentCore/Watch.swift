@@ -29,6 +29,8 @@ package final class Watch {
     package var touched: () -> Void = {}, ended: () -> Void = {}
     /// It was a click, a scroll or a key, and not only the pointer. Comes before `touched`.
     package var pressed: () -> Void = {}
+    /// Whether that was in a window of this app, or its shortcut. Then it isn't told as `pressed`.
+    package var isOurs: (_ e: CGEvent, _ isKey: Bool) -> Bool = { _, _ in false }
     private var judge = Judge(), tap: CFMachPort?, source: CFRunLoopSource?
     package init() {}
     package var isOn: Bool { tap != nil }
@@ -61,7 +63,7 @@ package final class Watch {
         case .keyDown: e.getIntegerValueField(.keyboardEventKeycode) == 53 ? .escape : .press
         default: .press
         }
-        if case .move = k {} else { pressed() }
+        if case .move = k {} else if !isOurs(e, t == .keyDown) { pressed() }
         switch judge.hear(k, at: ProcessInfo.processInfo.systemUptime) {
         case .nothing: break
         case .touched: touched()

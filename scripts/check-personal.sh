@@ -2,7 +2,7 @@
 # Looks for what must not get into the repo: keys, email addresses, home folders, and the name of whoever runs it.
 # scripts/check-personal.sh [--staged]   Ends with 1 when it found something.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+CDPATH= cd "$(dirname "$0")/.."
 if [[ "${1:-}" == --staged ]]; then files() { git diff --cached --name-only --diff-filter=ACMR -z; }; else files() { git ls-files -z --cached --others --exclude-standard; }; fi
 found=0
 look() { # what it is, pattern, [what is fine]
