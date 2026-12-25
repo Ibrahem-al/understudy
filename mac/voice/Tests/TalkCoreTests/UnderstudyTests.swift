@@ -61,15 +61,33 @@ import Testing
     /// In front of them "It's open." is an answer only to those who wanted to see something.
     @Test(arguments: [("Open the Wikipedia page about otters", true), ("Can you show me the weather?", false), ("Please go to youtube.com and play a song by Adele", true), ("Take me to my GitHub", true), ("Look up the train prices to Berlin", false), ("How tall is the Eiffel Tower?", false),
         ("Open the Wikipedia page about otters and tell me how long they live", false), ("Fill in the form on this page", false), ("Go to the library website and log in", false)]) func wantsToSee(_ goal: String, _ yes: Bool) { #expect(Understudy.wantsToSee(goal) == yes) }
-    /// What is on their screen, or was to stay in the background, isn't read out. What didn't work is.
+    /// Opened pages say the task's own answer (falling back to "It's open."); background tasks wait on the screen; failed questions speak without "That isn't done.".
     @Test func shownResults() {
         let open = Understudy.read(#"{"event":"done","task":13,"state":"done","goal":"g","answer":"A long page.","opened":true}"#), hidden = Understudy.read(#"{"event":"done","task":13,"state":"done","goal":"g","answer":"A long page.","background":true}"#)
         #expect(open == .news(.done(task: 13, state: "done", goal: "g", answer: "A long page.", shown: .opened))); #expect(hidden == .news(.done(task: 13, state: "done", goal: "g", answer: "A long page.", shown: .background)))
         let j = Understudy.Job(task: 13, goal: "g", name: "the inbox")
-        #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "A long page.", shown: .opened), j, clear: true) == "It's open."); #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "A long page.", shown: .opened), j, clear: false) == "About the inbox: It's open.")
+        #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "I opened a 40-minute documentary about otters.", shown: .opened), j, clear: true) == "I opened a 40-minute documentary about otters.")
+        #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "I opened a 40-minute documentary about otters.", shown: .opened), j, clear: false) == "About the inbox: I opened a 40-minute documentary about otters.")
+        #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "", shown: .opened), j, clear: true) == "It's open.")
+        #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "   ", shown: .opened), j, clear: false) == "About the inbox: It's open.")
         #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "A long page.", shown: .background), j, clear: true) == "That's done. It's waiting on the screen.")
         #expect(Understudy.spoken(.done(task: 13, state: "failed", goal: "g", answer: "The page is down.", shown: .background), j, clear: true) == "That isn't done. The page is down.")
         #expect(Understudy.spoken(.done(task: 13, state: "failed", goal: "g", answer: "It didn't work: safari has no open tab.", shown: nil), j, clear: true) == "That isn't done. Safari has no open tab.")
+        // A failed task whose answer ends in a question is read as the question itself.
+        let q = Understudy.News.done(task: 13, state: "failed", goal: "g", answer: "I found Sam A and Sam B. Which one do you mean?", shown: nil)
+        #expect(Understudy.spoken(q, j, clear: true) == "I found Sam A and Sam B. Which one do you mean?")
+        #expect(Understudy.spoken(q, j, clear: false) == "About the inbox: I found Sam A and Sam B. Which one do you mean?")
+        // `brief` follows opened pages and questions cleanly.
+        #expect(Understudy.brief(.done(task: 13, state: "done", goal: "g", answer: "I opened a 40-minute documentary about otters in Safari.", shown: .opened), j, clear: true) == "It's open.")
+        #expect(Understudy.brief(.done(task: 13, state: "failed", goal: "g", answer: "Which one do you mean?", shown: nil), j, clear: true) == "Which one do you mean?")
+        #expect(Understudy.brief(.done(task: 13, state: "failed", goal: "g", answer: "I found three different contacts named Sam in Messages: Sam A, Sam B and Sam C. Who is it for?", shown: nil), j, clear: true) == "There's a question on the screen.")
+        // Plain fixed texts of ours replace "the user" / "the user's" with "you" / "your", while model-written answers stay untouched.
+        #expect(Understudy.spoken(.done(task: 13, state: "failed", goal: "g", answer: "It didn't work: the user doesn't want that.", shown: nil), j, clear: true) == "That isn't done. You don't want that.")
+        #expect(Understudy.spoken(.done(task: 13, state: "failed", goal: "g", answer: "It didn't work: a list of the user's tabs can't be read yet.", shown: nil), j, clear: true) == "That isn't done. A list of your tabs can't be read yet.")
+        #expect(Understudy.spoken(.done(task: 13, state: "failed", goal: "g", answer: "It didn't work: the login has ended, and signing in is up to the user.", shown: nil), j, clear: true) == "That isn't done. The login has ended, and signing in is up to you.")
+        #expect(Understudy.spoken(.done(task: 13, state: "stopped", goal: "g", answer: "Stopped by the user.", shown: nil), j, clear: true) == "That was stopped. Stopped by you.")
+        #expect(Understudy.spoken(.done(task: 13, state: "done", goal: "g", answer: "The user's guide says it opens at nine.", shown: nil), j, clear: true) == "The user's guide says it opens at nine.")
+        #expect(Understudy.spoken(.done(task: 13, state: "failed", goal: "g", answer: "No page has the user's manual.", shown: nil), j, clear: true) == "That isn't done. No page has the user's manual.")
     }
 
     /// The user's own Understudy is only for the app itself, started the ordinary way.
@@ -285,5 +303,28 @@ import Testing
     @Test func goesOnWithOneMoreThing() {
         for s in ["And look up the weather.", "Also pause the music", "Oh, and close it", "Plus the train prices"] { #expect(Understudy.goesOn(s), "\(s)") }
         for s in ["Open the news", "Android news please", "Thanks", "No, and I mean it"] { #expect(!Understudy.goesOn(s), "\(s)") }
+    }
+
+    /// A question at the end of a result is always heard, however long the rest is, and nothing says before it that it isn't done.
+    @Test func aQuestionAtTheEndIsKept() {
+        let long = String(repeating: "The otter swam on and on. ", count: 60), ask = "Which one should I open?"
+        func done(_ state: String, _ answer: String, _ shown: Understudy.Shown? = nil) -> Understudy.News { .done(task: 3, state: state, goal: "x", answer: answer, shown: shown) }
+        for state in ["done", "failed"] { let s = Understudy.spoken(done(state, long + ask + "\nSource: https://example.com/a"), nil, clear: true)!; #expect(s.hasSuffix(ask) && s.count < 1_000 && !s.contains("isn't done"), "\(s.suffix(80))") }
+        #expect(Understudy.spoken(done("failed", "Two people are called Sam. Which one?"), nil, clear: true) == "Two people are called Sam. Which one?")
+        #expect(Understudy.spoken(done("failed", "Is it open? No, it's closed."), nil, clear: true) == "That isn't done. Is it open? No, it's closed.")
+        // Cut off twice.
+        for (state, shown) in [("done", nil), ("failed", nil), ("done", Understudy.Shown.opened)] { #expect(Understudy.brief(done(state, "There are quite a few people here who are called Sam. Which one?", shown), nil, clear: true) == "There's a question on the screen.") }
+    }
+
+    /// "Print it" must never print the page they had when they spoke, if they mean the one that comes.
+    @Test func theSecondThingWaitsForWhatTheFirstOneBringsUp() {
+        for (first, second) in [("Bring back the tab I just closed", "Print it"), ("Next tab", "Bookmark it."), ("Reopen the last closed tab", "Add it to my reading list"), ("Go to the previous tab", "Print the page"), ("Open YouTube", "Make it full screen"),
+                                ("Switch to the last tab", "and then close it"), ("Open the Louvre's website", "Bookmark the Louvre page"), ("Look up a banana bread recipe", "Print it")] {
+            #expect(Understudy.isAboutWhatComes(second, after: first), "\(first) / \(second)")
+        }
+        for (first, second) in [("Open YouTube", "Close this tab"), ("Bring back the tab I just closed", "Print this page"), ("Look up the train prices to Lyon", "Check the weather in Paris"), ("Open YouTube", "Look up the weather in Oslo"),
+                                ("Next tab", "Look up when the pool opens"), ("Open GitHub", "Find a hotel in Bergen for Saturday"), ("Print this page", "Open YouTube"), ("Look up the opening hours", "Look up how to print a poster")] {
+            #expect(!Understudy.isAboutWhatComes(second, after: first), "\(first) / \(second)")
+        }
     }
 }

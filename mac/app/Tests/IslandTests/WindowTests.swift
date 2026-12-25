@@ -83,7 +83,7 @@ import Testing
         #expect(pressed.isEmpty)
         try press(button("Allow", v), isHeld: false)
         #expect(pressed == [.away(true)], "the keyboard is fine here")
-        #expect([.apps(true), .agents(true), .microphone(true), .screen(5)].allSatisfy { Page.Act(title: "", tag: $0).gives } && [.apps(false), .screen(0), .away(false), .again(1)].allSatisfy { !Page.Act(title: "", tag: $0).gives })
+        #expect([.apps(true), .agents(true), .microphone(true), .screen(5), .listensFor(60)].allSatisfy { Page.Act(title: "", tag: $0).gives } && [.apps(false), .screen(0), .away(false), .again(1)].allSatisfy { !Page.Act(title: "", tag: $0).gives })
     }
     @Test func conversations() throws {
         let r = try #require(Conversations.row("Talk Back, Thursday\n\n10:02:13  Person 1: What is it: a dog?\n10:02:15  Understudy (Claude Haiku): A cat.\n10:02:16  (Task: find a dog)\n10:02:22  (End of the call)\n", "2026-01-23 10.02.11.txt"))

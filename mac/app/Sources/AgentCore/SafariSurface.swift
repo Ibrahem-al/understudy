@@ -180,7 +180,11 @@ package final class SafariSurface: Surface {
         let there = try await bridge.run("(()=>{try{return Object.keys(sessionStorage).filter(k=>k.startsWith('understudy-')).join(' ')}catch{return ''}})()", in: tab) ?? ""
         return some.contains { there.contains($0.mark) }
     }
-    private func take(_ t: SafariTab, _ a: String, _ rest: [String]) -> URL { (tab, address, others, seenAt) = (t, a, rest, Date()); return url }
+    private func take(_ t: SafariTab, _ a: String, _ rest: [String]) -> URL {
+        if a != address { waitedFor = nil }
+        (tab, address, others, seenAt) = (t, a, rest, Date())
+        return url
+    }
     private var url: URL { URL(string: address) ?? URL(string: "about:blank")! }
     private func isMarked(_ t: SafariTab) async throws -> Bool { try await bridge.run("(()=>{try{return sessionStorage.getItem(\(Self.quoted(mark)))||''}catch{return ''}})()", in: t) == "1" }
     /// Looks for our mark, and only among tabs where we left it.
@@ -321,6 +325,45 @@ package final class SafariSurface: Surface {
     }
     /// Where this page leads to on other sites. Only for the rules: a click on one of these tells nobody more than opening it does.
     func leads() async -> [String] { (try? await run("const s=new Set();for(const a of document.links){if(a.protocol=='https:'&&a.hostname!==location.hostname&&a.href.length<2000)s.add(a.href);if(s.size>=600)break}return[...s]")) as? [String] ?? [] }
+    /// Where a goto leads that is the same as opening a page: to another site, or away from a tab of theirs, which stays on its page.
+    func leaves(_ a: Action) -> URL? {
+        guard a.kind == "goto", let t = a.text, t.lowercased() != "back", let site, case .page(let u)? = Session.target(t), let h = u.host() else { return nil }
+        return isTheirs || Logins.site(h) != site ? u : nil
+    }
+    /// Whether this address is a search whose results `results` knows how to find.
+    static func isSearch(_ address: String) -> Bool {
+        guard let c = URLComponents(string: address) else { return false }
+        func asks(_ n: String) -> Bool { c.queryItems?.contains { $0.name == n && $0.value?.isEmpty == false } == true }
+        return c.host == "duckduckgo.com" && asks("q") || c.host == "www.youtube.com" && c.path == "/results" && asks("search_query")
+    }
+    /// Where the results lead that this page of a search shows, the best first: DuckDuckGo's own, and on YouTube the channels. An advert leads over DuckDuckGo
+    /// itself, and is left alone.
+    func results() async -> [URL] {
+        guard Self.isSearch(address) else { return [] }
+        let q = URLComponents(string: address)?.host == "duckduckgo.com" ? "a[data-testid=\"result-title-a\"]" : "ytd-channel-renderer a#main-link,ytd-channel-renderer a.channel-link,ytd-video-renderer ytd-channel-name a"
+        return (try? await run("const s=new Set();for(const a of document.querySelectorAll('\(q)')){if(a.href.length<2000&&!/(^|\\.)duckduckgo\\.com$/.test(a.hostname))s.add(a.href);if(s.size>=12)break}return[...s]") as? [String])?.compactMap { URL(string: $0) } ?? []
+    }
+    /// Whether there is anything to play in it. Some players are in a frame of another site, or have no element at all and only show a button.
+    func hasPlayer() async -> Bool { (try? await run("return !!document.querySelector('video,audio,iframe[allow*=autoplay],iframe[src*=\"/embed\"],[aria-label^=pause i],[title^=pause i]')")) as? Bool == true }
+    /// Whether a video or a song is to be heard in it. It often starts a moment after the page is there.
+    func isPlaying(within s: Double) async -> Bool {
+        let end = Date().addingTimeInterval(s)
+        repeat {
+            if (try? await run("return[...document.querySelectorAll('video,audio')].some(v=>!v.paused&&!v.ended&&v.currentTime>0&&!v.muted&&v.volume>0)")) as? Bool == true { return true }
+            try? await Task.sleep(for: .milliseconds(80))
+        } while Date() < end && !Task.isCancelled
+        return false
+    }
+    /// The search and document whose results were waited for already. Some have none of the usual kind, such as one for pictures.
+    private var waitedFor: (address: String, page: String)?
+    /// A search has its frame at once and its results a moment later. Without them nobody could go on.
+    func waitForResults() async throws {
+        guard Self.isSearch(address) else { waitedFor = nil; return }
+        if let w = waitedFor, w.address == address, w.page == current { return }
+        let end = Date().addingTimeInterval(2)
+        while Date() < end, await results().isEmpty { try await Task.sleep(for: .milliseconds(40)) }
+        waitedFor = (address, current)
+    }
     package var loads: Int { get async { _ = try? await run("return 0"); return shown } }
 
     package func settle() async throws {
@@ -380,7 +423,11 @@ package final class SafariSurface: Surface {
         guard let u = try await here() else { return Self.gone }
         guard isLetIn(u) else { return "another page has come up in the tab, which the user hasn't let you see yet, so nothing was done. Look first" }
         if a.kind == "goto" {
-            if a.text?.lowercased() == "back" { return try await run("if(history.length<2)return 1;A.leaving=Date.now();history.back()", acts: true) as? Int == 1 ? "there is no page before this one" : nil }
+            if a.text?.lowercased() == "back" {
+                guard try await run("if(history.length<2)return 1;A.leaving=Date.now();history.back()", acts: true) as? Int != 1 else { return "there is no page before this one" }
+                waitedFor = nil
+                return nil
+            }
             guard let t = a.text, let u = URL(string: t), u.scheme == "https", let h = u.host() else { return "goto needs a full https address, or back" }
             if let no = Rules.site(u, askedByUser: true, signedIn: true) { return no }
             guard Logins.site(h) == self.site else { return "use open for another site" }
@@ -422,6 +469,7 @@ package final class SafariSurface: Surface {
         if bare(was) != bare(u) { _ = try? await raw("(window.__agentLeft=1,addEventListener('pageshow',()=>{window.__agentLeft=0;if(window.__agent)__agent.leaving=0}),'')") }
         guard (try? await bridge.go(u, in: tab, from: address)) != nil else { return false }
         (site, isAllowed, messages, asked, last, address) = (nil, false, false, nil, nil, (try? await bridge.at(tab)?.address) ?? address)
+        waitedFor = nil
         return true
     }
     package func picture() async throws -> CGImage { throw Failure("there are no pictures of the user's own Safari yet; use the text") }

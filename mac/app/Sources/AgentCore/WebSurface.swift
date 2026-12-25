@@ -613,13 +613,24 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
         q.id = i
         return try await run("window.__agent?__agent.same(\(json(q))):false", in: frame) as? Bool == true ? r : nil
     }
+    private static let asks = "the page asks something and waits for the answer"
     package func picture() async throws -> CGImage {
         if arriving, dialog != nil { throw Failure("the page asks something, and the next page hasn't come yet") }
         if let closed { throw Failure(closed) }
         let c = WKSnapshotConfiguration()
         c.snapshotWidth = 1200
-        let i = try await web.takeSnapshot(configuration: c)
+        // While a page asks something WebKit draws nothing, and its answer never comes. The question can also come up in the middle of this.
+        if dialog != nil { throw Failure(Self.asks) }
+        calls += 1
+        let n = calls, i: NSImage? = try await withCheckedThrowingContinuation { r in
+            waiting[n] = { r.resume(returning: nil) }
+            web.takeSnapshot(with: c) { [weak self] i, e in
+                guard self?.waiting.removeValue(forKey: n) != nil else { return }
+                if let e { r.resume(throwing: e) } else { r.resume(returning: i) }
+            }
+        }
         if let closed { throw Failure(closed) }
+        guard let i else { throw Failure(dialog != nil ? Self.asks : "the page has crashed or was just being replaced") }
         let b = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: b)

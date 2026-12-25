@@ -98,7 +98,7 @@ enum Simulation {
                     // A real room is never fully silent.
                     var f = Array(a[i..<min(i + 320, a.count)]); f += [Float](repeating: 0, count: 320 - f.count); for j in 0..<320 { f[j] += Float.random(in: -0.0008...0.0008) }
                     // With the microphone off, they press the key half a second before they go on.
-                    if log.resting.withLock({ $0 }), a[i..<min(i + 8_000, a.count)].contains(where: { abs($0) > 0.03 }) { log.resting.withLock { $0 = false }; await talk.wake() }
+                    if !CommandLine.arguments.contains(where: { $0.hasPrefix("elsewhere") }), log.resting.withLock({ $0 }), a[i..<min(i + 8_000, a.count)].contains(where: { abs($0) > 0.03 }) { log.resting.withLock { $0 = false }; await talk.wake() }
                     user += f; if log.resting.withLock({ $0 }) { await talk.idle(0.02) } else { await talk.hear(f) }; tape.advance(480); fed += 320
                     let early = time - Date().timeIntervalSince(began); if early > 0 { try await Task.sleep(for: .seconds(early)) }
                 }
@@ -195,12 +195,14 @@ enum Simulation {
                     print(n, "answers", said.count, "people", who.people.count, String(format: "noisy %.0f%%, sorting out who said what: %.2f s at most", Double(noisy) * 32000 / Double(a.count), slow.max() ?? 0)); await ears.stop()
                 }
             case "call", "group":        // call: saved calls, by name. group: a conversation of several people as a real call, at normal speed, with its transcript
-                for n in args.dropFirst(3).filter({ g == "call" && !["offline", "end", "everything", "tasks", "late"].contains($0) || $0.hasPrefix("room") || $0.hasPrefix("loud") || $0.hasPrefix("chaos") || $0.hasPrefix("spoken") || $0.hasPrefix("file") || $0.hasPrefix("task") && $0 != "tasks" }) {
+                for n in args.dropFirst(3).filter({ g == "call" && !["offline", "end", "everything", "tasks", "late"].contains($0) && !$0.hasPrefix("elsewhere") || $0.hasPrefix("room") || $0.hasPrefix("loud") || $0.hasPrefix("chaos") || $0.hasPrefix("spoken") || $0.hasPrefix("file") || $0.hasPrefix("task") && $0 != "tasks" }) {
                     let t = CallTranscript(folder: out, wanted: { true }, trouble: { print($0) }), e = Ears(); try await e.start()
                     let tr = Trial(e, brain, phonon, t, answersAll: args.contains("everything")), tape = CallSound(beside: t.file, wanted: { true }, trouble: { print($0) }), a = try wav((g == "call" ? "" : "talks/") + n); await tr.talk.start()
                     // "tasks": spoken tasks go to a private copy of Understudy. Without `UNDERSTUDY_HOME` there is no socket for a test.
                     if args.contains("late") { await brain.takes(8) }        // every answer from Haiku comes eight seconds late
                     let line = args.contains("tasks") ? await link(tr.talk) : nil
+                    // "elsewhere20": 20 s after the start they begin to dictate in another app.
+                    if let s = args.first(where: { $0.hasPrefix("elsewhere") }).flatMap({ Double($0.dropFirst(9)) }) { Task { [talk = tr.talk] in try? await Task.sleep(for: .seconds(s)); await talk.talkingElsewhere() } }
                     tape.add(a); tape.end(); try await tr.feed(a); if !args.contains("end") { try await tr.quiet(8) }; let end = Date(); await tr.talk.stop(); await line?.close(); let took = Date().timeIntervalSince(end)
                     try save("group_\(n)", tr, ["quiet_at": tr.times { if case .notMeant = $0 { true } else { false } }, "spoke_at": tr.times { if case .answered = $0 { true } else { false } }, "ending_took_s": round(took), "goodbye_at": round(tr.over), "file": t.file.path, "waits": tr.log.texts { if case .answered(let s) = $0 { String(format: "%.2f", s) } else { nil } }]); t.end(); await e.stop()
                 }

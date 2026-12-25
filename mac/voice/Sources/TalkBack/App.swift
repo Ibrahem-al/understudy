@@ -14,6 +14,11 @@ enum Settings {
     /// Spoken tasks go to Understudy, always when this is its voice. Only the app itself reads this; see `UnderstudyLink`.
     static var spokenTasks: Bool { get { App.isInside || UserDefaults.standard.bool(forKey: "spokenTasks") } set { UserDefaults.standard.set(newValue, forKey: "spokenTasks") } }
     static var saveTranscripts: Bool { get { UserDefaults.standard.object(forKey: "saveTranscripts") as? Bool ?? true } set { UserDefaults.standard.set(newValue, forKey: "saveTranscripts") } }
+    /// Seconds to keep listening after a task or result before ending (15, 30, 60 or 120). Read when needed.
+    static var listensFor: Double {
+        get { let n = UserDefaults.standard.integer(forKey: "listensFor"); return KeepListening.choices.contains(n) ? Double(n) : KeepListening.defaultSeconds }
+        set { UserDefaults.standard.set(Int(newValue), forKey: "listensFor") }
+    }
     /// Never inside Understudy, where nothing can switch it on or off.
     static var saveSound: Bool { get { !App.isInside && UserDefaults.standard.bool(forKey: "saveSound") } set { UserDefaults.standard.set(newValue, forKey: "saveSound") } }
 }

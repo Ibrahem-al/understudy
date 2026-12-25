@@ -136,6 +136,12 @@ package final class VoiceLine {
     package var show: (Int) -> Void = { _ in }
     /// What the voice's own requests have cost, in dollars, for the limits that the user has set.
     package var spent: (Double) -> Void = { _ in }
+    /// The user has probably said this, and it isn't certain yet that they have finished. Empty when it was nothing.
+    package var maybe: (String) -> Void = { _ in }
+    /// They have finished a sentence, and it was a task, whenever that one will begin.
+    package var taskCame: () -> Void = {}
+    /// The page that a task begins with, for those that came with one.
+    package private(set) var starts: [Int: Start] = [:]
     /// What works here, for `hello`: "front", "tabs", "media".
     package var can: [String] = []
     /// Opens the page where the user can switch on what a task waits for. Not a yes to anything.
@@ -416,18 +422,26 @@ package final class VoiceLine {
             return r
         case "call": try heard(d, l); return ["ok": true]
         case "warm": warm(); return ["ok": true]
+        case "maybe":
+            // No task: it isn't in the list, nobody sees it, and it opens nothing.
+            let g = (d["goal"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            maybe(g.count <= 2000 ? g : "")
+            return ["ok": true]
         case "spent":
             // One request costs a small part of a cent. What is far from that is a mistake, and mustn't use up a whole day's limit.
             guard let n = (d["dollars"] as? NSNumber)?.doubleValue, n >= 0, n <= 1 else { throw Failure("dollars must be a number from 0 to 1") }
             if n > 0 { spent(n) }
             return ["ok": true]
         case "task":
+            taskCame()
             // At once, unless their own words put it off: `after` a task, or `later`. `with`: said in the same breath as that one.
             let g = try words("goal"), after = (d["after"] as? NSNumber)?.intValue, with = (d["with"] as? NSNumber)?.intValue
             guard mine.filter({ !$0.state.over }).count < Self.most else { throw Failure("\(Self.most) tasks are in line already") }
             guard d["after"] == nil || mine.contains(where: { $0.id == after }) else { throw Failure("there is no such task to wait for") }
             let j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: with.flatMap { w in mine.contains { $0.id == w } ? w : nil }, later: d["later"] as? Bool ?? false, background: d["background"] as? Bool)
             tasks.append(j.id)
+            starts = starts.filter { s in desk.job(s.key)?.state.over == false }
+            starts[j.id] = Start(search: d["search"] as? String, page: d["start_url"] as? String)
             told[j.id] = (j.started != nil, "", Date())
             return describe(j).filter { ["task", "state", "line", "why", "background", "later"].contains($0.key) }
         case "status":

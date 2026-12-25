@@ -86,5 +86,10 @@ private func who(_ judged: Int, _ s: [S]) -> WhoTalks { var w = WhoTalks(); w.up
         #expect(w.onlyOthers(than: 0, since: 4_000)); #expect(!w.onlyOthers(than: 0, since: 2_000)); #expect(!w.onlyOthers(than: 1, since: 4_000))
         w.update(judged: 9_000, lastMinute: [.init(1_000, 3_000, 0), .init(5_000, 7_700, 1), .init(6_000, 6_500, 0)])
         #expect(!w.onlyOthers(than: 0, since: 4_000))          // whoever gave the task goes on
+        // Several people talking with it: another voice (e.g. a video) counts as others, while either partner counts as talking with it.
+        var room = WhoTalks(); room.update(judged: 10_000, lastMinute: [.init(1_000, 2_000, 0), .init(3_000, 4_000, 1), .init(5_000, 8_000, 2)])
+        #expect(room.onlyOthers(than: [0, 1], since: 4_500))
+        #expect(!room.onlyOthers(than: [0, 1], since: 2_500))
+        #expect(!room.onlyOthers(than: Set<Int>(), since: 4_500))
     }
 }

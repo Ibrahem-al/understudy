@@ -2,7 +2,8 @@ import AgentCore
 import Foundation
 
 /// Where the time of one task goes, step by step: the real model and real public pages in a stand-in for the user's Safari. Nothing shows.
-/// `speedtest --speed "open wikipedia" [--warm 1] [--marks 1]`. The last line is for a script that compares two versions.
+/// `speedtest --speed "open wikipedia" [--warm 1] [--marks 1] [--maybe 0.9] [--search "words"]`. `maybe`: the voice has said so many seconds before what probably comes.
+/// `search`: the task has brought its own search. The last line is for a script that compares two versions.
 @MainActor enum Speed {
     /// Safari takes a moment for each Apple event. These are assumed, because the user's own Safari is not for tests. They are the same for both versions.
     static let slow: [String: Int] = ["open": 60, "show": 40, "run": 12, "at": 6, "tabs": 8, "go": 8, "close": 8]
@@ -18,9 +19,14 @@ import Foundation
             return w
         }, ask: { q, _ in did.append("asked " + q); return false }, login: { s, _, _ in did.append("login \(s)"); return true })
         if options["warm"] != nil { claude.warm(); try await Task.sleep(for: .seconds(1.5)) }
+        let ahead = Ahead(), frame = Agent.frame(apps: false)
+        if let t = options["maybe"].flatMap(Double.init) {
+            ahead.begin(goal, earlier: []) { try await claude.send(.haiku, system: frame.system, tools: frame.tools, messages: [["role": "user", "content": $0]]) }
+            try await Task.sleep(for: .seconds(t))
+        }
         safari.calls = 0
         Timeline.start()
-        let o = await Agent(claude: claude, session: s, shows: true, ear: .init(doing: { w in Timeline.mark("shown: \(w)") })).run(goal, limit: 120), page = o.show?.absoluteString ?? s.seenLink ?? "-"
+        let o = await Agent(claude: claude, session: s, shows: true, ear: .init(doing: { w in Timeline.mark("shown: \(w)") }), begun: ahead.take(goal, earlier: []), begins: Start(search: options["search"], page: nil)).run(goal, limit: 120), page = o.show?.absoluteString ?? s.seenLink ?? "-"
         let marks = Timeline.stop()
         await s.close()
         if options["marks"] != nil { var last = 0.0; for m in marks { print(String(format: "%7.2f %+6.2f  ", m.at, m.at - last) + m.what); last = m.at }; for l in s.log { print("        " + l.prefix(180)) } }

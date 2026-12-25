@@ -34,6 +34,27 @@ private final class Caller: @unchecked Sendable {
 @MainActor @Suite(.serialized) struct VoiceTests {
     private func path() -> String { "/tmp/us-v\(UInt32.random(in: 0...(.max))).sock" }
 
+    /// What the user has only probably said is no task, and nobody sees it.
+    @Test func whatIsOnlyExpectedIsNoTask() async throws {
+        let p = path(), desk = Desk(file: nil) { _, _ in .init(state: .done, answer: "Done.") }, line = VoiceLine(desk: desk, path: p) { _ in nil }
+        var expected: [String] = [], came = 0
+        line.maybe = { expected.append($0) }
+        line.taskCame = { came += 1 }
+        line.can = ["maybe", "start"]
+        try line.open()
+        let c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5])
+        #expect(await (c.hear()["can"] as? [String])?.contains("maybe") == true)
+        for g in ["Look up the train prices to Lyon. ", "", String(repeating: "a", count: 2001)] { c.say(["id": 2, "do": "maybe", "goal": g]); #expect(await c.hear()["ok"] as? Bool == true) }
+        #expect(expected == ["Look up the train prices to Lyon.", "", ""] && desk.jobs.isEmpty && came == 0)
+        c.say(["id": 3, "do": "task", "goal": "Look up the train prices to Lyon.", "search": "train prices Lyon"])
+        let id = try #require(await c.hear()["task"] as? Int)
+        #expect(line.starts[id] == Start(search: "train prices Lyon", page: nil) && desk.jobs.count == 1 && came == 1)
+        // One for later hasn't begun, and their sentence is over all the same.
+        c.say(["id": 4, "do": "task", "goal": "Look up the ferry times.", "later": true])
+        #expect(await c.hear()["task"] as? Int != nil && came == 2)
+        line.close()
+    }
     @Test func aSpokenTaskIsTheUsersAndOnlyTheScreenSaysYes() async throws {
         let p = path(), desk = Desk(file: nil) { j, ask in
             #expect(j.byUser)

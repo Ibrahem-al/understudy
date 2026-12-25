@@ -2,6 +2,7 @@
 import AppKit
 import PDFKit
 import Testing
+import WebKit
 
 @MainActor @Suite(.serialized) struct WebTests {
     private let pages = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("testpages")
@@ -502,6 +503,49 @@ import Testing
             return
         }
         Issue.record("the step was never judged in time")
+    }
+    /// WebKit draws nothing while a page asks something, and a picture of it was waited for without end.
+    @Test(.timeLimit(.minutes(1))) func lookingAtAPageThatAsks() async throws {
+        let w = try await page("<button onclick=\"if(confirm('Delete it?'))document.body.append('it is gone')\">Delete</button><button onclick=\"setTimeout(()=>confirm('Really?'),0)\">Later</button>"), s = Session(askedByUser: false, opener: { _ in throw Failure("nothing opens here") }, ask: { _, _ in false }, login: { _, _, _ in false })
+        s.add(w)
+        #expect(try await s.look().picture != nil)
+        _ = try await click(w, "Delete")
+        let r = try await s.look()
+        #expect(r.failed && r.picture == nil && r.text.contains("Delete it?"), "\(r.text)")
+        #expect(try await w.act(Action(["do": "key", "text": "escape"])) == nil)
+        try await w.settle()
+        #expect(try await s.look().picture != nil)
+        #expect(try await !text(w).contains("it is gone"))
+        // It comes up while the picture is being made, or just before.
+        for _ in 0..<5 {
+            async let i = try? w.picture()
+            _ = try await w.act(Action(["do": "click", "id": try await id(w, "Later")]))
+            _ = await i
+            for _ in 0..<100 where try await !text(w).contains("Really?") { try await Task.sleep(for: .milliseconds(10)) }
+            await #expect(throws: Failure.self) { try await w.picture() }
+            _ = try await w.act(Action(["do": "key", "text": "escape"]))
+        }
+        await s.close()
+    }
+    /// The question comes up between the reading and the picture. Whoever looks is told what is asked, and can answer it with the very next step.
+    @Test(.timeLimit(.minutes(1))) func aQuestionInTheMiddleOfALook() async throws {
+        for ms in 0..<24 {
+            let w = try await page("<button onclick=\"\">Plain</button><p id=o></p><script>function later(ms){setTimeout(()=>{o.textContent='answer '+confirm('Delete everything?')},ms)}</script>"), s = Session(askedByUser: false, opener: { _ in throw Failure("nothing opens here") }, ask: { _, _ in false }, login: { _, _, _ in false })
+            s.add(w)
+            _ = try await s.look()
+            _ = await w.state("later(\(ms / 2))")
+            let r = try await s.look()
+            #expect(r.picture != nil || r.text.contains("Delete everything?"), "\(ms): \(r.text)")
+            await s.close()
+        }
+    }
+    /// When its process ends in the middle of a picture, nothing is asked.
+    @Test(.timeLimit(.minutes(1))) func aCrashIsNoQuestion() async throws {
+        let w = try await page("<p>Here</p>"), t = Task { () -> String in do { _ = try await w.picture(); return "a picture" } catch { return "\(error)" } }
+        for _ in 0..<3 { await Task.yield() }
+        w.webViewWebContentProcessDidTerminate(WKWebView())
+        #expect(await t.value.contains("crashed"))
+        await w.close()
     }
     /// What takes no keyboard leaves it where it was.
     @Test func nothingIsTypedIntoAPassword() async throws {

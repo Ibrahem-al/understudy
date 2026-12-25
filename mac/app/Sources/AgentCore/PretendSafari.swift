@@ -5,6 +5,8 @@ import WebKit
 @MainActor
 package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate {
     package struct Tab { package let web: WKWebView; package var address: String, window: Int, isPrivate = false }
+    /// How it writes an address: the real one gives some the way they were typed.
+    package var written: (String) -> String = { $0 }
     package var pages: [Tab] = [], log: [String] = [], shown: [Int: Int] = [:], front = 7, missing: Switch?
     package var isInFront = true
     /// The text of a made-up page. Without one, the real page is loaded.
@@ -30,20 +32,20 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
         w.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15"
         w.navigationDelegate = self
         let own = pages.indices.filter { pages[$0].window == window }, index = min(i ?? own.count, own.count)
-        pages.insert(.init(web: w, address: u.absoluteString, window: window, isPrivate: isPrivate), at: index < own.count ? own[index] : (own.last.map { $0 + 1 } ?? pages.count))
+        pages.insert(.init(web: w, address: written(u.absoluteString), window: window, isPrivate: isPrivate), at: index < own.count ? own[index] : (own.last.map { $0 + 1 } ?? pages.count))
         load(u, in: w)
         return .init(window: window, index: index + 1)
     }
     private func load(_ u: URL, in w: WKWebView) {
-        if let i = pages.firstIndex(where: { $0.web === w }) { pages[i].address = u.absoluteString }
+        if let i = pages.firstIndex(where: { $0.web === w }) { pages[i].address = written(u.absoluteString) }
         if let page { w.loadHTMLString(page(u) ?? "<h1>Private things of \(u.host() ?? "")</h1>", baseURL: u) } else { w.load(URLRequest(url: u)) }
     }
     package func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard page != nil, a.navigationType != .other || a.request.url?.absoluteString != pages.first(where: { $0.web === w })?.address, let u = a.request.url, u.scheme == "https" else { return decisionHandler(.allow) }
+        guard page != nil, a.navigationType != .other || a.request.url.map({ written($0.absoluteString) }) != pages.first(where: { $0.web === w })?.address, let u = a.request.url, u.scheme == "https" else { return decisionHandler(.allow) }
         decisionHandler(.cancel)
         load(u, in: w)
     }
-    package func webView(_ w: WKWebView, didCommit _: WKNavigation!) { if page == nil, let i = pages.firstIndex(where: { $0.web === w }), let u = w.url { pages[i].address = u.absoluteString } }
+    package func webView(_ w: WKWebView, didCommit _: WKNavigation!) { if page == nil, let i = pages.firstIndex(where: { $0.web === w }), let u = w.url { pages[i].address = written(u.absoluteString) } }
 
     private func place(_ t: SafariTab) -> Int? { let own = pages.indices.filter { pages[$0].window == t.window }; return own.indices.contains(t.index - 1) ? own[t.index - 1] : nil }
     private func ready(_ s: String) throws { log.append(s); if let missing, !(missing == .javascript && s != "run") { throw Missing(missing) } }
@@ -70,7 +72,7 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
     package func at(_ t: SafariTab) async throws -> (address: String, others: [String])? {
         try ready("at")
         guard let i = place(t) else { return nil }
-        if page == nil, let u = pages[i].web.url { pages[i].address = u.absoluteString }
+        if page == nil, let u = pages[i].web.url { pages[i].address = written(u.absoluteString) }
         return (pages[i].address, pages.indices.filter { pages[$0].window == t.window && $0 != i }.map { pages[$0].address })
     }
     package func go(_ url: URL, in t: SafariTab, from: String) async throws {
@@ -78,6 +80,8 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
         guard let i = place(t), pages[i].address == from else { throw Failure("the tab has changed") }
         load(url, in: pages[i].web)
     }
+    /// For tests: what the user does right after a tab has come to the front.
+    package var afterShow: (() -> Void)?
     package func show(_ t: SafariTab, from: String) async throws {
         try ready("show \(t.window) \(t.index)")
         guard let i = place(t), pages[i].address == from else { throw Failure("the tab has changed") }
@@ -85,6 +89,7 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
         minimised.remove(t.window)
         if misses > 0 { misses -= 1; if let old = pages.first(where: { $0.window != t.window }) { (front, isInFront) = (old.window, true) }; return }
         (front, isInFront) = (t.window, true)
+        if let f = afterShow { afterShow = nil; f() }
     }
     package func run(_ script: String, in t: SafariTab) async throws -> String? {
         try ready("run")

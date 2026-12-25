@@ -107,6 +107,7 @@ nonisolated(unsafe) var sources: [DispatchSourceSignal] = []
     if let j = options["joint"] { return try await Joint.run(j, try practiceApp()) }
     if let w = options["wishes"] { return try await Wishes.run(w) }
     if let g = options["speed"] { return try await Speed.run(g) }
+    if let g = options["chats"] { return try await Chats.run(g) }
     if let w = options["front"] { return try await InFront.run(w) }
     if let u = options["page"] { return try await InFront.show(u, js: options["js"]) }
     if let j = options["inapps"] { return try await InApps.run(j, try practiceApp()) }

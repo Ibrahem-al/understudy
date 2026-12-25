@@ -55,7 +55,7 @@ import Testing
     }
     @Test func outOfSightInOtherWords() {
         for s in ["I'd prefer you didn't open it", "I'd prefer if you didn't open it", "I'd rather it doesn't open", "I didn't tell you to open it", "I didn't want it to pop up", "it doesn't need to be opened", "find a flight, just don't open until I say so", "Can you get this done in the background", "I want this done in the background", "do all tasks in the background", "this should be done in the background", "I want you working in the background", "Play some music and can you find me a flight in the background", "play some music and add milk to my list in the background", "play some music while you look up flights in the background", "Is the library open today i'd rather you didn't open it", "is the library open today make sure it doesn't open", "Make sure it doesn't open on my screen", "I don't want it to open yet", "no need to open right now", "make sure it doesn't open when I'm working", "check if the library is open today and never open the page", "is the store open right now but let's not open the page", "check what the price is and just open it myself", "is the library open today and can you not open the page"] { #expect(Words.background(s) == true, "\(s)") }
-        for s in ["Make sure Spotify doesn't open at startup", "make sure it doesn't open on login", "make sure Spotify doesn't open when I start my Mac", "I don't know if it's open right now", "find out why it never opens now", "close the tabs in the background", "if you didn't open the mail yet, open it", "what is being done in the background", "is that running in the background", "play some music and dim the lights", "what does it get done in the background", "I'd prefer the blue one", "Why shouldn't I open spam mails", "Find out why you shouldn't open spam", "Is it hard to open a restaurant myself", "Is a passport not needed to open an account", "make sure Slack doesn't open when my MacBook starts up", "make sure Slack doesn't open when my laptop starts up"] { #expect(Words.background(s) != true, "\(s)") }
+        for s in ["What is on this page and whether or not it's open source", "Make sure Spotify doesn't open at startup", "make sure it doesn't open on login", "make sure Spotify doesn't open when I start my Mac", "I don't know if it's open right now", "find out why it never opens now", "close the tabs in the background", "if you didn't open the mail yet, open it", "what is being done in the background", "is that running in the background", "play some music and dim the lights", "what does it get done in the background", "I'd prefer the blue one", "Why shouldn't I open spam mails", "Find out why you shouldn't open spam", "Is it hard to open a restaurant myself", "Is a passport not needed to open an account", "make sure Slack doesn't open when my MacBook starts up", "make sure Slack doesn't open when my laptop starts up"] { #expect(Words.background(s) != true, "\(s)") }
     }
     /// A request that is taken back halfway.
     static let telorix = "find me a table at telorix in the background and show it once it's booked, actually nvm just open up the page where telorix takes bookings"
@@ -399,7 +399,7 @@ import Testing
             got.append(j)
             if j.goal == "slow" { await withTaskCancellationHandler { await withCheckedContinuation { w.go[j.id] = $0 } } onCancel: { Task { @MainActor in w.end(j.id) } } }
             await Task.yield()
-            return .init(state: isCut ? .failed : .done, answer: "x", page: "https://a.example/\(j.id)", isCut: isCut, log: ["step of \(j.id)"])
+            return .init(state: isCut ? .failed : .done, answer: "x", page: "https://a.example/\(j.id)", isCut: isCut, log: ["step of \(j.id)"], read: ["\(j.id).example"])
         }
         let a = d.add("find a flight to Rome in the background", from: "You, by voice", byUser: true, spoken: true).id
         #expect(d.tell(a, "no, to Oslo") && d.tell(a, "open it"))
@@ -411,6 +411,7 @@ import Testing
         isCut = false
         let c = try #require(d.further(b.id))
         #expect(d.before(c.id).map(\.log) == [["step of \(a)"], ["step of \(b.id)"]])
+        #expect(d.before(c.id).map(\.read) == [["\(a).example"], ["\(b.id).example"]])
         await eventually("done") { d.job(c.id)?.state == .done }
         #expect(d.job(c.id)?.cut == nil && d.lastCut == nil && d.further(c.id) == nil)
         let e = try #require(d.again(c.id))
@@ -582,8 +583,10 @@ import Testing
         await eventually("asked") { d.question?.kind == .approve }
         await #expect(throws: Failure.self) { try await c.run("act", ["actions": [["do": "click", "id": 1]], "session": "s"], "Codex") }
         d.answer(d.question!.id, true)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(try await c.run("act", ["actions": [["do": "click", "id": 1]], "session": "s"], "Codex")["failed"] == nil && page.pressed == [1], "the yes was for this step")
+        // The answer takes a moment to get there, and longer beside other tests.
+        var r: [String: Any]?
+        for _ in 0..<100 where r == nil { r = try? await c.run("act", ["actions": [["do": "click", "id": 1]], "session": "s"], "Codex"); if r == nil { try await Task.sleep(for: .milliseconds(20)) } }
+        #expect(r != nil && r?["failed"] == nil && page.pressed == [1], "the yes was for this step")
         c.stopAll()
     }
     @Test func agentsLeaveRoomForTheUser() async {
