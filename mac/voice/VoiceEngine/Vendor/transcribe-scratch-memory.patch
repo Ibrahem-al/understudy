@@ -1,0 +1,149 @@
+--- a/src/arch/parakeet/decoder.cpp
++++ b/src/arch/parakeet/decoder.cpp
+@@ -62,7 +62,7 @@
+ // Q*/IQ*). ggml_backend_tensor_get is universal (memcpy on host buffers,
+ // readback on discrete GPUs); we stage the raw bytes then materialize
+ // fp32 in `out`. Returns false on missing-trait / size errors.
+-bool read_tensor_to_f32(const ggml_tensor * t, std::vector<float> & out) {
++template <class Vec> bool read_tensor_to_f32(const ggml_tensor * t, Vec & out) {
+     if (t == nullptr) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "parakeet decoder: read_tensor_to_f32: null tensor");
+         return false;
+@@ -104,7 +104,7 @@
+         return false;
+     }
+ 
+-    std::vector<uint8_t> raw(nbytes);
++    std::vector<uint8_t, ScratchAllocator<uint8_t>> raw(nbytes);
+     ggml_backend_tensor_get(t, raw.data(), 0, nbytes);
+     tt->to_float(raw.data(), out.data(), nelem);
+     return true;
+@@ -173,7 +173,7 @@
+ 
+     // out_w: dequantize the model tensor to fp32 once.
+     {
+-        std::vector<float> tmp;
++        ScratchF32 tmp;
+         if (!read_tensor_to_f32(src_out_w, tmp)) {
+             return fail();
+         }
+@@ -187,9 +187,9 @@
+     ggml_backend_tensor_set(j.gw_b, j.out_b.data(), 0, j.out_b.size() * sizeof(float));
+ 
+     // Host mirrors are now resident in ggml — release them (load-time scratch).
+-    std::vector<float>().swap(j.enc_w);
++    ScratchF32().swap(j.enc_w);
+     std::vector<float>().swap(j.enc_b);
+-    std::vector<float>().swap(j.pred_w);
++    ScratchF32().swap(j.pred_w);
+     std::vector<float>().swap(j.pred_b);
+     std::vector<float>().swap(j.out_b);
+ 
+@@ -266,8 +266,8 @@
+         ggml_backend_tensor_set(lh.g_Wh, lh.Wh.data(), 0, lh.Wh.size() * sizeof(float));
+         ggml_backend_tensor_set(lh.g_b, lh.b.data(), 0, lh.b.size() * sizeof(float));
+         // Host mirrors now resident in ggml — release them.
+-        std::vector<float>().swap(lh.Wx);
+-        std::vector<float>().swap(lh.Wh);
++        ScratchF32().swap(lh.Wx);
++        ScratchF32().swap(lh.Wh);
+         std::vector<float>().swap(lh.b);
+     }
+ 
+--- a/src/arch/parakeet/decoder.h
++++ b/src/arch/parakeet/decoder.h
+@@ -32,6 +32,8 @@
+ #include "transcribe-phrase-boost.h"
+ #include "transcribe.h"
+ 
++#include "scratch.h"
++
+ #include <cstdint>
+ #include <string>
+ #include <vector>
+@@ -61,8 +63,8 @@
+ struct HostLstmLayer {
+     // Host fp32 mirrors — LOAD-TIME SCRATCH ONLY: filled at load,
+     // uploaded into the resident ggml tensors below, then freed.
+-    std::vector<float> Wx;  // [4*pred_hidden, pred_hidden] (freed after load)
+-    std::vector<float> Wh;  // [4*pred_hidden, pred_hidden] (freed after load)
++    ScratchF32         Wx;  // [4*pred_hidden, pred_hidden] (freed after load)
++    ScratchF32         Wh;  // [4*pred_hidden, pred_hidden] (freed after load)
+     std::vector<float> b;   // [4*pred_hidden]              (freed after load)
+ 
+     // Resident fp32 ggml mirrors consumed by the predictor graph.
+@@ -108,9 +110,9 @@
+     // Host fp32 weight mirrors — LOAD-TIME SCRATCH ONLY: filled at load,
+     // uploaded into the resident ggml tensors below, then freed. (out_w is
+     // not mirrored — gw_w is built straight from the model tensor.)
+-    std::vector<float> enc_w;   // [joint_h, d_enc]       (freed after load)
++    ScratchF32         enc_w;   // [joint_h, d_enc]       (freed after load)
+     std::vector<float> enc_b;   // [joint_h]              (freed after load)
+-    std::vector<float> pred_w;  // [joint_h, pred_hidden] (freed after load)
++    ScratchF32         pred_w;  // [joint_h, pred_hidden] (freed after load)
+     std::vector<float> pred_b;  // [joint_h]              (freed after load)
+     std::vector<float> out_b;   // [joint_n]              (freed after load)
+ 
+--- a/src/arch/parakeet/parakeet.h
++++ b/src/arch/parakeet/parakeet.h
+@@ -7,6 +7,7 @@
+ 
+ #pragma once
+ 
++#include "scratch.h"
+ #include "../sortformer/sortformer.h"  // embedded diarizer (multitalker bundle)
+ #include "decoder.h"
+ #include "transcribe-backend.h"
+@@ -356,7 +357,7 @@
+     // stream_finalize drains the buffer through the inference helper;
+     // stream_reset clears (keeping capacity). NOT touched by
+     // clear_result (the family owns its per-utterance audio scratch).
+-    std::vector<float>    stream_pcm_buffer;
++    ScratchF32            stream_pcm_buffer;
+     transcribe_run_params stream_run_params{};
+     // Convert from cumulative samples so odd feed sizes do not lose fractions.
+     int64_t               stream_audio_input_samples = 0;
+--- a/src/arch/parakeet/scratch.h
++++ b/src/arch/parakeet/scratch.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include <sys/mman.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <new>
++#include <vector>
++
++namespace transcribe::parakeet {
++
++// Storage for big short-lived or growing buffers, mapped straight from the
++// kernel. Freed malloc blocks of this size stay in the allocator's cache and
++// keep counting against the process (~30 MB after a load, as much again after
++// a long stream); an unmapped page goes back at once.
++template <class T> struct ScratchAllocator {
++    using value_type = T;
++
++    ScratchAllocator() = default;
++
++    template <class U> ScratchAllocator(const ScratchAllocator<U> &) {}
++
++    T * allocate(std::size_t n) {
++        if (n > SIZE_MAX / sizeof(T)) {
++            throw std::bad_alloc();
++        }
++        void * p = mmap(nullptr, n * sizeof(T), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
++        if (p == MAP_FAILED) {
++            throw std::bad_alloc();
++        }
++        return static_cast<T *>(p);
++    }
++
++    void deallocate(T * p, std::size_t n) { munmap(p, n * sizeof(T)); }
++
++    template <class U> bool operator==(const ScratchAllocator<U> &) const { return true; }
++};
++
++using ScratchF32 = std::vector<float, ScratchAllocator<float>>;
++
++}  // namespace transcribe::parakeet

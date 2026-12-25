@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleDisplayName</key><string>Talk Back</string>
+	<key>CFBundleExecutable</key><string>TalkBack</string>
+	<key>CFBundleIdentifier</key><string>dev.understudy.voice</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Talk Back</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.1</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSUIElement</key><true/>
+	<key>UnderstudyVoice</key><integer>3</integer>
+	<key>LSMinimumSystemVersion</key><string>27.0</string>
+	<key>NSMicrophoneUsageDescription</key><string>Talk Back listens while a conversation is on, so you can talk to it. Your voice stays on this Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Talk Back turns what you say into words, on this Mac.</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
