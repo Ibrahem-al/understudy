@@ -1162,8 +1162,11 @@ private final class PretendBackstage: @unchecked Sendable {
             #expect(try await !s.act([key("cmd+i")]).failed)
             may = true
             while b.controls[2]?["value"] as? String != "beside it" { try await Task.sleep(for: .milliseconds(10)) }
-            try await Task.sleep(for: .milliseconds(1300))
-            #expect(count("key cmd+b") == 0 && desk.job(1)?.why == "it goes on after “Calculator”")
+            // However long the older one takes to get there, it waits then, and its key doesn't go out.
+            for _ in 0..<500 where desk.job(1)?.why != "it goes on after “Calculator”" { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(desk.job(1)?.why == "it goes on after “Calculator”")
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(count("key cmd+b") == 0)
             #expect(try await !s.act([key("cmd+u")]).failed)
             isOver = true
         }
