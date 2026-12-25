@@ -1,0 +1,976 @@
+@testable import AgentCore
+import AppKit
+import Testing
+
+/// Answers like Backstage does, but opens nothing: its "apps" are programs without a window.
+private final class PretendBackstage: @unchecked Sendable {
+    let path = "/tmp/us-b\(UInt32.random(in: 0...(.max))).sock"
+    private let lock = NSLock(), listener: Int32
+    private var said: [String] = [], children: [Process] = []
+    var allowed = true, stubborn = false
+    /// Asked to quit, its apps ask whether to save.
+    var holdsOn = false
+    /// A window with a dialog in it, for reading controls through Backstage.
+    var controls: [Int: [String: Any]] = [
+        1: ["role": "AXWindow", "title": "Untitled", "frame": [100, 50, 800, 600], "children": [2, 3, 4]],
+        2: ["role": "AXTextField", "description": "Title", "value": "old", "frame": [120, 90, 200, 20]],
+        3: ["role": "AXCheckBox", "title": "Bold", "value": 0, "frame": [120, 120, 60, 20]],
+        4: ["role": "AXSheet", "children": [5, 6], "frame": [300, 80, 300, 150]],
+        5: ["role": "AXStaticText", "value": "Delete “Layer 1”?"],
+        6: ["role": "AXButton", "title": "OK", "frame": [500, 180, 60, 20], "enabled": true],
+    ]
+    /// Whether window 7 is there too.
+    var alsoOpen: () -> Bool = { false }
+    /// The one in front, and the app's menus.
+    var front: Int?, menuBar: Int?
+    /// What has the keyboard, and what can get it.
+    var focus = 2, takesFocus: Set<Int> = [2], tabTo: Int?, hasWindow = false
+    /// What lies at any place, and what is selected in the field.
+    var lies = 6, selected = ""
+    private func ax(_ a: [String: Any]) -> [String: Any] {
+        let e = a["element"] as? Int ?? 0, name = a["name"] as? String ?? ""
+        func node(_ i: Int) -> [String: Any] { controls[i, default: [:]].merging(["id": i]) { x, _ in x } }
+        switch a["op"] as? String {
+        case "tree": return ["nodes": controls.keys.sorted().map(node), "windows": alsoOpen() ? [1, 7] : [1]]
+        case "read": return controls[e] == nil ? [:] : ["node": node(e)]
+        case "get" where name == "AXSelectedText": return ["value": selected]
+        case "get": return name == "AXFocusedUIElement" ? focus == 0 ? [:] : ["element": focus] : name == "AXFocusedWindow" ? front.map { ["element": $0] } ?? [:] : name == "AXMenuBar" ? menuBar.map { ["element": $0] } ?? [:] : name == "AXWindows" ? ["elements": [1]] : name == "AXParent" ? controls.first { ($0.value["children"] as? [Int])?.contains(e) == true }.map { ["element": $0.key] } ?? [:] : [:]
+        case "set": if name != "AXFocused" { controls[e]?["value"] = a["value"] } else if takesFocus.contains(e) { focus = e }; return ["ok": true]
+        case "do": lock.withLock { said.append("\(a["action"]!) \(e)") }; return ["ok": true]
+        case "actions": return ["actions": ["AXPress"]]
+        default: return ["element": lies]
+        }
+    }
+    /// The file that cmd+s changes, if saving works.
+    var saves: String?
+    /// Where a started "Studio" writes its number.
+    lazy var studio = path + ".pid"
+    var calls: [String] { lock.withLock { said } }
+
+    init() throws {
+        Hand.isReal = false // no event leaves a test
+        listener = try Wire.listen(path)
+        Thread.detachNewThread { [self, listener] in
+            while case let fd = accept(listener, nil, nil), fd >= 0 {
+                var d = Data(), b = [UInt8](repeating: 0, count: 65536)
+                while d.last != 10 { let n = read(fd, &b, b.count); guard n > 0 else { break }; d.append(contentsOf: b[0..<n]) }
+                if d.isEmpty { Darwin.close(fd); continue } // only looked whether somebody is here
+                let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+                Wire.write(fd, try! JSONSerialization.data(withJSONObject: answer(r["command"] as? String ?? "", r["args"] as? [String: Any] ?? [:])) + [10])
+                Darwin.close(fd)
+            }
+        }
+    }
+    /// Its apps are on no disk, so any name is as good as a place.
+    func stage(_ app: String = "", patience: Double, trusted: @escaping () -> Bool = { true }) throws -> Stage { let s = try Stage(installed: app, socket: path, patience: patience, trusted: trusted); s.find = { $0 }; return s }
+    /// Starts one that nothing here will end.
+    func stand() -> pid_t { _ = answer("open", ["target": "Theirs"]); return last }
+    var last: pid_t { lock.withLock { children.last!.processIdentifier } }
+    func stop() { shutdown(listener, SHUT_RDWR); Darwin.close(listener); unlink(path); children.forEach { kill($0.processIdentifier, SIGKILL) } }
+
+    private func answer(_ command: String, _ a: [String: Any]) -> [String: Any] {
+        lock.withLock { if command != "status", command != "ax" { said.append(([command] + ["target", "key", "text"].compactMap { a[$0] as? String }).joined(separator: " ")) } }
+        switch command {
+        case "ax": return ["result": ax(a)]
+        case "status": return ["result": ["apps": [], "permissions": ["accessibility": allowed, "screenRecording": true]]]
+        case "open":
+            guard a["target"] as? String != "Nothing" else { return ["error": "no app called \"Nothing\"; give its full path"] }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", stubborn ? "trap '' TERM; while :; do sleep 0.2; done" : "exec sleep 60"]
+            try! p.run()
+            lock.withLock { children.append(p) }
+            return ["result": ["pid": Int(p.processIdentifier), "app": a["target"]!, "windows": []]]
+        case "type":
+            if a["text"] as? String == "\t", let tabTo { focus = tabTo }
+            return ["result": [:]]
+        case "key":
+            if a["key"] as? String == "cmd+s", let saves { try? "saved \(calls.count)".write(toFile: saves, atomically: true, encoding: .utf8) }
+            return ["result": [:]]
+        case "close" where holdsOn: return ["result": [:]]
+        case "close": kill(pid_t(a["pid"] as! Int), SIGTERM); return ["result": [:]]
+        case "windows":
+            let p = (try? String(contentsOfFile: studio, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            if hasWindow { return ["result": ["windows": [["pid": lock.withLock { Int(children.last!.processIdentifier) }, "window": 7, "visible": true]]]] }
+            return ["result": ["windows": p.map { [["pid": $0, "window": 7, "visible": true, "width": 800, "height": 600]] } ?? []]]
+        default: return ["result": [:]]
+        }
+    }
+}
+
+@MainActor @Suite(.serialized) struct AppTests {
+    /// One that has ended but isn't cleared away yet doesn't count.
+    private func lives(_ p: pid_t) -> Bool { var i = proc_bsdinfo(); return proc_pidinfo(p, PROC_PIDTBSDINFO, 0, &i, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 && i.pbi_status != UInt32(SZOMB) }
+
+    @Test func saysWhatIsMissing() throws {
+        #expect { try Stage(installed: "/nowhere.app", socket: "/tmp/us-none.sock") { true } } throws: { "\($0)".contains("isn't installed") }
+        let b = try PretendBackstage()
+        defer { b.stop() }
+        // Without our own permission it goes through Backstage, except for macOS's own apps and the user's screen.
+        let s = try Stage(installed: "/nowhere.app", socket: b.path) { false }
+        #expect { try s.open("TextEdit", files: [], environment: [:]) } throws: { "\($0)".contains("Accessibility") }
+        #expect { try s.open("Roblox Studio", files: ["/tmp/a.rbxl"], environment: [:], onScreen: true) } throws: { "\($0)".contains("Accessibility") }
+        #expect(s.eyes(1) is BackstageEyes)
+        #expect { try Stage(app: "/nowhere.app", other: b.path) } throws: { "\($0)".contains("already running") }
+        b.allowed = false
+        #expect { try Stage(installed: "/nowhere.app", socket: b.path) { true } } throws: { "\($0)".contains("menu bar icon") }
+    }
+
+    @Test func endsWhatItOpenedAndNothingElse() throws {
+        let b = try PretendBackstage(), s = try b.stage(patience: 0.4)
+        defer { b.stop() }
+        #expect { try s.open("Nothing", files: [], environment: [:]) } throws: { "\($0)".contains("no app called") }
+        let polite = try s.open("Drawing", files: [], environment: [:])
+        s.end(polite)
+        #expect(b.calls.last == "close" && !lives(polite))
+        b.stubborn = true
+        let stubborn = try s.open("Drawing", files: [], environment: [:])
+        usleep(100_000)
+        s.end(stubborn)
+        usleep(50_000)
+        #expect(!lives(stubborn), "it was asked, didn't go, and was ended")
+        let theirs = Process() // a program of the user's
+        theirs.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        theirs.arguments = ["60"]
+        try theirs.run()
+        s.end(theirs.processIdentifier)
+        b.stubborn = false
+        let last = try s.open("Drawing", files: [], environment: [:])
+        s.shutDown()
+        #expect(!lives(last) && lives(theirs.processIdentifier))
+        #expect((try? s.call("status", [:])) != nil, "Backstage itself goes on")
+        theirs.terminate()
+    }
+
+    /// The rules come before anything reaches the app.
+    @Test func riskyKeysWaitForAYes() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2)
+        defer { b.stop() }
+        var answer = false, asked: [String] = []
+        let s = Session(askedByUser: false, opener: { t in
+            guard case .app(let n, _) = t else { throw Failure("no page here") }
+            return try await Task.detached { try AppSurface(stage: stage, target: n) }.value
+        }, ask: { q, _ in asked.append(q); return answer }, login: { _, _, _ in true })
+        #expect(try await s.open("Terminal").failed && b.calls.isEmpty, "off limits, so Backstage never hears of it")
+        #expect(try await !s.open("Drawing").failed)
+        let r = try await s.act([Action(["do": "key", "text": "cmd+delete"])])
+        #expect(r.failed && r.text.contains("deletes something") && !b.calls.contains("key cmd+delete"))
+        #expect(try await s.act([Action(["do": "key", "text": "cmd+delete", "harmless": true])]).failed, "the model can't wave that through")
+        #expect(try await s.act([Action(["do": "key", "text": "cmd+k"])]).failed)
+        _ = try await s.act([Action(["do": "key", "text": "cmd+k", "harmless": true]), Action(["do": "key", "text": "cmd+c"])])
+        #expect(b.calls.contains("key cmd+k") && b.calls.contains("key cmd+c"))
+        answer = true
+        await s.close()
+        #expect(b.calls.last == "close")
+        _ = asked
+    }
+
+    @Test func shortcuts() {
+        func judge(_ k: String, _ c: Control? = Control(role: "row", name: "Report")) -> Rules.Verdict { Rules.judge(Action(["do": "key", "text": k]), c, app: true) }
+        for k in ["cmd+c", "Cmd + S", "command+shift+z", "cmd++", "left", "tab", "escape", "cmd+q", "a"] { #expect(judge(k) == .fine, "\(k)") }
+        for k in ["cmd+delete", "cmd+backspace", "cmd+shift+delete", "cmd+option+backspace"] { #expect(judge(k) == .ask(.delete), "\(k)"); #expect(judge(k, nil) == .ask(.delete), "\(k)") }
+        #expect(judge("delete") == .unsure(.delete) && judge("cmd+shift+d") == .ask(.send) && judge("cmd+shift+k") == .unsure(.other) && judge("ctrl+alt+x") == .unsure(.other))
+        for c in [Control(role: "field", secret: true), Control(role: "field", card: true)] {
+            for k in ["p", "4", "alt+p", "cmd+return", "cmd+v", "space", "delete", "return"] { for place in ["Drawing", "Roblox Studio"] { if case .never = Rules.judge(Action(["do": "key", "text": k]), c, app: true, place: place) {} else { Issue.record("\(k) went into a closed field") } } }
+            for k in ["escape", "tab", "shift+tab"] { #expect(judge(k, c) == .fine, "\(k)") }
+        }
+        for k in ["alt++p", "cmd+shift++o", "+p", "cmd++s", "cmd+", "hyper+a"] { if case .never = judge(k) {} else { Issue.record("\(k) was read as something else") } }
+        for k in ["cmd+shift+q", "Command + Option + Shift + Q", "ctrl+cmd+q", "cmd+alt+q", "cmd+alt+escape", "cmd+shift+option+esc", "cmd+alt+h", "cmd+m", "fn+cmd+m", "cmd+alt+m"] {
+            for place in ["Drawing", "Roblox Studio"] { if case .never = Rules.judge(Action(["do": "key", "text": k]), Control(role: "field", name: "Title"), app: true, place: place) {} else { Issue.record("\(k) reached the Mac") } }
+        }
+        func type(_ t: String, _ c: Control?) -> Rules.Verdict { Rules.judge(Action(["do": "type", "text": t]), c, app: true) }
+        #expect(type(" ", Control(role: "button", name: "Delete")) == .ask(.delete) && type("x", Control(role: "button", name: "Delete")) == .fine && type("a b", Control(role: "field", name: "Title")) == .fine, "a space presses a button")
+        #expect(type("a b", nil) == .unsure(.other))
+        let field = Control(role: "field", name: "Title"), chat = Control(role: "field", name: "", message: Rules.isMessage("", app: "Slack"))
+        #expect(judge("delete", field) == .fine && judge("cmd+delete", field) == .fine && judge("return", field) == .fine)
+        #expect(judge("return", chat) == .ask(.send) && judge("cmd+return", chat) == .ask(.send) && judge("cmd+return", field) == .unsure(.send))
+        #expect(judge("return", Control(role: "field", submits: "Delete")) == .ask(.delete) && judge("return", nil) == .unsure(.other))
+        if case .never = judge("return", Control(role: "field", secret: true)) {} else { Issue.record("a sign-in was allowed") }
+        #expect(Rules.judge(Action(["do": "click", "x": 5, "y": 5]), nil, app: true) == .unsure(.other) && Rules.judge(Action(["do": "type", "text": "hi\n"]), nil, app: true) == .unsure(.send))
+        #expect(Rules.judge(Action(["do": "key", "text": "cmd+delete"]), nil) == .fine, "pages are judged by their controls")
+        #expect(Rules.isCard("Card number") && !Rules.isCard("Card title"))
+    }
+
+    /// Without our own permission, Backstage reads and presses for us, and the rules stay the same.
+    @Test func worksThroughBackstagesEyes() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let s = Session(askedByUser: true, opener: { t in
+            guard case .app(let n, _) = t else { throw Failure("no page here") }
+            return try await Task.detached { try AppSurface(stage: stage, target: n) }.value
+        }, ask: { _, _ in false })
+        let v = try await s.open("Drawing").text
+        #expect(v.contains("Window \"Untitled\"") && v.contains("[1 field \"Title\" = \"old\"]") && v.contains("[2 checkbox \"Bold\" (off)]") && v.contains("-- dialog on top --") && v.contains("[3 button \"OK\"]"), "\(v)")
+        #expect(try await !s.act([Action(["do": "set", "id": 1, "text": "new"]), Action(["do": "click", "id": 2])]).failed)
+        #expect(b.controls[2]?["value"] as? String == "new" && b.calls.last == "AXPress 3")
+        let r = try await s.act([Action(["do": "click", "id": 3])])
+        #expect(r.failed && r.text.contains("deletes something") && b.calls.last == "AXPress 3", "the dialog around the button says what OK means")
+        b.controls[2] = nil
+        #expect(try await s.act([Action(["do": "set", "id": 1, "text": "x"])]).text.contains("no longer in the window"))
+        await s.close()
+    }
+
+    /// The mark in the picture for a question is only drawn around what one sees at that place. Here that is always the OK button.
+    @Test func knowsWhatIsInFront() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await Task.detached { try AppSurface(stage: stage, target: "Drawing") }.value
+        _ = try await w.view()
+        #expect(w.seen(3) == CGRect(x: 500, y: 180, width: 60, height: 20) && w.seen(1) == nil && w.seen(2) == nil && w.seen(99) == nil)
+        await w.close()
+    }
+
+    /// An app says that it moved the keyboard, and leaves it in the password field.
+    @Test func nothingIsTypedWhereItWasNotMeant() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        b.controls[1]!["children"] = [2, 3, 7]
+        b.controls[7] = ["role": "AXTextField", "subrole": "AXSecureTextField", "description": "Password", "frame": [120, 200, 200, 20]]
+        let s = try await Task.detached { try AppSurface(stage: stage, target: "Drawing") }.value
+        _ = try await s.view()
+        func act(_ d: [String: Any]) async throws -> String { try await s.act(Action(d)) ?? "done" }
+        b.focus = 7
+        for d in [["do": "type", "text": "x", "id": 2], ["do": "key", "text": "cmd+v", "id": 2], ["do": "key", "text": "cmd+v"], ["do": "type", "text": "x"]] { #expect(try await act(d).contains("off limits"), "\(d)") }
+        #expect(try await act(["do": "key", "text": "tab"]) == "done")
+        b.focus = 2
+        #expect(try await act(["do": "type", "text": "x", "id": 2]).contains("doesn't take the keyboard"), "a field, and what was named is a checkbox")
+        #expect(!b.calls.contains { $0.hasPrefix("type") || $0.contains("cmd+v") }, "\(b.calls)")
+        b.focus = 3
+        _ = try await act(["do": "type", "text": "x", "id": 1])
+        #expect(b.focus == 2 && b.calls.contains("type x"), "one that does take it")
+        // A row with a field for messages in it: the row was judged, and the field would send.
+        b.controls[1]!["children"] = [2, 3, 7, 8, 10]
+        b.controls[10] = ["role": "AXTextArea", "description": "Text", "value": "old", "frame": [120, 350, 200, 20]]
+        b.controls[8] = ["role": "AXRow", "children": [9], "frame": [120, 300, 200, 40]]
+        b.controls[9] = ["role": "AXTextArea", "description": "Message", "value": "", "frame": [120, 300, 200, 20]]
+        let lines = try await s.view().lines.joined(separator: "\n"), at = try #require(lines.range(of: #"\[\d+ row"#, options: .regularExpression)), row = Int(lines[at].dropFirst().prefix { $0.isNumber })!
+        b.focus = 9
+        for d in [["do": "type", "text": "hi\n", "id": row], ["do": "key", "text": "return", "id": row], ["do": "key", "text": "cmd+return", "id": row]] { #expect(try await act(d).contains("something inside of"), "\(d)") }
+        #expect(try await act(["do": "type", "text": " ", "id": row]).contains("something inside of"))
+        b.focus = 1 // the list or window around a field that doesn't take the keyboard
+        #expect(try await act(["do": "key", "text": "cmd+delete", "id": 3]).contains("doesn't take the keyboard"))
+        b.focus = 1
+        #expect(try await act(["do": "key", "text": "cmd+delete", "id": row]).contains("isn't selected"))
+        b.focus = 0
+        #expect(try await act(["do": "type", "text": "y", "id": row]).contains("doesn't say what has the keyboard") && !b.calls.contains { $0.contains("hi") || $0 == "type y" || $0.contains("return") }, "\(b.calls)")
+        // A long text is typed. A tab that moves on ends it.
+        b.focus = 10
+        b.takesFocus = [2, 10]
+        (b.tabTo, b.hasWindow) = (7, true)
+        let field = try #require(lines.range(of: #"\[\d+ field "Text"#, options: .regularExpression)), message = Int(lines[field].dropFirst().prefix { $0.isNumber })!
+        await #expect { try await act(["do": "set", "text": "one\ttwo", "id": message]) } throws: { "\($0)".contains("tab moves on") }
+        #expect(b.calls.contains("type ne") && !b.calls.contains { $0.contains("two") }, "\(b.calls)")
+        await s.close()
+    }
+    @Test func whatAYesGoesByInApps() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        b.controls = [1: ["role": "AXWindow", "title": "Files", "frame": [0, 0, 800, 600], "children": [2]], 2: ["role": "AXList", "children": [3, 6]],
+                      3: ["role": "AXGroup", "children": [4, 5]], 4: ["role": "AXStaticText", "value": "a.txt"], 5: ["role": "AXGroup", "children": [10, 11]], 10: ["role": "AXButton", "title": "Edit"], 11: ["role": "AXButton", "title": "Delete"],
+                      6: ["role": "AXGroup", "children": [7, 8]], 7: ["role": "AXStaticText", "value": "b.txt"], 8: ["role": "AXGroup", "children": [12, 13]], 12: ["role": "AXButton", "title": "Edit"], 13: ["role": "AXButton", "title": "Delete"]]
+        let s = try await Task.detached { try AppSurface(stage: stage, target: "Drawing") }.value, first = Action(["do": "click", "id": 2])
+        #expect(try await s.view().lines.joined().contains("[2 button \"Delete\"]"))
+        #expect(try await s.row(first) == "a.txt Edit Delete")
+        #expect(try await s.row(Action(["do": "click", "id": 4])) == "b.txt Edit Delete")
+        b.focus = 11
+        #expect(try await s.row(Action(["do": "key", "text": "return"])) == "a.txt Edit Delete", "what has the keyboard")
+        b.controls[4]!["value"] = "c.txt"
+        #expect(try await s.row(first) == "c.txt Edit Delete")
+        #expect(try await s.mark().lines.joined().contains("b.txt"))
+        #expect(try await s.about(first)?.isOld == true)
+        b.controls[2]!["children"] = [3, 6, 9]
+        b.controls[9] = ["role": "AXButton", "title": "Really delete"]
+        _ = try await s.view()
+        #expect(try await s.about(Action(["do": "click", "id": 5]))?.isOld == false)
+        // A dialog, with its buttons and a remark in a box of their own.
+        b.controls[1]!["children"] = [2, 20]
+        b.controls[20] = ["role": "AXSheet", "children": [21, 22]]
+        b.controls[21] = ["role": "AXStaticText", "value": "Delete prod.rbxl?"]
+        b.controls[22] = ["role": "AXGroup", "children": [23, 24]]
+        b.controls[23] = ["role": "AXStaticText", "value": "This can't be undone."]
+        b.controls[24] = ["role": "AXButton", "title": "Go on"]
+        b.focus = 24
+        #expect(try await s.row(Action(["do": "key", "text": "return"])) == "Delete prod.rbxl? This can't be undone. Go on")
+        await s.close()
+    }
+    /// The task is cancelled at once, and its windows are closed a moment later.
+    @Test func nothingIsPressedAfterStop() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let s = try await Task.detached { try AppSurface(stage: stage, target: "Drawing") }.value
+        _ = try await s.view()
+        let t = Task { while !Task.isCancelled { await Task.yield() }; return try await s.act(Action(["do": "click", "id": 2])) }
+        t.cancel()
+        #expect(try await t.value == "it was stopped" && !b.calls.contains { $0.hasPrefix("AXPress") })
+        await s.close()
+    }
+
+    // MARK: The user's own apps, for their own tasks
+
+    private static let editor = "/System/Applications/TextEdit.app"
+    private func theirs(_ b: PretendBackstage, _ stage: Stage, isAllowed: @escaping () -> Bool = { true }, inFront: @escaping () -> String? = { nil }, opened: @escaping (String) -> Void = { _ in }, sure: @escaping (String, String) async throws -> Bool = { _, _ in false }, turnOn: @escaping (@escaping @MainActor () async -> Bool) async throws -> Bool = { _ in false }) -> Front {
+        var apps = Front.Apps(running: { [] }, open: { _ in })
+        apps.isAllowed = isAllowed
+        apps.inFront = inFront
+        apps.work = { p, files, pass, _ in
+            opened(([p] + files).joined(separator: " "))
+            _ = b.stand() // a program without a window
+            return AppSurface(theirs: b.last, path: p, pass: pass, eyes: BackstageEyes(stage, b.last), hand: nil, reach: stage)
+        }
+        return Front(safari: PretendSafari { _ in nil }, knowsPrivate: true, apps: apps, media: { _ in "" }, turn: { _, _ in false }, sure: sure, accessibility: turnOn)
+    }
+    private func session(_ f: Front, _ wish: String, login: @escaping Session.Login = { _, _, _ in true }, ask: @escaping Session.Ask = { _, _ in false }) -> Session {
+        let s = Session(askedByUser: true, front: f, opener: { t in
+            guard let w = try await f.surface(t) else { throw Failure("only their own apps here") }
+            return w
+        }, ask: ask, login: login)
+        s.wish = wish
+        return s
+    }
+    /// "File" with three commands, and the menu with the app's own name.
+    private func menus(_ b: PretendBackstage) {
+        b.menuBar = 50
+        b.controls[50] = ["role": "AXMenuBar", "children": [51, 54, 60]]
+        for (i, title, inside) in [(51, "Apple", 52), (54, "TextEdit", 55), (60, "File", 61)] { b.controls[i] = ["role": "AXMenuBarItem", "title": title, "children": [inside]] }
+        b.controls[52] = ["role": "AXMenu", "children": [53]]
+        b.controls[53] = ["role": "AXMenuItem", "title": "Shut Down…"]
+        b.controls[55] = ["role": "AXMenu", "children": [56]]
+        b.controls[56] = ["role": "AXMenuItem", "title": "Quit TextEdit"]
+        b.controls[61] = ["role": "AXMenu", "children": [62, 63, 64, 65]]
+        b.controls[62] = ["role": "AXMenuItem", "title": "New"]
+        b.controls[63] = ["role": "AXMenuItem", "title": "Move to Trash"]
+        b.controls[64] = ["role": "AXMenuItem", "title": "Rename…", "enabled": false]
+        b.controls[65] = ["role": "AXMenuItem", "title": "Export", "children": [66]]
+        b.controls[66] = ["role": "AXMenu", "children": [67]]
+        b.controls[67] = ["role": "AXMenuItem", "title": "As PDF…"]
+    }
+
+    @Test func worksInAnAppOfTheirs() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        menus(b)
+        // Another window of the app, which isn't what they have in front of them.
+        b.alsoOpen = { true }
+        b.front = 1
+        b.controls[1]!["subrole"] = "AXStandardWindow"
+        b.controls[7] = ["role": "AXWindow", "subrole": "AXStandardWindow", "title": "Taxes", "frame": [0, 0, 1200, 900], "children": [8]]
+        b.controls[8] = ["role": "AXStaticText", "value": "very private"]
+        var opened: [String] = [], questions: [String] = [], says = false
+        let s = session(theirs(b, stage, opened: { opened.append($0) }), "write new into TextEdit", ask: { q, d in questions.append(d); return says })
+        let v = try await s.open("TextEdit").text
+        #expect(opened == [Self.editor] && v.contains("[1 field \"Title\" = \"old\"]") && v.contains("use the action menu"), "\(v)")
+        #expect(v.contains(#"window "Taxes"]"#) && !v.contains("very private"), "of other windows only the name")
+        let other = try #require(v.range(of: #"\[\d+ window "Taxes"#, options: .regularExpression)), taxes = Int(v[other].dropFirst().prefix { $0.isNumber })!
+        #expect(try await !s.act([Action(["do": "set", "id": 1, "text": "new"]), Action(["do": "click", "id": taxes])]).failed)
+        #expect(b.controls[2]?["value"] as? String == "new" && b.calls.last == "AXRaise 7")
+        // Menus: what there is, picking, and what isn't there.
+        func menu(_ way: String) async throws -> Session.Result { try await s.act([Action(["do": "menu", "text": way])]) }
+        #expect(try await menu("").text.contains("The menus: TextEdit, File"), "Apple's own is left out")
+        #expect(try await menu("File").text.contains("New, Move to Trash, Rename… (greyed out), Export"))
+        #expect(try await !menu("File > New").failed && b.calls.last == "AXPress 62")
+        #expect(try await !menu("file → export → as pdf...").failed && b.calls.last == "AXPress 67")
+        #expect(try await menu("File > Rename").text.contains("greyed out") && b.calls.last == "AXPress 67")
+        #expect(try await menu("Apple > Shut Down…").failed && b.calls.last == "AXPress 67")
+        #expect(try await menu("TextEdit > Quit TextEdit").failed && b.calls.last == "AXPress 67")
+        #expect(try await s.act([Action(["do": "key", "text": "cmd+q"])]).text.contains("tool app"))
+        // A risky command asks, and a yes is for one time.
+        #expect(try await menu("File > Move to Trash").text.contains("this in menu") && b.calls.last == "AXPress 67")
+        let ask = Action(["do": "menu", "text": "File > Move to Trash"])
+        #expect(try await s.askUser("Move it to the Trash?", id: nil, action: ask).yes == false && questions == ["picks “File > Move to Trash” from the menus of TextEdit"], "\(questions)")
+        says = true
+        #expect(try await s.askUser("Move it to the Trash?", id: nil, action: ask).yes == true)
+        #expect(try await !menu("File > Move to Trash").failed && b.calls.last == "AXPress 63")
+        #expect(try await menu("File > Move to Trash").text.contains("NOT DONE"))
+        // Opened a second time it is the same one, and at the end it stays open.
+        #expect(try await !s.open("TextEdit").failed && opened.count == 1)
+        await s.close()
+        #expect(lives(b.last) && !b.calls.contains { $0.hasPrefix("close") })
+    }
+    @Test func onlyAppsTheyMean() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        var asked: [String] = [], logins: [String] = [], opened: [String] = [], says = false, isIn: String? = nil
+        /// A task that begins with this app in front of them.
+        func begin(_ app: String?) -> Session {
+            isIn = app
+            let f = theirs(b, stage, inFront: { isIn }, opened: { opened.append($0) })
+            return session(f, "read this page and tell me what to do", login: { site, _, place in logins.append(site + place); return true }, ask: { q, _ in asked.append(q); return says })
+        }
+        // Nothing was read yet, so it was their words that led there.
+        var s = begin(nil)
+        #expect(try await !s.open("TextEdit").failed && asked.isEmpty && opened.count == 1 && logins.isEmpty, "nobody is signed in there")
+        // From one app into another that they haven't spoken of.
+        #expect(try await s.open("Stickies").failed && asked == ["May I go on to Stickies, after reading TextEdit?"] && opened.count == 1)
+        says = true
+        #expect(try await !s.open("Stickies").failed && asked.count == 2 && opened.count == 2)
+        // What comes to the front later isn't what they meant with "this".
+        isIn = "/System/Applications/Notes.app"
+        #expect(!s.isAppInFront)
+        await s.close()
+        // What they have in front of them needs no name.
+        s = begin("/System/Applications/Notes.app")
+        isIn = "/System/Applications/Stickies.app"
+        #expect(s.isAppInFront)
+        #expect(try await !s.open("", tab: "").failed && asked.count == 2 && logins == ["Stickies", "Notes"] && opened.last == "/System/Applications/Notes.app")
+        #expect(try await s.open("/tmp/Notes.app").text.contains("there is no app"), "a name, and no place")
+        let count = opened.count
+        for a in ["System Settings", "Passwords", "Terminal", "Keychain Access", "iPhone Mirroring", "Disk Utility"] { #expect(try await s.open(a).failed && opened.count == count, "\(a)") }
+        #expect(try await s.open("Safari").text.contains("by their address") && opened.count == count)
+        await s.close()
+        s = begin("/System/Applications/Utilities/Terminal.app")
+        let before = s.log.count, r = try await s.open("", tab: "")
+        #expect(r.failed && r.text.contains("off limits") && !(r.text + s.log.dropFirst(before).joined()).contains("Terminal") && opened.count == count, "\(r.text) \(s.log)")
+        await s.close()
+        s = begin("/Applications/Safari.app")
+        #expect(!s.isAppInFront)
+        await s.close()
+    }
+    /// What is cut off in what the agent sees must not get lost.
+    @Test func longTextsStayWhole() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let long = String(repeating: "a line of theirs\n", count: 300)
+        b.controls[2]!["value"] = long
+        let s = session(theirs(b, stage), "add a line in TextEdit")
+        #expect(try await s.open("TextEdit").text.contains("cut here: the first 3000 of \(long.count) characters"))
+        let r = try await s.act([Action(["do": "set", "id": 1, "text": "one line"])])
+        #expect(r.failed && r.text.contains("would delete the rest") && b.controls[2]?["value"] as? String == long, "\(r.text)")
+        // Everything selected and typed over comes to the same.
+        b.selected = long
+        func act(_ d: [String: Any]) async throws -> Session.Result { try await s.act([Action(d)]) }
+        menus(b)
+        let count = b.calls.count
+        for d in [["do": "type", "text": "one"], ["do": "key", "text": "delete"], ["do": "key", "text": "cmd+x"], ["do": "key", "text": "cmd+z"], ["do": "menu", "text": "File > Cut"]] as [[String: Any]] {
+            let r = try await act(d.merging(["harmless": true]) { x, _ in x })
+            #expect(r.failed && r.text.contains("could delete the rest") && b.calls.count == count, "\(d): \(r.text)")
+        }
+        for k in ["cmd+c", "right"] { #expect(try await !act(["do": "key", "text": k]).failed, "\(k)") }
+        b.selected = "a word"
+        #expect(try await !act(["do": "key", "text": "cmd+x", "harmless": true]).failed)
+        b.controls[2]!["value"] = "short"
+        #expect(try await !s.act([Action(["do": "set", "id": 1, "text": "one line"])]).failed && b.controls[2]?["value"] as? String == "one line")
+        await s.close()
+    }
+    /// They have clicked or typed in between: what was in front may not be there any more.
+    @Test func looksAgainAfterTheUsersHand() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        menus(b)
+        let f = theirs(b, stage), s = session(f, "copy the text in TextEdit", ask: { _, _ in f.pressed(); return true })
+        func menu(_ way: String) async throws -> Session.Result { try await s.act([Action(["do": "menu", "text": way])]) }
+        _ = try await s.open("TextEdit")
+        #expect(try await !menu("File > New").failed && b.calls.last == "AXPress 62")
+        f.pressed()
+        #expect(try await menu("File > Export > As PDF…").text.contains("the user has used the mouse or the keyboard") && b.calls.last == "AXPress 62")
+        #expect(try await !menu("File > Export > As PDF…").failed && b.calls.last == "AXPress 67", "it has seen what is there now")
+        // What names its control is checked by that.
+        f.pressed()
+        #expect(try await !s.act([Action(["do": "set", "id": 1, "text": "new"])]).failed && b.controls[2]?["value"] as? String == "new")
+        // A shortcut is for whatever is in front, also when it names a control. Moving the mouse changes nothing.
+        f.touched()
+        #expect(try await !menu("File > New").failed)
+        f.pressed()
+        #expect(try await s.act([Action(["do": "key", "id": 1, "text": "cmd+c"])]).text.contains("the user has used the mouse or the keyboard"))
+        #expect(try await !s.act([Action(["do": "key", "id": 1, "text": "cmd+c"])]).failed)
+        // Pressing Allow is no reason to look again, and what they do after it is.
+        let ask = Action(["do": "menu", "text": "File > Move to Trash"])
+        #expect(try await s.askUser("Move it to the Trash?", id: nil, action: ask).yes == true)
+        #expect(try await !menu("File > Move to Trash").failed && b.calls.last == "AXPress 63")
+        #expect(try await s.askUser("Move it to the Trash?", id: nil, action: ask).yes == true)
+        f.pressed()
+        let count = b.calls.count
+        #expect(try await menu("File > Move to Trash").failed && b.calls.count == count)
+        await s.close()
+    }
+    /// Where a drag ends, and what is opened in the Finder.
+    @Test func whatIsUnderneath() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        _ = b.stand()
+        b.controls[6]!["title"] = "Trash"
+        let drag = Action(["do": "drag", "x": 10, "y": 10, "to_x": 50, "to_y": 60])
+        func surface(_ path: String) -> AppSurface { AppSurface(theirs: b.last, path: path, pass: Pass(), eyes: BackstageEyes(stage, b.last), hand: nil, reach: stage) }
+        let finder = surface("/System/Library/CoreServices/Finder.app")
+        _ = try await finder.view()
+        let on = try #require(try await finder.under(drag))
+        #expect(on.isDrop && on.text.contains("Trash"), "\(on)")
+        b.controls[1]!["children"] = [2, 3, 30]
+        b.controls[30] = ["role": "AXRow", "children": [31, 32], "frame": [100, 200, 400, 20]]
+        b.controls[31] = ["role": "AXStaticText", "value": "Setup.pkg"]
+        b.controls[32] = ["role": "AXStaticText", "value": "12 MB"]
+        let v = try await finder.view().lines
+        let row = try #require(v.compactMap { l in l.range(of: #"\[\d+ row"#, options: .regularExpression).flatMap { Int(l[$0].dropFirst().prefix { $0.isNumber }) } }.first, "\(v)")
+        let what = try #require(try await finder.under(Action(["do": "double_click", "id": row])))
+        #expect(!what.isDrop && what.text.contains("Setup.pkg") && Rules.start(what.text) == .ask(.install), "\(what)")
+        #expect(try await finder.under(Action(["do": "click", "id": row])) == nil)
+        #expect(try await surface(Self.editor).under(Action(["do": "double_click", "id": row])) == nil)
+    }
+    /// A picture named "Delete" in a row, and a field with something over it.
+    @Test func aClickGoesWhereItWasMeant() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        b.controls[1]!["children"] = [2, 3, 30, 33]
+        b.controls[30] = ["role": "AXRow", "children": [31], "frame": [100, 200, 400, 20]]
+        b.controls[31] = ["role": "AXImage", "description": "Delete", "frame": [480, 200, 20, 20]]
+        b.controls[33] = ["role": "AXCell", "description": "Song", "frame": [100, 300, 400, 20]]
+        b.lies = 31
+        let s = session(theirs(b, stage), "tidy up in TextEdit")
+        let v = try await s.open("TextEdit").text
+        func act(_ d: [String: Any]) async throws -> Session.Result { try await s.act([Action(d.merging(["harmless": true]) { x, _ in x })]) }
+        #expect(try await act(["do": "click", "x": 385, "y": 155]).text.contains("deletes something"))
+        // What lies in the field's place is something else.
+        let count = b.calls.count
+        for k in ["double_click", "right_click"] { let r = try await act(["do": k, "id": 1]); #expect(r.failed && r.text.contains("something lies over [1]") && b.calls.count == count, "\(k): \(r.text) \(v)") }
+        #expect(try await act(["do": "drag", "id": 1, "to_x": 5, "to_y": 5]).text.contains("something lies over [1]") && b.calls.count == count)
+        b.lies = 2
+        #expect(try await !act(["do": "double_click", "id": 1]).text.contains("something lies over"))
+        await s.close()
+    }
+    /// The question and the step have to mean the same, or the yes counts for nothing and they are asked again and again.
+    @Test func aYesOpensAnInstallerInTheFinder() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        b.controls = [1: ["role": "AXWindow", "title": "Downloads", "frame": [0, 0, 800, 600], "children": [2]], 2: ["role": "AXOutline", "children": [3]],
+                      3: ["role": "AXRow", "children": [4], "frame": [0, 0, 800, 20], "selected": true], 4: ["role": "AXStaticText", "value": "Setup.pkg"]]
+        (b.focus, b.takesFocus, b.lies) = (3, [3], 4)
+        var asked = 0
+        let s = session(theirs(b, stage, inFront: { "/System/Library/CoreServices/Finder.app" }), "open this", ask: { _, _ in asked += 1; return true })
+        #expect(try await !s.open("", tab: "").failed)
+        let open = Action(["do": "key", "text": "cmd+o"])
+        #expect(try await s.act([Action(["do": "double_click", "id": 1])]).text.contains("call ask_user with key cmd+o"))
+        #expect(try await s.act([open]).text.contains("the user has to agree first"))
+        #expect(try await s.askUser("Open Setup.pkg?", id: nil, action: open).yes == true && asked == 1)
+        let r = try await s.act([open])
+        #expect(!r.failed && b.calls.last == "key cmd+o", "\(r.text) \(b.calls)")
+        await s.close()
+    }
+    @Test func onlyWhatMayBeUsedIsListed() async throws {
+        final class Open: NSRunningApplication, @unchecked Sendable {
+            let place: String
+            init(_ place: String) { self.place = place; super.init() }
+            override var bundleURL: URL? { URL(fileURLWithPath: place) }
+            override var localizedName: String? { ((place as NSString).lastPathComponent as NSString).deletingPathExtension }
+            override var isActive: Bool { false }
+        }
+        let open = ["/Applications/Notes.app", "/Applications/Safari.app", "/Applications/1Password.app", "/System/Applications/Utilities/Terminal.app", "/Applications/PayPal.app", "/Applications/KeePassXC.app"].map(Open.init)
+        let f = Front(safari: PretendSafari { _ in nil }, knowsPrivate: true, apps: .init(running: { open }, open: { _ in }), media: { _ in "" }, turn: { _, _ in false }, sure: { _, _ in false }, accessibility: { _ in false })
+        #expect(try await f.app("list", "", goal: "which apps are open").text == "Open apps, the front one first: Notes, Safari.")
+    }
+    @Test func waitsForTheSwitchForApps() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        var isOn = false, asked = 0, starts = 0, does = false
+        let f = theirs(b, stage, isAllowed: { isOn }, turnOn: { now in asked += 1; #expect(await !now()); isOn = does; return does })
+        f.startsInApps = { starts += 1 }
+        let s = session(f, "write in TextEdit")
+        #expect(try await s.open("TextEdit").text.contains("isn’t switched on yet") && asked == 1 && starts == 0)
+        does = true
+        #expect(try await !s.open("TextEdit").failed && asked == 2 && starts == 1)
+        await s.close()
+    }
+    /// "do it in TextEdit": no question. Mail once in a task, unless they have asked for it.
+    @Test func onlyMailTheyHaventNamed() async throws {
+        var asked: [Question.Kind] = []
+        func login(_ wish: String) -> Session.Login {
+            let f = Front(safari: PretendSafari { _ in nil }, knowsPrivate: false, turn: { _, _ in false }, sure: { _, _ in false }), s = Session(askedByUser: true, front: f, opener: { _ in throw Failure("nothing opens here") }, ask: { _, _ in false })
+            s.wish = wish
+            return Front.login(isMeant: { s.isMeant($0, $1) }) { k, _, _ in asked.append(k); return true }
+        }
+        let one = login("make a note of it")
+        #expect(try await one("Notes", "to write", "") && asked.isEmpty)
+        for _ in 0..<2 { #expect(try await one("Mail", "to read", "") && asked == [.appOnce]) }
+        #expect(try await login("find my newest email")("Mail", "to read", "") && asked.count == 1)
+    }
+    @Test func whatIsRiskyInTheirApps() {
+        for a in ["PayPal", "My Bank", "Robinhood"] { #expect(Rules.theirApp(a)?.contains("banking") == true, "\(a)") }
+        for a in ["Cursor", "Visual Studio Code", "IntelliJ IDEA", "PyCharm CE", "Android Studio", "Zed", "T3 Code", "Codex", "1Password 7", "KeePassXC", "TeamViewer", "Ledger Live", "NordPass"] { #expect(Rules.theirApp(a)?.contains("off limits") == true, "\(a)") }
+        for a in ["Notes", "Banktivity Guide to Burbank", "Discover", "Roblox Studio", "Codecademy", "Numbers", "Cursory Notes"] { #expect(Rules.theirApp(a) == nil, "\(a)") }
+        func judge(_ d: [String: Any], _ c: Control? = nil) -> Rules.Verdict { Rules.judge(Action(d), c, app: true, theirs: true, place: "Finder") }
+        for t in ["File > Move to Trash", "Finder > Empty Trash…", "File > Delete Immediately…", "Message > Send", "Edit > Delete > All of Them", "File > Move “a.txt” to Trash", "File > Revert To > Last Saved", "File > Close Without Saving", "Share > AirDrop", "Source Control > Push…", "File > Open With", "Message > Move to > Trash", "Window > Close Anyway"] { if case .ask = judge(["do": "menu", "text": t]) { continue }; Issue.record("\(t): \(judge(["do": "menu", "text": t]))") }
+        for t in ["File > Save", "File", "", "Edit > Copy", "Window > Minimize"] { if case .ask = judge(["do": "menu", "text": t]) { Issue.record("\(t)") }; if case .never = judge(["do": "menu", "text": t]) { Issue.record("\(t)") } }
+        #expect(judge(["do": "key", "text": "cmd+m"], Control(role: "row", name: "a")) == .fine)
+        // Nothing of theirs is lost or thrown away without a question.
+        var inDialog = Control(role: "field", name: "Save As")
+        inDialog.isInDialog = true
+        #expect(judge(["do": "key", "text": "cmd+d"], inDialog) == .ask(.other) && judge(["do": "key", "text": "cmd+d"], Control(role: "row", name: "a")) != .ask(.other))
+        for n in ["Don’t Save", "Don't Save", "Revert Changes", "Force Quit", "Discard"] { if case .ask = judge(["do": "click", "id": 1], Control(role: "button", name: n)) { continue }; Issue.record("\(n)") }
+        #expect(judge(["do": "key", "text": "delete"], Control(role: "row", name: "a")) == .ask(.delete) && judge(["do": "key", "text": "delete"], Control(role: "field", name: "a")) == .fine)
+        for c in [nil, Control(role: "window", name: "Untitled"), Control(role: "", name: "")] { if case .fine = judge(["do": "click", "x": 1, "y": 1], c) { Issue.record("\(String(describing: c))") } }
+        #expect(judge(["do": "click", "id": 1], Control(role: "window", name: "Taxes")) == .fine && judge(["do": "drag", "x": 1, "y": 1, "to_x": 2, "to_y": 2], Control(role: "row", name: "a")) != .fine)
+        // What isn't known as a control can have a name that says it all.
+        for n in ["Send", "Pay now", "Install", "Empty Trash"] { if case .ask = judge(["do": "click", "x": 1, "y": 1, "harmless": true], Control(role: "", name: n)) { continue }; Issue.record("\(n)") }
+        #expect(judge(["do": "click", "x": 1, "y": 1], Control(role: "", name: "Clouds")) == .unsure(.other))
+        #expect(Rules.drop(on: "Trash") == .ask(.delete) && Rules.drop(on: "Projects") == .unsure(.other))
+        for t in ["Setup.pkg 12 MB", "run.command", "Game Application", "a.sh"] { #expect(Rules.start(t) == .ask(.install), "\(t)") }
+        for t in ["letter.pdf", "photo.jpg 2 MB"] { #expect(Rules.start(t) == .unsure(.install), "\(t)") }
+        for d in [["do": "double_click", "id": 1], ["do": "key", "text": "cmd+o"], ["do": "key", "text": "cmd+down"], ["do": "menu", "text": "File > Open"], ["do": "right_click", "id": 1, "text": "Open"]] as [[String: Any]] { #expect(Rules.opens(Action(d)), "\(d)") }
+        for d in [["do": "click", "id": 1], ["do": "key", "text": "down"], ["do": "menu", "text": "File > New Folder"]] as [[String: Any]] { #expect(!Rules.opens(Action(d)), "\(d)") }
+        for k in ["cmd+q", "cmd+alt+escape", "ctrl+cmd+q", "cmd+shift+q"] { if case .never = judge(["do": "key", "text": k], Control(role: "row", name: "a")) { continue }; Issue.record("\(k)") }
+    }
+    /// The model gets the menus only where there are some.
+    @Test func theToolsFitWhatThereIs() throws {
+        for apps in [false, true] {
+            let t = Agent.toolsInFront(apps: apps)
+            #expect(t.prefix(4).map { $0["name"] as? String } == ["open", "act", "look", "ask_user"])
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: t), as: UTF8.self)
+            #expect(json.contains(#""menu""#) == apps && json.contains("right_click") == apps)
+            #expect(Agent.inFront(apps: apps).contains("hidden copy") == !apps)
+        }
+        #expect(!String(decoding: try JSONSerialization.data(withJSONObject: Agent.tools), as: UTF8.self).contains("right_click"))
+    }
+
+    // MARK: Roblox Studio
+
+    @Test func studioReachesLiveGamesOnlyAfterAYes() {
+        func judge(_ d: [String: Any], _ c: Control? = nil, _ place: String = "Roblox Studio") -> Rules.Verdict { Rules.judge(Action(d), c, app: true, place: place) }
+        for k in ["alt+p", "option+p", "Option + Shift + P", "alt+shift+p"] { #expect(judge(["do": "key", "text": k]) == .ask(.release), "\(k)") }
+        if case .never = judge(["do": "key", "text": "cmd+shift+o"]) {} else { Issue.record("a place in the cloud could be opened") }
+        for (n, k) in [("Publish to Roblox…", Rules.Kind.release), ("Save to Roblox As…", .release), ("Publish as Package", .release), ("Collaborate", .account), ("Log Out", .account), ("Game Settings", .account), ("Buy for 100 Robux", .pay)] {
+            #expect(judge(["do": "click"], Control(role: "button", name: n)) == .ask(k), "\(n)")
+            #expect(judge(["do": "right_click", "text": n], Control(role: "row", name: "Part")) == .ask(k), "\(n) from a menu")
+        }
+        let sheet = Control(role: "button", name: "Save", around: "Publish Game  Name  Description  Creator")
+        #expect(judge(["do": "click"], sheet) == .ask(.release), "a dialog about publishing, whatever its button says")
+        var cancel = sheet; cancel.name = "Cancel"
+        #expect(judge(["do": "click"], cancel) == .fine)
+        let bar = Control(role: "field", name: "Run a command")
+        #expect(judge(["do": "type", "text": "game:GetService('AssetService'):SavePlaceAsync()"], bar) == .ask(.release))
+        #expect(judge(["do": "type", "text": "Instance.new('Part', workspace)"], bar) == .fine && judge(["do": "key", "text": "cmd+s"], bar) == .fine)
+        #expect(judge(["do": "click"], Control(role: "button", name: "Play")) == .fine)
+    }
+
+    /// Whatever way a name is written, it is the same app.
+    @Test func noOtherNameGetsAroundARule() throws {
+        let link = FileManager.default.temporaryDirectory.appendingPathComponent("Notes \(UUID()).app").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "/System/Applications/Utilities/Terminal.app")
+        defer { unlink(link) }
+        for n in ["terminal", "TERMINAL.APP", "/system/applications/utilities/terminal.app", "/System/Applications/../Applications/Utilities/Terminal.app", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "com.apple.Terminal", link] { #expect(Rules.app(n, askedByUser: true) != nil, "\(n)") }
+        for n in ["Safari", "/Applications/Safari.app", "com.apple.Safari"] { #expect(Rules.app(n, askedByUser: true)?.contains("web browser") == true, "\(n)") }
+        // A file would be opened by whatever program is set for it, and past the rules for that program.
+        let files = try ["a.command", "Place.rbxlx", "page.html", "b.app"].map { n in
+            let u = URL(fileURLWithPath: NSTemporaryDirectory() + "\(UUID())/" + n)
+            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "x".write(to: u, atomically: true, encoding: .utf8)
+            return u.path
+        }
+        for f in files + ["/bin/ls", "/Applications", "/System/Applications/TextEdit.app/Contents/Info.plist"] {
+            #expect(Rules.app(f, askedByUser: true)?.contains("not an app") == true, "\(f)")
+            #expect(!Rules.isApp(f))
+        }
+        #expect(Rules.app(files[1], askedByUser: false)?.contains("Roblox Studio") == true)
+        // A bundle that only leads to another app's program, and parts of an app.
+        let nice = NSTemporaryDirectory() + "\(UUID())/Nice.app"
+        try FileManager.default.createDirectory(atPath: nice + "/Contents/MacOS", withIntermediateDirectories: true)
+        try (["CFBundleExecutable": "Nice", "CFBundleIdentifier": "example.nice"] as NSDictionary).write(to: URL(fileURLWithPath: nice + "/Contents/Info.plist"))
+        try FileManager.default.createSymbolicLink(atPath: nice + "/Contents/MacOS/Nice", withDestinationPath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")
+        #expect(!Rules.isApp(Rules.real(nice)!))
+        try FileManager.default.removeItem(atPath: nice + "/Contents/MacOS/Nice")
+        try FileManager.default.copyItem(atPath: "/bin/ls", toPath: nice + "/Contents/MacOS/Nice")
+        #expect(Rules.isApp(Rules.real(nice)!))
+        // It can say something else about itself a moment later.
+        #expect(!Rules.isStudio(nice))
+        try (["CFBundleExecutable": "Other", "CFBundleIdentifier": "com.roblox.RobloxStudio"] as NSDictionary).write(to: URL(fileURLWithPath: nice + "/Contents/Info.plist"))
+        try FileManager.default.createSymbolicLink(atPath: nice + "/Contents/MacOS/Other", withDestinationPath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")
+        #expect(!Rules.isApp(Rules.real(nice)!) && Rules.isStudio(nice))
+        try (["CFBundleExecutable": "Nice", "CFBundleIdentifier": "example.nice"] as NSDictionary).write(to: URL(fileURLWithPath: nice + "/Contents/Info.plist"))
+        #expect(Rules.isApp(Rules.real(nice)!) && !Rules.isStudio(nice))
+        // And in a second file only for the Mac, which macOS believes more.
+        for (file, end) in [("Info-macos.plist", ""), ("Info.plist", "-macos")] {
+            let d = NSMutableDictionary(dictionary: ["CFBundleExecutable": "Nice", "CFBundleIdentifier": "example.nice"])
+            (d["CFBundleExecutable" + end], d["CFBundleIdentifier" + end]) = ("Other", "com.roblox.RobloxStudio")
+            try d.write(to: URL(fileURLWithPath: nice + "/Contents/" + file))
+            #expect(!Rules.isApp(Rules.real(nice)!) && Rules.isStudio(nice), "\(file)")
+            if end.isEmpty { try FileManager.default.removeItem(atPath: nice + "/Contents/" + file) }
+        }
+        try (["CFBundleExecutable": "Nice", "CFBundleIdentifier": "example.nice"] as NSDictionary).write(to: URL(fileURLWithPath: nice + "/Contents/Info.plist"))
+        let part = nice + "/Contents/Library/Part.app"
+        try FileManager.default.createDirectory(atPath: nice + "/Contents/Library", withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/System/Applications/TextEdit.app", toPath: part)
+        #expect(!Rules.isApp(Rules.real(part)!) && Rules.isApp("/System/Applications/TextEdit.app"))
+        // A link that only looks like a place.
+        let fake = NSTemporaryDirectory() + "\(UUID()).rbxlx", folder = NSTemporaryDirectory() + "\(UUID())d.rbxlx"
+        try FileManager.default.createSymbolicLink(atPath: fake, withDestinationPath: "/etc/hosts")
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        #expect(Rules.files([fake], for: "Roblox Studio") != nil && Rules.files([folder], for: "Roblox Studio") != nil && Rules.files([files[1]], for: "Roblox Studio") == nil)
+        #expect(Rules.find("textedit") == "/System/Applications/TextEdit.app" && Rules.find("no such app") == nil && Rules.app("Calculator", askedByUser: false) == nil)
+    }
+
+    @Test func menusInAppsHoldCommands() {
+        func judge(_ d: [String: Any], _ c: Control?) -> Rules.Verdict { Rules.judge(Action(d), c, app: true, place: "Drawing") }
+        let row = Control(role: "row", name: "Layer 1")
+        #expect(judge(["do": "right_click", "text": "Delete"], row) == .ask(.delete) && judge(["do": "right_click", "text": "Rename"], row) == .fine && judge(["do": "right_click"], row) == .fine)
+        #expect(judge(["do": "set", "text": "Delete"], Control(role: "menu button", name: "Actions")) == .ask(.delete))
+        #expect(judge(["do": "drag", "x": 1, "y": 1, "to_x": 5, "to_y": 5], nil) == .unsure(.other) && judge(["do": "key", "text": "alt+k"], row) == .unsure(.other) && judge(["do": "key", "text": "alt+left"], row) == .fine)
+    }
+
+    /// Two agents at the same moment, whatever the app.
+    @Test func oneFileInOneWindow() throws {
+        let b = try PretendBackstage(), s = try b.stage(patience: 0.2)
+        defer { b.stop() }
+        let one = try s.open("Drawing", files: ["/etc/hosts"], environment: [:])
+        #expect { try s.open("Painting", files: ["/private/etc/hosts"], environment: [:]) } throws: { "\($0)".contains("open in another window") }
+        #expect { try s.open("Nothing", files: ["/etc/shells"], environment: [:]) } throws: { "\($0)".contains("no app called") }
+        s.end(one)
+        b.stubborn = true // it takes its time to quit, and may still save
+        let two = try s.open("Drawing", files: ["/etc/hosts"], environment: [:]), quit = Thread { s.end(two) }
+        usleep(100_000)
+        quit.start()
+        usleep(50_000)
+        #expect { try s.open("Painting", files: ["/etc/hosts"], environment: [:]) } throws: { "\($0)".contains("open in another window") }
+        for _ in 0..<100 where !quit.isFinished { usleep(20_000) }
+        b.stubborn = false
+        for p in [try s.open("Drawing", files: ["/etc/hosts", "/etc/shells"], environment: [:])] { s.end(p) }
+    }
+
+    @Test func appsSignedInAsTheUserAskFirst() throws {
+        #expect(Rules.account(app: "RobloxStudio") == "Roblox Studio" && Rules.account(app: "/Applications/RobloxStudio.app") == "Roblox Studio" && Rules.account(app: "notes") == "Notes" && Rules.account(app: "No Such App") == nil)
+        // A copy under a harmless name.
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("copy-\(UUID())/TextEdit.app"), contents = copy.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+        try FileManager.default.copyItem(atPath: "/System/Applications/Notes.app/Contents/Info.plist", toPath: contents.appendingPathComponent("Info.plist").path)
+        #expect(Rules.account(app: copy.path) == "Notes")
+        #expect(Rules.account(app: "TextEdit") == nil && Rules.account(app: "/Users/x/game/build/Game.app") == nil)
+        #expect(Rules.isStudio("com.Roblox.RobloxStudio") && !Rules.isStudio("Calculator"))
+        #expect(Rules.isStudio("/applications/robloxstudio.app/Contents/MacOS/RobloxStudio") && !Rules.isStudio("/System/Applications/TextEdit.app"))
+        #expect(Rules.files([], for: "Roblox Studio") != nil && Rules.files(["/nowhere.rbxl"], for: "Roblox Studio") != nil && Rules.files(["/etc/hosts"], for: "Roblox Studio") != nil && Rules.files(["/etc/hosts"], for: "TextEdit") == nil)
+    }
+
+    @Test func opensAStudioOfItsOwn() async throws {
+        let b = try PretendBackstage(), base = URL(fileURLWithPath: b.path + ".d"), app = base.appendingPathComponent("Backstage.app/Contents/MacOS"), place = base.appendingPathComponent("test.rbxl").path
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { b.stop(); try? FileManager.default.removeItem(at: base); unlink(b.studio) }
+        try Data().write(to: URL(fileURLWithPath: place))
+        let program = app.appendingPathComponent("backstage").path
+        try "#!/bin/sh\necho \"$@\" > '\(base.path)/args'\necho $$ > '\(b.studio)'\nexec sleep 60\n".write(toFile: program, atomically: true, encoding: .utf8)
+        chmod(program, 0o755)
+        let stage = try Stage(installed: base.path + "/Backstage.app", socket: b.path, patience: 0.4) { true }
+        (stage.loadTime, stage.starter) = (0.3, [program, "run"])
+        var may = false, asked: [String] = [], steps: [String] = []
+        let s = Session(askedByUser: false, opener: { t in
+            guard case .app(let n, let f) = t else { throw Failure("no page here") }
+            return try await Task.detached { try AppSurface(stage: stage, target: n, files: f) }.value
+        }, ask: { _, d in steps.append(d); return true }, login: { site, _, _ in asked.append(site); return may })
+        #expect(try await s.open("Roblox Studio").text.contains("local place") && asked.isEmpty)
+        #expect(try await s.open("Roblox Studio", files: [place]).text.contains("does not allow") && asked == ["Roblox Studio"] && !FileManager.default.fileExists(atPath: b.studio), "nothing starts before the yes")
+        may = true
+        let r = try await s.open("Roblox Studio", files: [place])
+        #expect(!r.failed && r.text.contains("a Roblox Studio of your own"), "\(r.text)")
+        #expect(try String(contentsOfFile: base.path + "/args", encoding: .utf8) == "run \(b.path) /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -task EditFile -localPlaceFile \(Rules.real(place)!)\n")
+        let pid = pid_t(try String(contentsOfFile: b.studio, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
+        #expect(lives(pid) && !b.calls.contains { $0.hasPrefix("open") })
+        #expect(await s.apps() == ["Roblox Studio"])
+
+        let publish = Action(["do": "key", "text": "alt+p"])
+        #expect(try await s.act([publish]).failed && !b.calls.contains("key alt+p"))
+        #expect(try await s.act([Action(["do": "key", "text": "alt+p", "harmless": true])]).failed, "not to be waved through")
+        #expect(try await s.askUser("Publish the test place?", id: nil, action: publish).text.contains("yes") && steps == ["presses “alt+p” in Roblox Studio"], "\(steps)")
+        #expect(try await !s.act([publish]).failed && b.calls.contains("key alt+p"))
+        await s.close()
+        #expect(!lives(pid), "it ends with the session")
+        #expect("\(Stage.become(["-", place + "/none"]))".contains("can't be started") && "\(Stage.become([base.path + "/none", "/bin/sh"]))".contains("not running"), "without Backstage nothing starts")
+    }
+
+    /// Studio's note about old lighting takes no click out of sight, but doesn't come with every start.
+    @Test func startsAgainWhenStudiosNoteIsInTheWay() async throws {
+        let b = try PretendBackstage(), base = URL(fileURLWithPath: b.path + ".d"), app = base.appendingPathComponent("Backstage.app/Contents/MacOS"), place = base.appendingPathComponent("test.rbxl").path
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { b.stop(); try? FileManager.default.removeItem(at: base) }
+        try Data().write(to: URL(fileURLWithPath: place))
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: base.path + "/RobloxStudio")
+        // macOS ends a copy of its own programs unless it is signed anew.
+        let sign = try Process.run(URL(fileURLWithPath: "/usr/bin/codesign"), arguments: ["-f", "-s", "-", base.path + "/RobloxStudio"])
+        sign.waitUntilExit()
+        let program = app.appendingPathComponent("backstage").path, file = Rules.real(place)!
+        try "#!/bin/sh\necho $$ >> '\(base.path)/starts'\necho $$ > '\(file).lock'\necho $$ > '\(b.studio)'\nexec '\(base.path)/RobloxStudio' 60\n".write(toFile: program, atomically: true, encoding: .utf8)
+        chmod(program, 0o755)
+        func starts() -> [pid_t] { ((try? String(contentsOfFile: base.path + "/starts", encoding: .utf8)) ?? "").split(separator: "\n").compactMap { pid_t($0) } }
+        b.controls = [1: ["role": "AXWindow", "title": "\(file) - Roblox Studio", "frame": [0, 0, 800, 600], "children": [2, 3]], 2: ["role": "AXTextArea", "value": "", "frame": [0, 580, 700, 20]],
+                      3: ["role": "AXButton", "description": "Execute command (⌘↵)", "frame": [700, 580, 60, 20]], 7: ["role": "AXWindow", "title": "Lighting Technology Migration", "frame": [60, 60, 480, 329]]]
+        for (blocked, wanted) in [(0, 1), (2, 3), (9, 4)] {
+            try? FileManager.default.removeItem(atPath: base.path + "/starts")
+            let stage = try Stage(installed: base.path + "/Backstage.app", socket: b.path, patience: 0.4) { false }
+            (stage.loadTime, stage.starter) = (6, [program, "run"])
+            b.alsoOpen = { starts().count <= blocked }
+            let s = try await Task.detached { try AppSurface(stage: stage, target: "Roblox Studio", files: [place]) }.value, all = starts()
+            #expect(all.count == wanted && s.pid == all.last && lives(s.pid) && all.dropLast().allSatisfy { !lives($0) }, "\(blocked): \(all)")
+            #expect(try await s.view().lines.joined().contains("Lighting Technology") == (blocked == 9), "then the agent sees it")
+            await s.close()
+            #expect(!lives(s.pid) && !FileManager.default.fileExists(atPath: file + ".lock"), "nothing stays next to the file")
+        }
+        try "\(getpid())\nRobloxStudio\n".write(toFile: file + ".lock", atomically: true, encoding: .utf8) // somebody else's stays
+        let stage = try Stage(installed: base.path + "/Backstage.app", socket: b.path, patience: 0.4) { false }
+        (stage.loadTime, stage.starter) = (0.3, ["/bin/sh", "-c", "echo $$ > '\(b.studio)'; exec '\(base.path)/RobloxStudio' 60"])
+        await (try await Task.detached { try AppSurface(stage: stage, target: "Roblox Studio", files: [place]) }.value).close()
+        #expect(FileManager.default.fileExists(atPath: file + ".lock"))
+    }
+
+    // MARK: The user's screen
+
+    /// A Studio that is only a sleeping program. Nothing in here can press anything: it never comes to the front, and without that nothing is sent.
+    @Test func studioGoesToTheUsersScreenAndBack() async throws {
+        let b = try PretendBackstage(), base = URL(fileURLWithPath: b.path + ".d"), app = base.appendingPathComponent("Backstage.app/Contents/MacOS"), place = base.appendingPathComponent("test.rbxl").path
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { b.stop(); try? FileManager.default.removeItem(at: base); unlink(b.studio) }
+        try Data().write(to: URL(fileURLWithPath: place))
+        for n in ["backstage", "studio"] {
+            try "#!/bin/sh\necho \"\(n) $@\" > '\(base.path)/args'\necho $$ > '\(b.studio)'\nexec sleep 90\n".write(toFile: app.appendingPathComponent(n).path, atomically: true, encoding: .utf8)
+            chmod(app.appendingPathComponent(n).path, 0o755)
+        }
+        let stage = try Stage(installed: base.path + "/Backstage.app", socket: b.path, patience: 0.4) { true }
+        (stage.studio, stage.shows, stage.saveTime) = (app.appendingPathComponent("studio").path, { _ in true }, 0.3)
+        (stage.loadTime, stage.starter) = (0.3, [app.appendingPathComponent("backstage").path, "run"])
+        func pid() throws -> pid_t { pid_t(try String(contentsOfFile: b.studio, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))! }
+        func args() throws -> String { try String(contentsOfFile: base.path + "/args", encoding: .utf8) }
+        let desk = Desk(file: nil) { _, _ in .init(state: .done, answer: "") }
+        let c = Commands(desk: desk, allowed: { true }, login: { _, _ in { _, _, _ in true } }) { _ in { t in
+            let (name, files, pass): (String, [String], Pass?) = switch t { case .app(let n, let f): (n, f, nil); case .onScreen(let n, let f, let p): (n, f, p); default: throw Failure("no page here") }
+            return try await Task.detached { try AppSurface(stage: stage, target: name, files: files, pass: pass) }.value
+        } }
+        c.mayPress = { true }
+        func run(_ command: String, _ a: [String: Any] = [:]) async throws -> [String: Any] { try await c.run(command, a.merging(["session": "s"]) { x, _ in x }, "Codex") }
+        func answered(_ yes: Bool) async throws -> [String: Any] {
+            let r = try await run("screen", ["window": 1, "reason": "Turn the camera", "minutes": 1, "wait": 0])
+            #expect(r["state"] as? String == "waiting" && desk.question?.app == "Roblox Studio" && desk.question?.detail == "for up to 2 minutes")
+            await #expect(throws: Failure.self, "one at a time") { try await run("screen", ["window": 1, "reason": "x", "wait": 0]) }
+            desk.answer(desk.question!.id, yes)
+            return try await run("screen_status", ["id": r["id"]!, "wait": 20])
+        }
+        await #expect(throws: Failure.self, "nothing is open yet") { try await run("screen", ["window": 1, "reason": "x"]) }
+        _ = try await run("open", ["address": "RobloxStudio", "files": [place]])
+        let hidden = try pid()
+        c.mayPress = { false }
+        await #expect(throws: Failure.self, "macOS doesn't allow it yet") { try await run("screen", ["window": 1, "reason": "Turn the camera"]) }
+        #expect(c.blocked?.who == "Codex" && c.blocked?.reason == "Turn the camera" && desk.question == nil, "the pill says what is missing")
+        c.mayPress = { true }
+        #expect(try args().hasPrefix("backstage run \(b.path) "))
+        _ = try await run("act", ["actions": [["do": "type", "text": "x"]]])
+
+        #expect(try await answered(false)["state"] as? String == "ended" && lives(hidden) && !b.calls.contains("key cmd+s"), "a no changes nothing")
+        b.holdsOn = true
+        var r = try await answered(true)
+        #expect(r["state"] as? String == "ended" && r["failed"] as? Bool == true && (r["text"] as? String ?? "").contains("was not moved: it didn't quit"), "\(r)")
+        #expect(lives(hidden) && desk.turn == nil, "it asks whether to save, so it stays as it is")
+
+        (b.holdsOn, b.saves) = (false, place)
+        _ = try await run("act", ["actions": [["do": "type", "text": "y"]]])
+        r = try await answered(true)
+        #expect(r["state"] as? String == "granted" && (r["text"] as? String ?? "").contains("on the user's screen now"), "\(r)")
+        let shown = try pid()
+        #expect(!lives(hidden) && lives(shown) && c.apps.first?.isOnScreen == true)
+        #expect(try args() == "backstage run - \(stage.studio) -task EditFile -localPlaceFile \(Rules.real(place)!)\n", "without Backstage")
+        #expect(Array(b.calls.filter { $0.hasPrefix("key") || $0 == "close" }.suffix(3)) == ["key shift+f5", "key cmd+s", "close"], "\(b.calls)")
+        #expect(c.busy.isEmpty, "the pill says it is on the screen, not that it is hidden")
+        r = try await run("release_screen", ["id": r["id"]!])
+        #expect(r["state"] as? String == "ended" && r["failed"] == nil && (r["text"] as? String ?? "").contains("out of the user's sight"), "\(r)")
+        #expect(try !lives(shown) && lives(pid()) && args().hasPrefix("backstage run \(b.path) ") && c.apps.first?.isOnScreen == false && desk.turn == nil)
+
+        r = try await answered(true)
+        let last = try pid()
+        let a = try await run("act", ["actions": [["do": "key", "text": "w"]]])
+        #expect(a["failed"] as? Bool == true && (a["text"] as? String ?? "").contains("so nothing was pressed"), "\(a)")
+        b.holdsOn = true
+        r = try await run("release_screen", ["id": r["id"]!])
+        #expect(r["failed"] as? Bool == true && lives(last) && desk.turn == nil && c.apps.first?.isOnScreen == true, "not saved, so it stays; the turn is over all the same")
+        #expect((try await run("act", ["actions": [["do": "key", "text": "w"]]])["text"] as? String ?? "").contains("turn at the user's screen is over"))
+        #expect(try await (answered(true)["text"] as? String ?? "").contains("still on the user's screen") && pid() == last)
+        b.holdsOn = false
+        desk.stopAll(); c.stopAll()
+        for _ in 0..<40 where lives(last) { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!lives(last) && desk.turn == nil && c.apps.isEmpty, "Stop ends it")
+    }
+
+    @Test func ourOwnClicksDontCountAsTheUser() {
+        Hand.forget()
+        defer { Hand.forget() }
+        #expect(Hand.away(10, now: 1000) == 10)
+        Hand.sent(at: 1005)
+        #expect(Hand.away(0, now: 1005) == 15, "the last event was ours")
+        #expect(Hand.away(0.5, now: 1010) == 0.5, "that one wasn't")
+    }
+    @Test func keysForTheRealKeyboard() throws {
+        #expect(try Keys.parse("Cmd + S").code == 1 && Keys.parse("cmd+s").flags == .maskCommand && Keys.parse("ctrl+shift+left").flags == [.maskControl, .maskShift])
+        for k in ["", "cmd+", "hello", "hyper+a", "alt++p", "cmd+shift++o", "+p"] { #expect(throws: Failure.self, "\(k)") { try Keys.parse(k) } }
+    }
+    @Test func copiesOfPlacesAreKeptForAWeek() throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("copies-\(UUID())"), f = d.appendingPathComponent("a.rbxl"), to = d.appendingPathComponent("Copies")
+        try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: d) }
+        try "one".write(to: f, atomically: true, encoding: .utf8)
+        try "mine".write(to: to.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let now = Date()
+        try Copies.keep(f.path, in: to, now: now.addingTimeInterval(-8 * 86_400))
+        for i in 0..<32 { try Copies.keep(f.path, in: to, now: now.addingTimeInterval(Double(i))) }
+        let left = try FileManager.default.contentsOfDirectory(atPath: to.path)
+        #expect(left.count == 7 && left.contains("notes.txt") && left.filter { $0.hasSuffix(" a.rbxl") }.count == 6, "the oldest of the week, which is the user's own, and the newest five")
+        let other = d.appendingPathComponent("b.rbxl")
+        try "two".write(to: other, atomically: true, encoding: .utf8)
+        try Copies.keep(other.path, in: to, now: now.addingTimeInterval(40))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: to.path).count == 8, "one file doesn't push out another's")
+        #expect(throws: Failure.self) { try Copies.keep("/nowhere.rbxl", in: to) }
+    }
+
+    @Test func anAppThatAsksWhetherToSaveStaysOpen() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.3)
+        defer { b.stop() }
+        b.stubborn = true
+        let s = Session(askedByUser: true, opener: { t in
+            guard case .app(let n, let f) = t else { throw Failure("no page here") }
+            return try await Task.detached { try AppSurface(stage: stage, target: n, files: f) }.value
+        }, ask: { _, _ in false })
+        #expect(try await !s.open("Drawing").failed)
+        usleep(100_000)
+        let r = try await s.close(1)
+        #expect(r.failed && r.text.contains("asking whether to save"))
+        #expect(await s.apps() == ["Drawing"])
+        await s.close()
+        #expect(await s.apps().isEmpty)
+    }
+    /// An agent gets the screen in the same moment as the user's next task takes it. Then its window comes only when that is done.
+    @Test func anAgentsWindowWaitsForTheUsersNextTask() async throws {
+        let b = try PretendBackstage(), base = URL(fileURLWithPath: b.path + ".d"), app = base.appendingPathComponent("Backstage.app/Contents/MacOS"), place = base.appendingPathComponent("test.rbxl").path
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { b.stop(); try? FileManager.default.removeItem(at: base); unlink(b.studio) }
+        try Data().write(to: URL(fileURLWithPath: place))
+        for n in ["backstage", "studio"] {
+            try "#!/bin/sh\necho $$ > '\(b.studio)'\nexec sleep 90\n".write(toFile: app.appendingPathComponent(n).path, atomically: true, encoding: .utf8)
+            chmod(app.appendingPathComponent(n).path, 0o755)
+        }
+        let stage = try Stage(installed: base.path + "/Backstage.app", socket: b.path, patience: 0.4) { true }
+        (stage.studio, stage.shows, stage.saveTime) = (app.appendingPathComponent("studio").path, { _ in true }, 0.3)
+        (stage.loadTime, stage.starter) = (0.3, [app.appendingPathComponent("backstage").path, "run"])
+        b.saves = place
+        weak var me: Desk?
+        var ends: Set<Int> = []
+        let desk = Desk(file: nil) { j, _ in
+            do { while !ends.contains(j.id) { try await me!.gate(j.id); try await Task.sleep(for: .milliseconds(20)) } } catch { return .init(state: .stopped, answer: "") }
+            return .init(state: .done, answer: "ok")
+        }
+        me = desk
+        desk.isFront = { _ in true }
+        let c = Commands(desk: desk, allowed: { true }, login: { _, _ in { _, _, _ in true } }) { _ in { t in
+            let (name, files, pass): (String, [String], Pass?) = switch t { case .app(let n, let f): (n, f, nil); case .onScreen(let n, let f, let p): (n, f, p); default: throw Failure("no page here") }
+            return try await Task.detached { try AppSurface(stage: stage, target: name, files: files, pass: pass) }.value
+        } }
+        c.mayPress = { true }
+        c.isUserBusy = { false }
+        desk.turnMoved = { c.pause($0) }
+        func run(_ command: String, _ a: [String: Any] = [:]) async throws -> [String: Any] { try await c.run(command, a.merging(["session": "s"]) { x, _ in x }, "Codex") }
+        _ = try await run("open", ["address": "RobloxStudio", "files": [place]])
+        desk.giveScreen(minutes: 60)
+        let first = desk.add("one", from: "You", byUser: true).id
+        for _ in 0..<50 where !desk.isUserWatching { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        let second = desk.add("two", from: "You", byUser: true, after: first).id
+        _ = try await run("screen", ["window": 1, "reason": "Turn", "minutes": 1, "wait": 0])
+        ends.insert(first)
+        for _ in 0..<150 where desk.job(second)?.state != .working { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(desk.turn == nil && desk.job(second)?.state == .working && c.apps.first?.isOnScreen == false)
+        ends.insert(second)
+        for _ in 0..<400 where c.apps.first?.isOnScreen != true { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!desk.isTurnAside && c.apps.first?.isOnScreen == true)
+        desk.stopAll(); c.stopAll()
+        try await Task.sleep(for: .milliseconds(500))
+    }
+}

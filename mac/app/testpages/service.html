@@ -1,0 +1,4 @@
+<!doctype html><meta charset=utf-8><title>Services</title><link rel=stylesheet href=common.css><script src=common.js></script><main>
+<h1>Services</h1><p id=ld>Loading services…</p><table hidden></table>
+<script>window.__state={restarted:[],status:{}};const S={'payments-api':'Healthy','payments-worker':'Degraded','mail-worker':'Healthy'};function draw(){$('table').hidden=false;$('#ld').hidden=true;$('table').innerHTML='<tr><th>Service<th>Status<th></tr>'+Object.entries(S).map(([k,v])=>`<tr><td>${k}<td>${v}<td><button data-k="${k}" ${/ing/.test(v)?'disabled':''}>Restart</button></tr>`).join('');$$('button').forEach(b=>b.onclick=()=>{const k=b.dataset.k;__state.restarted.push(k);S[k]='Restarting…';draw();setTimeout(()=>{S[k]='Starting (1 of 2)';draw()},2500);setTimeout(()=>{S[k]='Healthy, version 5.2.8';__state.status[k]='done';draw()},5000)})}
+document.addEventListener('DOMContentLoaded',()=>setTimeout(draw,2500));</script>

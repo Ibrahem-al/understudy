@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><style>body{font:15px system-ui;padding:12px}.r{opacity:0;transition:opacity .4s}.r.in{opacity:1}</style>
+<h2>Times on Thursday</h2><div id=t></div><p><label>Name <input id=n placeholder="Full name"></label></p><button id=b disabled>Book</button><p id=o></p>
+<script>
+let slot='';const t=document.getElementById('t'),b=document.getElementById('b'),n=document.getElementById('n');
+// The times fade in once they are on the screen, like on many real sites.
+const io=new IntersectionObserver(x=>x.forEach(e=>{if(e.isIntersecting)requestAnimationFrame(()=>e.target.classList.add('in'))}));
+class Slot extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<style>button.on{background:#06c;color:#fff}</style><button><slot></slot></button>';this.shadowRoot.querySelector('button').onclick=e=>{slot=this.textContent;document.querySelectorAll('time-slot').forEach(s=>{const k=s.shadowRoot.querySelector('button');k.className=s==this?'on':'';k.setAttribute('aria-pressed',s==this)});ok()}}}
+customElements.define('time-slot',Slot);
+for(const h of['09:00','11:15','14:00','14:30','16:45']){const s=document.createElement('time-slot');s.textContent=h;s.className='r';t.append(s);io.observe(s)}
+const ok=()=>b.disabled=!(slot&&n.value.trim());n.oninput=ok;
+b.onclick=()=>{parent.postMessage({booked:{slot,who:n.value.trim()}},'*');document.getElementById('o').textContent='Booked. Reference BK-7741'}
+</script>

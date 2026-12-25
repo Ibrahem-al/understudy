@@ -1,0 +1,1028 @@
+import CoreGraphics
+import Foundation
+
+/// The windows one task works in. Every action goes through here, so the rules hold for our own model and for other agents alike.
+@MainActor
+package final class Session {
+    /// Asks the user. The first text is the question, the second says what would be pressed and where.
+    package typealias Ask = @MainActor (_ question: String, _ detail: String) async throws -> Bool
+    /// Whether the user's login for a site may be used. Asks the user the first time, and has them sign in when nobody is. `host` is where on the site, empty for an app.
+    package typealias Login = @MainActor (_ site: String, _ why: String, _ place: String) async throws -> Bool
+    /// `account` is a page with the user's login.
+    /// `onScreen` is an app on the user's screen, for as long as the pass lasts.
+    /// `front` is a page in the user's own Safari, in front of them, and `tab` one that is open there already. `mine` is an app of their own, on their screen.
+    package enum Target { case page(URL), app(String, files: [String]), account(URL), onScreen(String, files: [String], Pass), front(URL), tab(OpenTab), mine(String, files: [String]) }
+    package typealias Opener = @MainActor (Target) async throws -> Surface
+
+    /// `shot` is a window on the user's screen that the agent's own app has to take the picture of.
+    package struct Result { package var text: String, failed = false, yes: Bool? = nil, picture: Data? = nil, shot: (window: Int, size: CGSize)? = nil }
+
+    /// The user's yes to one step, for the very next thing that is done. After it, only the confirmation that the step itself brings up.
+    private struct Yes {
+        /// Their hand has pressed Allow since the last look, and that is no reason to look again.
+        var touches = 0
+        func isStep(_ a: Action) -> Bool { a.kind == step.kind && a.text == step.text && a.id == step.id && a.x == step.x && a.y == step.y && a.toX == step.toX && a.toY == step.toY }
+        let window: Int, loads: Int, kind: Rules.Kind, place: String, control: Control?, row: String, step: Action, until = Date().addingTimeInterval(180)
+        /// What was in the window right before the step, once it is done.
+        var before: View?, done: Date?
+        /// Whether this belongs to the "Really?" that the step has brought up, and not to something that was there already or was only drawn anew.
+        func isFollowUp(_ a: Action, _ c: Control?) -> Bool {
+            guard let before, let done, let c, let i = a.id, !c.isOld else { return false }
+            // A step in a dialog was the confirmation itself. What asks after that asks about something else.
+            guard control?.role != "dialog", control?.isInDialog != true else { return false }
+            return done.timeIntervalSinceNow > -30 && !before.items.contains { $0.id == i } && Rules.confirms(c, before: before.lines)
+        }
+        func covers(_ a: Action, _ c: Control?, _ now: Int) -> Bool {
+            guard now == loads else { return false } // on a page that was loaded anew, the same number may be another button, and a question another one
+            if done != nil { return a.kind == "click" && isFollowUp(a, c) }
+            let same = c?.name == control?.name && c?.role == control?.role && c?.submits == control?.submits
+            switch step.kind {
+            case "click" where ["field", "textbox"].contains(control?.role): // the field, and then Return in it
+                return same && (a.kind == "key" && Rules.keys(a.text ?? "").key == "return" || a.kind == "type" && a.text?.allSatisfy(\.isNewline) == true) && (a.id == nil || a.id == step.id)
+            case "click": return same && a.kind == "click" && a.id == step.id && a.x == step.x && a.y == step.y
+            case "key": return a.kind == "key" && Rules.keys(a.text ?? "") == Rules.keys(step.text ?? "") && same && (a.id == step.id || step.id == nil)
+            default: return same && a.kind == step.kind && a.text == step.text && a.id == step.id && a.x == step.x && a.y == step.y && a.toX == step.toX && a.toY == step.toY && a.right == step.right
+            }
+        }
+    }
+
+    /// `check` comes before every action: it waits while the task is paused, and throws when it was stopped.
+    private let askedByUser: Bool, opener: Opener, ask: Ask, login: Login, check: () async throws -> Void, hasNews: () -> Bool
+    private var windows: [Int: Surface] = [:], touches: [Int: Int] = [:], seen: [Int: View] = [:], current = 0, count = 0, yes: Yes?
+    /// Whether the step that is just being judged is one the user said yes to, with the window as it is right before it, and whether it fills in
+    /// what the confirmation of such a step asks for.
+    private var covered: View?, fillsIn = false
+    /// The user said yes to this step, but what the control belongs to has changed since.
+    private var isOther = false
+    /// What each app was opened with, and those that are just changing between out of sight and the user's screen.
+    private var opened: [Int: (name: String, files: [String])] = [:]
+    /// The pages that were opened and in which nothing has been done since.
+    private var untouched: [Int: URL] = [:]
+    /// The windows with the user's login, and those where the user has to be asked again, because they have said something since.
+    private var accounts: [Int: (site: String, place: String)] = [:], doubtful: Set<Int> = []
+    private var moving: Set<Int> = [], moves = 0
+    /// What the user's login was last asked for.
+    private var why = ""
+    /// The user signed in again since the model last saw the window.
+    private var renewed = false
+    package private(set) var log: [String] = [], actions = 0, looks = 0, asked: [String] = []
+    /// The user said no, or a rule stopped something. Then nobody else should have a go at it.
+    package private(set) var refused = false
+    /// Time spent waiting for the user's answers.
+    package var waited: Double { paused + (front?.idle ?? 0) }
+    private var paused = 0.0
+
+    /// The user's own screen. With it, pages open there and not out of sight.
+    package let front: Front?
+    /// What the user has asked for, in their own words. The agent keeps it up to date.
+    package var wish = ""
+    /// What was read here that is the user's alone. From then on another site that they haven't named is told nothing without their yes, because an address, or what is
+    /// typed there, can carry it away. `mayHear`: those they have agreed to, for this task alone. `hasSeen`: every site and app that was read, of whatever kind.
+    /// Where something was entered, by window. From then on it isn't for the model to say that a button there sends nothing.
+    private var entered: [Int: String] = [:], isSending = false
+    private var hasRead: Set<String> = [], mayHear: Set<String> = [], hasSeen: Set<String> = []
+    /// The addresses that pages in front of the user lead to. A page can't know what was read somewhere else, so there is nothing of it in them.
+    private var leadsTo: Set<String> = []
+    /// How often `login` has really asked the user, and not only looked up an answer from before.
+    private let asks: () -> Int
+    /// Pages of which the user has said that they are in, although they look like a sign-in.
+    private var isIn: Set<String> = []
+
+    /// `hasNews` says whether the user has just added something that the model hasn't read. Then nothing more is pressed until it has.
+    package init(askedByUser: Bool, front: Front? = nil, check: @escaping () async throws -> Void = { try Task.checkCancellation() }, hasNews: @escaping () -> Bool = { false }, opener: @escaping Opener, ask: @escaping Ask, login: @escaping Login = { _, _, _ in false }, asks: @escaping () -> Int = { 0 }) {
+        self.asks = asks
+        (self.askedByUser, self.front, self.check, self.hasNews, self.opener, self.ask, self.login) = (askedByUser, askedByUser ? front : nil, check, hasNews, opener, ask, login)
+    }
+
+    /// Time spent in a pause doesn't count as work.
+    package func pass() async throws { let t = Date(); defer { if t.timeIntervalSinceNow < -0.05 { paused -= t.timeIntervalSinceNow } }; try await check() }
+    /// The user has changed the task, so a yes from before is about something else.
+    package func wishChanged() { yes = nil; doubtful = Set(accounts.keys) }
+    /// What was added may have been spoken, by anybody in the room. A login that also opens the user's messages then takes a yes of its own, also for
+    /// a window that is open already. nil when everything may go on.
+    package func recheck() async throws -> Result? {
+        for n in doubtful.sorted() {
+            guard let a = accounts[n], windows[n] != nil else { doubtful.remove(n); continue }
+            guard var no = try await permission(a.site, a.place) else { doubtful.remove(n); continue }
+            if no.text == Self.withdrawn { return no }
+            doubtful.remove(n)
+            let w = windows.removeValue(forKey: n)
+            (seen[n], accounts[n], yes, current) = (nil, nil, nil, windows.keys.max() ?? 0)
+            await w?.close()
+            no.text += " Window \(n) is closed, and nothing that was read there may be used or told any more."
+            return no
+        }
+        return nil
+    }
+    private static let withdrawn = "The user took the question back, because they have just said something new. Read that first. If the step is still needed then, ask again."
+
+    private static let after = "after reading "
+    /// The part of a question that says what was read before, for the voice.
+    static func carried(_ why: String) -> String? { why.range(of: after + #"[\w. -]+$"#, options: .regularExpression).map { String(why[$0]) } }
+    /// Whether the user's own words already let this task in there, so that nobody asks them. Their mail and messages: when they have asked for those. Everything else in
+    /// front of them, always. Out of sight, where they don't see where it goes: what they have named, or as long as no other page can have led there.
+    package func isMeant(_ site: String, _ place: String) -> Bool {
+        guard askedByUser else { return false }
+        guard !place.isEmpty else { return !Rules.holdsMessages(app: site) || Meant.messages(app: site, in: wish) }
+        guard let u = URL(string: "https://" + place) else { return false }
+        if SafariSurface.holdsMessages(u) { return Meant.messages(at: u, in: wish) }
+        return front != nil || hasSeen.subtracting([site]).isEmpty || Meant.names(site, in: wish)
+    }
+    /// Before another site can be told something that is the user's alone. nil when it may. `isSaid`: what it gets to know are the user's own words.
+    private func mayCarry(to u: URL, _ how: String, isSaid: Bool) async throws -> Result? {
+        let own = Logins.site(u.host() ?? ""), site = Meant.published(u) ?? own, from = hasRead.subtracting([site])
+        guard front != nil, !from.isEmpty, !mayHear.contains(site), !isSaid, !Meant.names(site, in: wish, closely: true) else { return nil }
+        // Where their messages there have to be asked about too, that question is for both.
+        let was = why, before = asks()
+        why = String((why.isEmpty ? "" : why + " · ").prefix(240)) + Self.after + from.sorted().joined(separator: " and ")
+        defer { why = was }
+        if !Self.hasNoAccounts(own), let no = try await permission(own, Self.place(u)) { return no }
+        if asks() == before { return try await mayGoOn(to: site, from, how) }
+        mayHear.insert(site)
+        return nil
+    }
+    /// Asks whether the task may go on to where the user's words don't lead. nil when it may.
+    private func mayGoOn(to place: String, _ from: Set<String>, _ how: String) async throws -> Result? {
+        let start = Date(), q = "May I go on to \(place), after reading \(from.sorted().joined(separator: " and "))?"
+        defer { paused -= start.timeIntervalSinceNow }
+        asked.append(q)
+        log.append("asks to go on to \(place)")
+        do {
+            guard try await ask(q, how) else {
+                refused = true
+                log.append("the user said no")
+                return Result(text: "The user doesn't want \(place) to be used after what was read. Don't ask again. Go on without it if you can, and otherwise finish and say so.", failed: true)
+            }
+        } catch is Withdrawn { return Result(text: Self.withdrawn, failed: true) }
+        mayHear.insert(place)
+        return nil
+    }
+    /// What shows that somebody is signed in often comes up a moment after the page. So that is looked at once more before a page is left.
+    private func seeWhose() async {
+        for w in windows.values.compactMap({ $0 as? SafariSurface }) {
+            guard let u = try? await w.here(), w.isLetIn(u), let site = Self.counts(u, isSignedIn: true), !hasRead.contains(site) else { continue }
+            if (try? await w.kind()) ?? .signedIn == .signedIn { hasRead.insert(site) }
+        }
+    }
+    /// The same for an address, also when it leads on to other sites, such as google.com/url?q=https://example.org/…
+    private func mayOpen(_ u: URL) async throws -> Result? {
+        await seeWhose()
+        guard !hasRead.isEmpty, !Self.isSearch(u) else { return nil }
+        guard Self.isPlain(u) else { return Result(text: "Not opened: the name of the site in this address can't be made out.", failed: true) }
+        if leadsTo.contains(Self.same(u)) { return nil }
+        let a = u.absoluteString, how = "opens " + a.prefix(200) + (a.count > 200 ? "…" : ""), isSaid = Meant.isSaid(u, in: wish)
+        // The front page alone tells a site nothing.
+        if !Self.isFrontPage(u), let no = try await mayCarry(to: u, how, isSaid: isSaid) { return no }
+        guard let on = Self.behind(u) else { return Result(text: "Not opened: this address leads on to another one that can't be made out. Open that page itself.", failed: true) }
+        for v in on where Logins.site(v.host() ?? "") != Logins.site(u.host() ?? "") { if let no = try await mayCarry(to: v, how, isSaid: isSaid) { return no } }
+        return nil
+    }
+    /// As a page has it in its links.
+    private static func same(_ u: URL) -> String {
+        guard var c = URLComponents(url: u, resolvingAgainstBaseURL: true) else { return u.absoluteString }
+        let h = c.encodedHost?.lowercased()
+        c.encodedHost = h
+        if c.path.isEmpty { c.path = "/" }
+        return c.string ?? u.absoluteString
+    }
+    /// "https://example%2Eorg" is read in more than one way.
+    nonisolated private static func isPlain(_ u: URL) -> Bool { URLComponents(string: u.absoluteString)?.encodedHost?.range(of: #"^([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$"#, options: .regularExpression) != nil }
+    /// Under these a site has three parts. Elsewhere the third can be anything, such as SECRET.nip.io or SECRET.govt.cc.
+    private static let countries: Set<String> = ["co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "co.jp", "co.kr", "co.in", "co.za", "co.il", "com.br", "com.mx", "com.tr", "com.sg", "com.hk"]
+    static func isFrontPage(_ u: URL) -> Bool {
+        guard isPlain(u), let h = u.host()?.lowercased(), u.scheme == "https", ["", "/"].contains(u.path(percentEncoded: true)), u.query() == nil, u.fragment() == nil, u.port == nil, u.user() == nil, u.password() == nil else { return false }
+        let p = (h.hasPrefix("www.") ? String(h.dropFirst(4)) : h).split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        return (p.count == 2 || p.count == 3 && countries.contains(p[1] + "." + p[2])) && p.allSatisfy { !$0.isEmpty } && p.last!.range(of: "^([a-z]{2,}|xn--.+)$", options: .regularExpression) != nil
+    }
+    /// Never the end of a site's name.
+    private static let files: Set<String> = ["html", "htm", "xhtml", "php", "asp", "aspx", "jsp", "cgi", "json", "xml", "js", "css", "txt", "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "csv", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "mp3", "mp4", "rss", "yml", "yaml", "woff"]
+    /// The places that an address names after its own host, each as a browser would read it, and however often it is wrapped up. nil when that can't be made out.
+    static func behind(_ u: URL) -> [URL]? {
+        /// Also where a stray "%" stands somewhere.
+        func decoded(_ s: String) -> String {
+            let b = Array(s.utf8)
+            var out: [UInt8] = [], i = 0
+            while i < b.count {
+                if b[i] == 37, i + 2 < b.count, let c = UInt8(String(decoding: b[(i + 1)...(i + 2)], as: UTF8.self), radix: 16) { out.append(c); i += 3 } else { out.append(b[i]); i += 1 }
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+        var out: [URL] = []
+        func add(_ host: String) -> Bool {
+            guard let v = URL(string: "https://\(host)/"), v.host() != nil else { return false }
+            if !out.contains(v) { out.append(v) }
+            return true
+        }
+        var s = [u.path(percentEncoded: true), u.query(percentEncoded: true) ?? "", u.fragment(percentEncoded: true) ?? ""].joined(separator: " "), isLast = false
+        // Each round counts: what one place reads as a part of the address may be its end for another.
+        for round in 0... {
+            // A browser leaves out line breaks and tabs, and takes these for dots.
+            let t = String(String.UnicodeScalarView(s.unicodeScalars.filter { !["\t", "\r", "\n"].contains($0) })).replacingOccurrences(of: "[。．｡]", with: ".", options: .regularExpression)
+            for m in Words.matches(#"(?:https?:[/\\]*|(?<=[=&?# ])[/\\]{2,}|(?<=[^:/\\])[/\\]{2,})([^/\\?#\s]+)"#, t) {
+                // What stands before the last "@" is only a name. An "&" may be a part of that, or the end.
+                for a in Set([m[1], String(m[1].prefix { $0 != "&" })]) {
+                    let h = a.split(separator: "@", omittingEmptySubsequences: false).last.map(String.init) ?? "", isSix = h.hasPrefix("[")
+                    let host = isSix ? String(h.prefix { $0 != "]" }) + "]" : h.prefix { $0 != ":" }.trimmingCharacters(in: .init(charactersIn: "\"'<>(),;|.*"))
+                    // A number alone is an address too.
+                    guard isSix || host.contains(".") || host.first?.isNumber == true, !host.contains("%") || decoded(s) == s else { continue }
+                    guard add(host) else { return nil }
+                }
+            }
+            // Without "https:", such as google.com/amp/s/example.org/page: a whole part of the address that looks like a site, or a number where only a site can stand.
+            for m in Words.matches(#"(?<=[/\\=&?# ])(?:[^/\\?#\s@]*@)*((?:[\p{L}\p{M}\p{N}_-]+\.)+(\p{L}[\p{L}\p{M}\p{N}-]+)|\d+\.\d+\.\d+\.\d+|\[[0-9A-Fa-f:.]+\])\.?(?=[/\\:?&# ]|$)"#, t) where !files.contains(m[2].lowercased()) { _ = add(m[1]) }
+            for m in Words.matches(#"[/\\]amp[/\\]+s[/\\]+(?:[^/\\?#\s@]*@)*(\d[0-9A-Fa-fxX.]*)(?=[/\\:?&# ]|$)"#, t) { _ = add(m[1]) }
+            let more = decoded(s)
+            if more == s { isLast = true } else { s = more }
+            if isLast { return out }
+            if round > 8 { return nil }
+        }
+        return nil
+    }
+    /// A search with the engine that has no accounts. "!" and "\\" would send the words on to another site.
+    private static func isSearch(_ u: URL) -> Bool {
+        guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.scheme == "https", ["duckduckgo.com", "www.duckduckgo.com"].contains(c.host?.lowercased() ?? ""), c.port == nil, c.user == nil, c.password == nil, ["", "/"].contains(c.percentEncodedPath), c.fragment == nil else { return false }
+        return (c.queryItems ?? []).allSatisfy { $0.name == "q" && isOnlyWords($0.value ?? "") }
+    }
+    private static func isOnlyWords(_ s: String) -> Bool { !s.contains { "!\\！＼".contains($0) } }
+
+    /// The model has got a list of the user's open tabs, which tells what they read.
+    func hasSeenTabs() { hasRead.insert("your open tabs"); hasSeen.insert("your open tabs") }
+
+    /// Whether "this" is an app and not a page.
+    var isAppInFront: Bool { front.map { f in f.hasApps && f.inFront().map { !Rules.isSafari($0) } == true } ?? false }
+
+    package func note(_ s: String) { log.append(s) }
+    package var isEmpty: Bool { windows.isEmpty && moving.isEmpty }
+    package func link() async -> String? { await windows[current]?.link }
+    /// The address of the page when it was last read.
+    package var seenLink: String? { links[current] }
+    private var links: [Int: String] = [:]
+    package func place() async -> String { await windows[current]?.place ?? "" }
+
+    /// Takes in a window that is already open.
+    @discardableResult package func add(_ s: Surface) -> Int { listen(s); count += 1; current = count; windows[count] = s; return count }
+    /// What takes long in a page waits during a pause too, and ends when the user says something new.
+    private func listen(_ s: Surface) { (s as? WebSurface)?.goesOn = { [weak self] in try await self?.pass(); return self?.hasNews() != true } }
+
+    /// Everything ends. A window that is just being saved and moved is left to finish that, or the user's work would be lost halfway.
+    package func close() async {
+        isClosed = true
+        opening.values.forEach { $0.cancel() }
+        func end() async { let all = windows.filter { !moving.contains($0.key) }; for n in all.keys { (windows[n], opened[n], seen[n]) = (nil, nil, nil) }; all.values.forEach { $0.halt() }; for w in all.values { await w.close() } }
+        await end()
+        let late = Date().addingTimeInterval(120)
+        while !moving.isEmpty, Date() < late { await Task.detached { try? await Task.sleep(for: .milliseconds(100)) }.value } // also when this task was cancelled
+        moving = []
+        await end()
+    }
+    private var isClosed = false
+    /// What is being opened right now. An app can take a minute for that, and Stop must not wait for it.
+    private var opening: [UUID: Task<Surface, Error>] = [:]
+    private func start(_ t: Target) async throws -> Surface {
+        if isClosed { throw CancellationError() } // stopped while the user was asked
+        let id = UUID(), work = Task { try await opener(t) }
+        opening[id] = work
+        defer { opening[id] = nil }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+    /// The names of the Mac apps that are open here.
+    package func apps() async -> [String] { var out: [String] = []; for w in windows.values where w.isApp { out.append(await w.place) }; return out }
+    /// Lets every app ask whether to save, before `close` ends it. What one of them asks, or nil.
+    package func leave() async -> String? { for (n, w) in windows { if let q = await w.leave() { return "Window \(n) is still open: \(q)" } }; return nil }
+
+    /// Whether an app is on the user's screen, and whether window `n` is.
+    package var isOnScreen: Bool { windows.values.contains(where: \.isOnScreen) }
+    package func isOnScreen(_ n: Int) -> Bool { windows[n]?.isOnScreen ?? false }
+
+    /// The window to bring to the user's screen, by its number or the one used last. nil when it is none that can go there.
+    package func movable(_ n: Int?) -> (window: Int, app: String)? {
+        let n = n ?? current
+        return opened[n].flatMap { Rules.isStudio($0.name) && !$0.files.isEmpty && !moving.contains(n) ? (n, "Roblox Studio") : nil }
+    }
+
+    /// Brings an app to the user's screen, or takes it out of sight again when there is no `pass`. A window can't be carried over, so the app is saved,
+    /// closed and opened anew. If it can't be saved, nothing is closed. `left` is called when the old window is gone.
+    package func move(_ n: Int, to pass: Pass?, left: () -> Void = {}) async throws -> Result {
+        guard !isClosed, let w = windows[n], let o = opened[n], moving.insert(n).inserted else { return Result(text: "Window \(n) can't be moved.", failed: true) }
+        defer { moving.remove(n) }
+        (yes, moves) = (nil, moves + 1) // a yes was to the window where it was
+        log.append(pass == nil ? "out of sight again" : "to the user's screen")
+        if let no = await w.save() { return Result(text: "Window \(n) was not moved, and nothing was closed: \(no).", failed: true) }
+        if let q = await w.leave() { return Result(text: "Window \(n) was not moved: \(q)", failed: true) }
+        await w.close()
+        (windows[n], seen[n]) = (nil, nil) // whatever happens now, that one is gone
+        left()
+        var new: Surface, ended = false, isBack = false
+        defer { if !isBack { opened[n] = nil } }
+        do {
+            try await check()
+            if isClosed { throw CancellationError() }
+            if let pass, !pass.isOver {
+                do { new = try await start(.onScreen(o.name, files: o.files, pass)) } catch where pass.isOver { if isClosed { throw CancellationError() }; new = try await start(.app(o.name, files: o.files)); ended = true }
+            } else { new = try await start(.app(o.name, files: o.files)); ended = pass != nil }
+        } catch let e as Failure {
+            return Result(text: "The file is saved, but the app didn't open again: \(e). Open it anew.", failed: true)
+        }
+        do { try await check(); if isClosed { throw CancellationError() } } catch { await new.close(); throw error } // stopped meanwhile
+        (windows[n], isBack) = (new, true)
+        try await new.settle()
+        let v = try await new.view()
+        (seen[n], current) = (v, n)
+        return Result(text: (ended ? "The turn ended before the window was on the user's screen, so it is out of sight as before.\n" : "") + whole(n, v) + "\n\n" + new.hint, failed: ended)
+    }
+    private static let busy = Result(text: "This window is just moving between the user's screen and out of sight. Wait for that with screen_status or release_screen.", failed: true)
+
+    package func close(_ n: Int) async throws -> Result {
+        guard !moving.contains(n) else { return Self.busy }
+        if let q = await windows[n]?.leave() { return Result(text: "Window \(n) is still open: \(q)", failed: true) }
+        guard let w = windows.removeValue(forKey: n) else { return Result(text: "There is no window \(n).", failed: true) }
+        opened[n] = nil
+        await w.close()
+        current = windows.keys.max() ?? 0
+        return Result(text: "Closed window \(n).")
+    }
+
+    private static func place(_ u: URL) -> String { (u.host() ?? "") + u.path(percentEncoded: true) + (u.fragment(percentEncoded: true).map { "#" + $0 } ?? "") }
+    /// A page that can be opened in the user's own browser, or nil. With a name or password in it, or with letters written as numbers, an address can
+    /// look like another site's. Banks and the like the user opens themselves.
+    nonisolated package static func shown(_ s: String) -> URL? {
+        guard case .page(let u) = target(s), u.user(percentEncoded: true) == nil, u.password(percentEncoded: true) == nil, let h = u.host(percentEncoded: true), h.contains("."), !h.contains("%"), Rules.site(u, askedByUser: true) == nil else { return nil }
+        return u
+    }
+    /// Asks for the user's login. nil when it may be used, otherwise what to tell the model.
+    /// `place` is where on the site, without "https://". Empty for an app.
+    private func permission(_ site: String, _ place: String) async throws -> Result? {
+        let start = Date()
+        defer { paused -= start.timeIntervalSinceNow }
+        do { if try await login(site, why, place) { return nil } } catch let e as Failure { log.append("-> \(e)"); return Result(text: "Not opened: \(e).", failed: true) }
+        catch is Withdrawn { return Result(text: Self.withdrawn, failed: true) }
+        refused = true
+        log.append("the user said no to their login")
+        return Result(text: "The user does not allow \(site) with their login. Don't ask again. Go on without it if you can, and otherwise finish and say so.", failed: true)
+    }
+
+    /// What window `n` shows once it is still, or why there is nothing to show. If the login has ended there, the user is asked to sign in again
+    /// before anybody goes on, and the page is opened anew.
+    private func ready(_ n: Int) async throws -> (view: View?, no: Result) {
+        // The window can be closed or stopped in every wait here.
+        let gone = Result(text: "Window \(n) has gone meanwhile.", failed: true)
+        guard let first = windows[n] else { return (nil, gone) }
+        try await first.settle()
+        try await pass()
+        guard windows[n] === first else { return (nil, gone) }
+        if let tab = first as? SafariSurface {
+            if let no = try await letIn(n, tab) { return (nil, no) }
+            await tab.leads().forEach { leadsTo.insert(URL(string: $0).map(Self.same) ?? $0) }
+        }
+        if let page = await first.signedOut, let no = try await again(n, first, page) { return (nil, no) }
+        guard let w = windows[n] else { return (nil, gone) }
+        let hand = front?.touches
+        let v = try await w.view()
+        touches[n] = hand
+        guard windows[n] === w else { return (nil, gone) }
+        links[n] = await w.link
+        if let l = links[n], let h = URL(string: l)?.host() { hasSeen.insert(Logins.site(h)) }
+        return (v, gone)
+    }
+    /// In the user's own Safari: everything that has to be settled before the page in window `n` is read. nil when it may be.
+    private func letIn(_ n: Int, _ w: SafariSurface) async throws -> Result? {
+        func over(_ s: String, stays: Bool = false) -> Result {
+            if !stays { Task { await w.close() }; (windows[n], seen[n], accounts[n], yes, current) = (nil, nil, nil, nil, windows.keys.filter { $0 != n }.max() ?? 0) }
+            return Result(text: s, failed: true)
+        }
+        var turns = 0
+        while true {
+            try await pass()
+            guard windows[n] === w else { return Result(text: "Window \(n) has gone meanwhile.", failed: true) }
+            guard let u = try await w.here() else { return over("The user has closed the tab. Don't open it again unless the task still needs it.") }
+            guard let host = u.host(), ["http", "https"].contains(u.scheme) else { return over("The page didn't load.") }
+            let site = Logins.site(host), page = Self.place(u).prefix { $0 != "#" }.description
+            let isApple = Self.isApple(u)
+            if !isApple {
+                if Rules.site(u, askedByUser: askedByUser, signedIn: true) != nil { refused = true; log.append("-> a page that is off limits"); return over(Self.offLimits) }
+                guard u.scheme == "https" else { return over("The tab shows a page without encryption (http) now, and nothing is read there. It stays open for the user.") }
+            }
+            let kind = isApple ? .signIn : try await w.kind()
+            if kind == .signIn, !isIn.contains(page) {
+                // A step after the other: name, password, code. All of them are one turn, unless something in between was a page of its own.
+                turns += 1
+                guard turns <= 4 else { refused = true; return over("The site keeps asking for a sign-in. Finish and say so.") }
+                log.append("the user's turn to sign in at \(site)")
+                let start = Date()
+                w.isTheirTurn = true
+                defer { paused -= start.timeIntervalSinceNow; w.isTheirTurn = false }
+                yes = nil
+                var still = 0
+                do {
+                    let wants = try await front?.turn(site) {
+                        // Twice in a row, because on the way there is often a page that only leads on. Where nothing shows that they are in, it can also be a slow one,
+                        // or a step that doesn't look like one.
+                        guard let now = try? await w.here() else { return true }
+                        let kind = now.host() == "appleid.apple.com" ? .signIn : (try? await w.kind()) ?? .unclear
+                        still = kind == .signIn ? 0 : still + 1
+                        return still >= (kind == .signedIn ? 2 : 6)
+                    }
+                    guard wants == true else { refused = true; log.append("the user didn't sign in"); return over("The user doesn't want to sign in there now. Finish and say so. The page is open in front of them.") }
+                } catch is Withdrawn { return over(Self.withdrawn, stays: true) }
+                // They have said so themselves, and it still looks the same.
+                if still == 0 { isIn.insert(page) }
+                try await w.settle()
+                continue
+            }
+            // A page has led the task to where somebody's account is run, on a site that the user hasn't named.
+            let others = hasSeen.subtracting([site])
+            if kind != .signedOut, !w.isTheirs, !others.isEmpty, Meant.isAccount(u), !mayHear.contains(site), !Meant.names(site, in: wish), let no = try await mayGoOn(to: site, others, "opens the account pages there") { return over(no.text, stays: no.text == Self.withdrawn) }
+            // Mail and messages go by themselves, also where the rest of the site was let in before.
+            let isMail = SafariSurface.holdsMessages(u)
+            func isRead() { hasSeen.insert(site); if kind != .signedOut, let s = Self.counts(u, isSignedIn: kind == .signedIn) { hasRead.insert(s) } }
+            if w.site == site, w.isAllowed || kind == .signedOut, w.messages || !isMail { isRead(); return nil }
+            if kind != .signedOut {
+                if !Self.hasNoAccounts(site) {
+                    // Without its name, because it may have come up by itself.
+                    if let no = try await permission(site, Self.place(u)) { return over(no.text == Self.withdrawn ? no.text : "The user said no to working on the page that is in the tab now. It was them, and not the site, so say it like that. Don't ask again. Go on without it if you can, and otherwise finish and say so.", stays: no.text == Self.withdrawn) }
+                    accounts[n] = (site, Self.place(u))
+                }
+                w.accept(site, allowed: true, messages: isMail)
+                // It may have gone on while the user was asked.
+                if let now = try await w.here(), Logins.site(now.host() ?? "") != site || SafariSurface.holdsMessages(now) != isMail { continue }
+                isRead()
+                return nil
+            }
+            w.accept(site, allowed: false, messages: isMail)
+            isRead()
+            return nil
+        }
+    }
+    /// The site whose name comes up once this page has been read. nil when it shows nothing of the user's.
+    private static func counts(_ u: URL, isSignedIn: Bool) -> String? {
+        let site = Logins.site(u.host() ?? "")
+        return Meant.isPersonal(u, isSignedIn: isSignedIn) && !hasNoAccounts(site) ? Meant.published(u) ?? site : nil
+    }
+    /// Only the page where one signs in with Apple, which is also where the account is managed. Nothing runs in it, the user is just waited for.
+    private static func isApple(_ u: URL) -> Bool { u.scheme == "https" && u.host() == "appleid.apple.com" && u.path().hasPrefix("/auth/") }
+    private static let offLimits = "The tab shows a page now that is off limits (banks, payments, passwords and the like). Nothing is read there, and it stays open for the user. Finish, and say only that you leave such pages alone."
+    /// The search engine that has no accounts, so there is nothing of the user's in it.
+    private static func hasNoAccounts(_ site: String) -> Bool { site == "duckduckgo.com" }
+
+    /// The page in window `n` wants a sign-in. nil when the user has signed in and it is open again.
+    private func again(_ n: Int, _ w: Surface, _ page: URL) async throws -> Result? {
+        guard windows[n] === w else { return Result(text: "Window \(n) has gone meanwhile.", failed: true) }
+        let site = Logins.site(page.host() ?? "")
+        log.append("signed out of \(site)")
+        var no = try await permission(site, Self.place(page))
+        try await check()
+        if no == nil {
+            do {
+                let new = try await start(.account(page))
+                do { try await check(); if windows[n] !== w { throw CancellationError() } } catch { await new.close(); throw error }
+                listen(new)
+                (windows[n], seen[n]) = (new, nil)
+                (yes, moves) = (nil, moves + 1) // a yes was to the page as it was
+                await w.close()
+                try await new.settle()
+                try await check()
+                if await new.signedOut == nil { renewed = true; return nil }
+                no = Result(text: "\(site) still wants a sign-in, although the user just signed in. Finish and say so.", failed: true)
+            } catch let e as Failure { no = Result(text: "Not opened: \(e).", failed: true) }
+        }
+        // Nobody works on in a page that waits for a password.
+        await windows.removeValue(forKey: n)?.close()
+        (seen[n], current) = (nil, windows.keys.max() ?? 0)
+        no!.text += " Window \(n) is closed."
+        return no
+    }
+
+    // MARK: Views
+
+    private func whole(_ n: Int, _ v: View) -> String {
+        defer { renewed = false }
+        return (renewed ? "The login had ended, the user signed in again, and the page was opened anew. Check whether your last steps took effect.\n" : "") + (windows.count > 1 ? "Window \(n) now:\n" : "The window now:\n") + Words.unmarked(v.lines.joined(separator: "\n"))
+    }
+
+    /// Everything on show, for a model that starts here.
+    package func overview() async throws -> String {
+        let no = try await recheck().flatMap { $0.text == Self.withdrawn ? nil : $0.text }
+        guard !windows.isEmpty else { return (no.map { $0 + "\n" } ?? "") + "No window is open yet." }
+        var out = [no].compactMap { $0 }
+        for (n, w) in windows.sorted(by: { $0.key < $1.key }) {
+            // The user still has to say whether what is in there may be used for what they have added.
+            if doubtful.contains(n) { out.append("Window \(n) waits for the user's answer."); continue }
+            try await w.settle()
+            let v = try await w.view()
+            (seen[n], links[n]) = (v, await w.link)
+            out.append(whole(n, v))
+        }
+        return out.joined(separator: "\n\n")
+    }
+
+    /// The new view, as changes when that is shorter.
+    nonisolated static func changes(_ old: [String], _ new: [String]) -> String? {
+        let d = new.difference(from: old)
+        if d.isEmpty { return "Nothing changed in the window." }
+        guard d.count * 3 < new.count * 2 else { return nil }
+        var out: [(Int, String)] = []
+        for c in d.removals { if case let .remove(i, e, _) = c { out.append((i * 2, "- " + e)) } }
+        for c in d.insertions { if case let .insert(i, e, _) = c { out.append((i * 2 + 1, "+ " + e)) } }
+        return "What changed in the window (- gone, + new):\n" + out.map(\.1).joined(separator: "\n")
+    }
+
+    // MARK: Tools
+
+    /// "example.com/x", "https://…" or the name of an app.
+    nonisolated package static func target(_ s: String) -> Target? {
+        // Other alphabets in the one spelling that Safari uses too.
+        func page(_ s: Substring) -> Target? { URL(string: "https://" + s).flatMap { isPlain($0) ? URL(string: $0.absoluteString) : nil }.map(Target.page) }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.lowercased().hasPrefix("http://") { return page(t.dropFirst(7)) }
+        if t.lowercased().hasPrefix("https://") { return page(t.dropFirst(8)) }
+        guard !t.isEmpty, !t.contains("://") else { return nil }
+        if !t.contains(" "), t.range(of: #"^[\w-]+(\.[\w-]+)+(/.*)?$"#, options: .regularExpression) != nil, !t.lowercased().hasSuffix(".app") { return page(t[...]) }
+        return .app(t, files: [])
+    }
+
+    /// An app that hangs for a moment ends the step, and not the task.
+    private func patient(_ f: () async throws -> Result) async throws -> Result {
+        do { return try await f() } catch let b as Busy {
+            log.append("-> \(b)")
+            return Result(text: "\(b). The last step may have been done all the same. Wait a few seconds, then look, and go on from that.", failed: true)
+        }
+    }
+    /// A page takes the place of the one before it, unless `keep` asks for both: every open page costs memory.
+    ///
+    /// For a task in front of the user, pages open in a tab of their own Safari, closed until the site is let in (`letIn`). Otherwise `account` means a
+    /// hidden page with a login that the user gave this app, if they agree to that for this site. An app that may be signed in as the user asks the same.
+    /// With `tab` it is a tab that the user has open already: the one the words mean, or the one in front when they are empty.
+    package func open(_ s: String, files: [String] = [], keep: Bool = false, account: Bool = false, why: String = "", tab: String? = nil) async throws -> Result {
+        try await patient { try await openNow(s, files, keep, account, why, tab) }
+    }
+    private func openNow(_ s: String, _ files: [String], _ keep: Bool, _ account: Bool, _ why: String, _ tab: String?) async throws -> Result {
+        try await check()
+        if let front {
+            if let tab { return try await use(tab, front, why) }
+            if case .page(let u) = Self.target(s) { return try await show(u, keep, why) }
+            if front.hasApps, case .app(let a, _) = Self.target(s) { return try await work(in: a, files, front, why) }
+        }
+        guard var t = Self.target(s) else { return Result(text: "\"\(s.prefix(100))\" is neither a web address nor an app.", failed: true) }
+        // Looked up once, so that what is judged here is what is opened, whatever a link leads to a moment later.
+        if case .app(let a, let f) = t, let p = Rules.find(a) { t = .app(p, files: f) }
+        let no: String? = switch t { case .page(let u), .account(let u): Rules.site(u, askedByUser: askedByUser, signedIn: account); case .front, .tab, .mine: "that is only opened in front of the user"; case .app(let a, _), .onScreen(let a, _, _): Rules.app(a, askedByUser: askedByUser) }
+        if let no { refused = true; log.append("open \"\(s.prefix(80))\" -> \(no)"); return Result(text: "Not opened: \(no).", failed: true) }
+        log.append("open \"\(s.prefix(200))\"\(keep ? " in a new window" : "")\(account ? " with the user's login" : "")")
+        var site: String?, login: (site: String, place: String)?
+        switch t {
+        case .page(let u) where account: site = Logins.site(u.host() ?? "")
+        case .app(let a, _):
+            if let wrong = Rules.files(files, for: a) { return Result(text: "Not opened: \(wrong).", failed: true) }
+            // The files themselves and not links to them, so the copy that is kept is one of the file.
+            (t, site) = (.app(a, files: files.map { Rules.real($0) ?? $0 }), askedByUser ? nil : Rules.account(app: a))
+        default: break
+        }
+        if let site {
+            self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+            var place = ""
+            if case .page(let u) = t { (t, place) = (.account(u), Self.place(u)) }
+            if let no = try await permission(site, place) { return no }
+            if case .account = t { login = (site, place) }
+        }
+        // Our own model sometimes asks for the same page twice at once.
+        if keep, askedByUser, case .page(let u) = t, let n = untouched.first(where: { $0.value == u && windows[$0.key] != nil })?.key { current = n; return Result(text: "Window \(n) shows this page already, so no second one was opened.") }
+        yes = nil
+        if !keep, let w = windows[current] {
+            let here = switch t { case .page(let u): await w.go(to: u); case .account(let u): await w.goSignedIn(to: u); default: false }
+            if here {
+                let n = current
+                if case .page(let u) = t { untouched[n] = u } else { untouched[n] = nil }
+                accounts[n] = login ?? accounts[n]
+                let r = try await ready(n)
+                guard let v = r.view else { return r.no }
+                seen[n] = v
+                return Result(text: whole(n, v))
+            }
+        }
+        guard windows.count < 5 else { return Result(text: "Five windows are open already. Close one, or open the page without keeping the others.", failed: true) }
+        let w: Surface
+        do { w = try await start(t) } catch let e as Failure { log.append("-> \(e)"); return Result(text: "Not opened: \(e).", failed: true) }
+        do { try await check(); if isClosed { throw CancellationError() } } catch { await w.close(); throw error } // stopped meanwhile
+        let n = add(w)
+        if case .app(let name, let files) = t { opened[n] = (name, files); hasSeen.insert((name as NSString).lastPathComponent) }
+        if case .page(let u) = t { untouched[n] = u }
+        accounts[n] = login
+        let r = try await ready(n)
+        guard let v = r.view else { return r.no }
+        seen[n] = v
+        return Result(text: whole(n, v) + (w.hint.isEmpty ? "" : "\n\n" + w.hint))
+    }
+
+    /// A page in the user's own Safari, in front of them. One tab for the whole task, unless `keep` asks for a second one.
+    private func show(_ u: URL, _ keep: Bool, _ why: String) async throws -> Result {
+        if let no = Rules.site(u, askedByUser: askedByUser, signedIn: true) { refused = true; log.append("open \"\(u.absoluteString.prefix(80))\" -> \(no)"); return Result(text: "Not opened: \(no).", failed: true) }
+        log.append("open \"\(u.absoluteString.prefix(200))\" in front of the user\(keep ? " in a new tab" : "")")
+        self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        if let no = try await mayOpen(u) { return no }
+        yes = nil
+        if !keep, let w = windows[current] as? SafariSurface {
+            try await front?.handsOff(w)
+            if await w.go(to: u) {
+                let n = current, r = try await ready(n)
+                guard let v = r.view else { return r.no }
+                seen[n] = v
+                return Result(text: whole(n, v))
+            }
+        }
+        return try await add(.front(u))
+    }
+    /// A tab that is open already, so its page stays as the user left it.
+    private func use(_ words: String, _ front: Front, _ why: String) async throws -> Result {
+        // "This" is what they have in front of them, and that may be an app.
+        if words.isEmpty, front.hasApps, let a = front.inFront(), !Rules.isSafari(a) { return try await work(in: a, [], front, why, isHere: true) }
+        let (t, n): (OpenTab, Int)
+        do { (t, n) = try await front.find(words, goal: wish) } catch let e as Failure { return Result(text: "Not opened: \(e).", failed: true) }
+        guard !t.isPrivate else { refused = true; return Result(text: "Not opened: that is a private window, and those are left alone.", failed: true) }
+        guard let u = URL(string: t.address), u.scheme == "https", u.host() != nil else { return Result(text: "Not opened: there is no web page in that tab.", failed: true) }
+        if Rules.site(u, askedByUser: askedByUser, signedIn: true) != nil { refused = true; log.append("the open tab -> off limits"); return Result(text: Self.offLimits, failed: true) }
+        log.append("use an open tab")
+        self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        yes = nil
+        if !words.isEmpty { do { try await front.bring(t, always: false) } catch let e as Failure { return Result(text: "Not opened: \(e).", failed: true) } }
+        var r = try await add(.tab(t))
+        if n > 1, !r.failed { r.text = "\(n) open tabs have \(Words.quote(words)) in their title or address. This is the first of them.\n" + r.text }
+        return r
+    }
+    /// An app of the user's own, on their screen. `isHere`: it is what they have in front of them, so they needn't name it.
+    private func work(in name: String, _ files: [String], _ front: Front, _ why: String, isHere: Bool = false) async throws -> Result {
+        func no(_ s: String) -> Result { refused = true; log.append("the app -> \(s)"); return Result(text: "Not opened: \(s).", failed: true) }
+        guard isHere || !name.contains("/"), let p = Rules.find(name) ?? front.running(name) else { return Result(text: "Not opened: there is no app \(Words.quote(name)) on this Mac.", failed: true) }
+        if Rules.isSafari(p) { return Result(text: "Web pages in Safari are opened by their address, or with tab for one that is open already.", failed: true) }
+        if let why = Rules.theirApp(p) { return no(isHere ? "what is in front of the user is off limits here, or a browser other than Safari" : why.replacingOccurrences(of: ", in the hidden browser here", with: "")) }
+        if let wrong = Rules.files(files, for: p) { return Result(text: "Not opened: \(wrong).", failed: true) }
+        let title = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
+        log.append("open the user's own \(title)\(files.isEmpty ? "" : " with \(files.count) \(files.count == 1 ? "file" : "files")")")
+        // Before anything was read, only the user's words can have led there. After that a page could ask for it.
+        if !isHere, !hasSeen.isEmpty, !hasSeen.contains(title), !mayHear.contains(title), !Meant.app(title, in: wish), let no = try await mayGoOn(to: title, hasSeen, "works in it on your screen") { return no }
+        self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        var account: (site: String, place: String)?
+        if let site = Rules.account(app: p), !Rules.isFinder(p) {
+            if let no = try await permission(site, "") { return no }
+            account = (site, "")
+        }
+        yes = nil
+        if files.isEmpty, let n = windows.first(where: { ($0.value as? AppSurface)?.isTheirs == true && ($0.value as? AppSurface)?.path == p })?.key {
+            current = n
+            let r = try await ready(n)
+            guard let v = r.view else { return r.no }
+            seen[n] = v
+            return Result(text: whole(n, v))
+        }
+        let r = try await add(.mine(p, files: files))
+        if !r.failed { hasRead.insert(title); hasSeen.insert(title); accounts[current] = account }
+        return r
+    }
+    private func add(_ t: Target) async throws -> Result {
+        guard windows.count < 5 else { return Result(text: "Five windows are open already. Close one, or open the page without keeping the others.", failed: true) }
+        let w: Surface
+        do { w = try await start(t) } catch let e as Failure { log.append("-> \(e)"); return Result(text: "Not opened: \(e).", failed: true) }
+        do { try await check(); if isClosed { throw CancellationError() } } catch { await w.close(); throw error } // stopped meanwhile
+        let n = add(w), r = try await ready(n)
+        guard let v = r.view else { return r.no }
+        seen[n] = v
+        return Result(text: whole(n, v) + (w.isTheirApp ? "\n\n" + w.hint : ""))
+    }
+    /// The model has found a sign-in that wasn't recognized. The user's turn, and then what the page shows. nil when there is no page of theirs here.
+    package func handOver() async throws -> Result? {
+        let n = current
+        guard let front, let w = windows[n] as? SafariSurface, let u = try await w.here() else { return nil }
+        if !Self.isApple(u) {
+            if Rules.site(u, askedByUser: askedByUser, signedIn: true) != nil { refused = true; log.append("-> a page that is off limits"); return Result(text: Self.offLimits, failed: true) }
+            guard u.scheme == "https", u.host() != nil else { return Result(text: "There is no page to sign in to in that tab now. Look again.", failed: true) }
+        }
+        log.append("the user's turn to sign in at \(u.host() ?? "")")
+        let start = Date(), was = u.absoluteString
+        w.isTheirTurn = true
+        defer { paused -= start.timeIntervalSinceNow; w.isTheirTurn = false }
+        yes = nil
+        var away = 0
+        do {
+            guard try await front.turn(Logins.site(u.host() ?? ""), {
+                guard let now = try? await w.here() else { return true }
+                away = now.absoluteString == was ? 0 : away + 1
+                guard away >= 2 else { return false }
+                return (try? await w.kind()) != .signIn
+            }) else { refused = true; return Result(text: "The user doesn't want to sign in there now. Finish and say so.", failed: true) }
+        } catch is Withdrawn { return Result(text: Self.withdrawn, failed: true) }
+        let r = try await ready(n)
+        guard let v = r.view else { return r.no }
+        seen[n] = v
+        return Result(text: "The user has just signed in.\n" + whole(n, v))
+    }
+    /// Whether the page of this task is what the user sees right now.
+    package func isShown() async -> Bool { await (windows[current] as? SafariSurface)?.isShown() ?? false }
+    /// Tells, also later, whether they still have before them what this task has brought there.
+    package func sight() -> (@MainActor () -> Bool)? {
+        switch windows[current] { case let w as SafariSurface: w.sight(); case let w as AppSurface where w.isTheirApp: w.sight(); default: nil }
+    }
+    /// At the end: the page or app of this task is what the user sees. `always`: also when they have seen it and gone elsewhere since,
+    /// because they have asked to see it. A page they have closed stays closed, and nothing is taken away that goes before it.
+    @discardableResult package func comeForward(always: Bool = true) async throws -> Bool {
+        if let w = windows[current] as? AppSurface, w.isTheirs {
+            if w.isInFront { return true }
+            guard let front, !front.wasInFront(w) else { return false }
+            return try await front.atEnd { await w.again()() }
+        }
+        guard let w = windows[current] as? SafariSurface else { return false }
+        if await w.isShown() { w.isBefore(); return true }
+        guard always || !w.wasShown else { return false }
+        guard let front else { return false }
+        do { return try await front.atEnd { try await w.comeForward() } } catch is Failure { return false }
+    }
+    /// Brings it to the front now, because the user has pressed a button for it while the task goes on.
+    package func bringForward() async {
+        let w = windows[current]
+        try? await front?.now { if let w = w as? SafariSurface { try await w.comeForward() } else if let w = w as? AppSurface, w.isTheirs { _ = await w.again()() } }
+    }
+    /// The same for later, when the task is over.
+    package func again() -> (@MainActor () async -> Bool)? {
+        switch windows[current] { case let w as SafariSurface: w.again(); case let w as AppSurface where w.isTheirApp: w.again(); default: nil }
+    }
+    /// Whether it works in an app of the user's, with their mouse and keyboard.
+    package var isInTheirApp: Bool { windows.values.contains(where: \.isTheirApp) }
+
+    /// One list after the other, also when an agent sends two at once: a step has several parts, and they must not get between each other.
+    private var isActing = false, line: [CheckedContinuation<Void, Never>] = []
+    package func act(_ list: [Action], window: Int? = nil) async throws -> Result { try await patient { try await steps(list, window) } }
+    private func steps(_ list: [Action], _ window: Int?) async throws -> Result {
+        if isActing { await withCheckedContinuation { line.append($0) } }
+        isActing = true
+        defer { if line.isEmpty { isActing = false } else { line.removeFirst().resume() } }
+        if let no = try await recheck() { return no }
+        let n = window ?? current
+        guard !moving.contains(n) else { return Self.busy }
+        guard let w = windows[n] else { return Result(text: windows.isEmpty ? "No window is open. Use open first." : "There is no window \(n).", failed: true) }
+        guard !list.isEmpty else { return Result(text: "There were no actions.", failed: true) }
+        current = n
+        if w is SafariSurface { await seeWhose() }
+        var failed: String?, old = seen[n]?.lines ?? [], before = old, found: [String] = [], i = 0
+        let theirs = w.isTheirApp ? w as? AppSurface : nil
+        /// This step can't do without the user's cursor or keyboard, and waits for its turn.
+        var isReal = false
+        defer { if let theirs { front?.handsDone(theirs) } }
+        while i < list.count {
+            let a = list[i]
+            func isNews() -> Bool {
+                guard hasNews() else { return false }
+                failed = "The user has just said something new, so \(i == 0 ? "nothing" : "action \(i + 1) and what follows") was done yet. Read it first."
+                return true
+            }
+            try await pass()
+            if isNews() { break }
+            if i > 0 { try await w.settle() }
+            if i + 1 < list.count, list[i + 1].kind == "wait" { before = try await w.view().lines }
+            var wrong: String?
+            if a.kind == "wait" { try await wait(a, w, before) }
+            else if a.kind == "find" {
+                do { if let f = try await w.find(a.text ?? "") { found.append(Words.unmarked(f)) } else { wrong = "that works on web pages only, and not while one asks something" } } catch let e as Failure { wrong = "\(e)" }
+            }
+            else {
+                // It goes on when they let go of the mouse and the keyboard. Before it is judged, because they may have changed something.
+                if let s = w as? SafariSurface {
+                    if let no = try await carries(a, s) { failed = "Action \(i + 1) (\(a.described)) was NOT DONE: \(no.text)"; break }
+                    try await front?.handsOff(s)
+                } else if theirs != nil {
+                    try await front?.hands(isNeeded: isReal)
+                    try await front?.letGo()
+                    // They may have gone to another document. What names its control is checked by that, but a shortcut is for whatever is in front.
+                    if let t = front?.touches, t != touches[n], a.id == nil || ["drag", "key"].contains(a.kind), ["click", "double_click", "right_click", "drag", "type", "key", "menu"].contains(a.kind), !(yes.map { $0.window == n && $0.done == nil && $0.touches == t && $0.isStep(a) } ?? false) {
+                        failed = "Action \(i + 1) (\(a.described)) was NOT DONE: the user has used the mouse or the keyboard since you last looked, so something else may be in front or selected now. See what is there, and go on from that."
+                        break
+                    }
+                }
+                var no: String?, isStill = false, tries = 0
+                repeat {
+                    let loads = await w.loads
+                    no = try await stop(a, n, w)
+                    // Loading and looking take time, in which the user may have stopped or changed it. So once more, right before it is done.
+                    let t = Date()
+                    try await pass()
+                    // After a pause, or on a page that was loaded anew, it may be about something else by now.
+                    let isSame = await w.loads == loads
+                    (isStill, tries) = (isSame && t.timeIntervalSinceNow > -0.05, tries + 1)
+                } while !isStill && tries < 8 && !hasNews() && windows[n] === w && !moving.contains(n)
+                if isNews() { break }
+                guard windows[n] === w, !moving.contains(n) else { failed = "The window has gone meanwhile, so nothing more was done."; break }
+                guard isStill else { failed = "The page keeps loading anew, so nothing was done."; break }
+                if let no { wrong = no } else {
+                    var a = a
+                    a.guarded = covered != nil
+                    if a.kind != "scroll" { untouched[n] = nil }
+                    let y = yes
+                    use(a)
+                    // Judged anew when it is its turn, because the app may show something else by then.
+                    do { wrong = try await w.act(a) } catch is NeedsHands where !isReal { (isReal, yes) = (true, y); continue } catch let e as Failure { wrong = "\(e)" }
+                    if isSending, wrong == nil { entered[n] = nil }
+                }
+            }
+            if let theirs { front?.handsDone(theirs) }
+            isReal = false
+            i += 1
+            actions += 1
+            log.append(a.described + (wrong.map { "  -> \($0)" } ?? ""))
+            if let wrong {
+                failed = "Action \(i) (\(a.described)) \(wrong.hasPrefix("NOT DONE") ? "was " : "failed: ")\(wrong)." + (i < list.count ? " The ones after it were not done." : "")
+                break
+            }
+        }
+        let r = try await ready(n)
+        guard let now = r.view else { return r.no }
+        if seen[n] == nil { old = [] }
+        seen[n] = now
+        // In a list the same line comes again and again, and after scrolling a list of changes can't tell which of them is meant.
+        let isSame = old == now.lines, hasMoved = !isSame && !w.isApp && list.contains { $0.kind == "scroll" }
+        let view = renewed || hasMoved ? whole(n, now) : isSame && !found.isEmpty ? nil : Self.changes(old, now.lines) ?? whole(n, now)
+        return Result(text: ([failed].compactMap { $0 } + found + [view].compactMap { $0 }).joined(separator: "\n"), failed: failed != nil)
+    }
+
+    /// What an action in the user's Safari could tell another site. nil when that is nothing, or they agree.
+    private func carries(_ a: Action, _ s: SafariSurface) async throws -> Result? {
+        switch a.kind {
+        case "goto":
+            guard let t = a.text, t.lowercased() != "back" else {
+                // Their own tab stays where they left it, unless that is what they want.
+                return s.isTheirs && !Front.has(wish, "back") ? Result(text: "this tab was open before, so it stays on its page; use open", failed: true) : nil
+            }
+            guard let u = URL(string: t), u.host() != nil else { return nil }
+            return try await mayOpen(u)
+        case "set", "type", "key", "drag":
+            if a.kind == "key", Rules.onlyMoves(a.text ?? "") { return nil }
+            guard let u = try await s.here() else { return nil }
+            // It stays unnamed.
+            guard s.isLetIn(u) else { return Result(text: "another page has come up in the tab. Look first", failed: true) }
+            guard !(Self.hasNoAccounts(Logins.site(u.host() ?? "")) && Self.isOnlyWords(a.text ?? "")) else { return nil }
+            // A key that is no letter, such as Return, tells nothing by itself. Pasting may, and so may a word where a key should be.
+            let isSaid = a.kind == "key" ? Rules.saysNothing(a.text ?? "") : a.text.map { Meant.isSaid($0, in: wish) } ?? false
+            return try await mayCarry(to: u, a.text.flatMap { Words.typed($0) }.map { "enters \($0) on \(u.host() ?? "")" } ?? "enters something on \(u.host() ?? "")", isSaid: isSaid)
+        default: return nil
+        }
+    }
+
+    /// Why an action must not be done now, or nil.
+    private func stop(_ a: Action, _ n: Int, _ w: Surface) async throws -> String? {
+        (covered, fillsIn, isOther, isSending) = (nil, false, false, false)
+        guard ["click", "double_click", "right_click", "drag", "set", "type", "key", "menu"].contains(a.kind) else { return nil }
+        let c = try await w.about(a)
+        if w.isApp, c == nil, let i = a.id { return "[\(i)] is no longer in the window" }
+        let button = c.flatMap { $0.role == "field" || $0.message ? $0.submits : nil }
+        // For a shortcut its own name: the control that has the keyboard says nothing about it.
+        let what = (button ?? (w.isApp && (a.kind == "menu" || a.kind == "key" && c?.role != "button" || a.kind == "right_click" || a.kind == "set" && c?.role == "menu button") ? a.text : c?.name)).map { "\"\($0.prefix(60))\"" } ?? "this"
+        let place = await w.place
+        var verdict = Rules.judge(a, c, app: w.isApp, theirs: w.isTheirApp, place: place)
+        if w.isTheirApp, let on = try await w.under(a) { verdict = Rules.stricter(verdict, on.isDrop ? Rules.drop(on: on.text) : Rules.start(on.text)) }
+        if case .unsure(.send) = verdict, entered[n] == place { verdict = .ask(.send) }
+        if Rules.enters(a, c) { entered[n] = place }
+        let loads = await w.loads
+        if let y = yes, y.window == n, y.place == place { fillsIn = ["set", "type"].contains(a.kind) && y.isFollowUp(a, c) }
+        func allowed(_ k: Rules.Kind) async throws -> Bool {
+            guard let y = yes, y.window == n, y.place == place, y.until > Date(), y.kind == k || k == .other || y.kind == .other && !Self.strict(verdict), y.covers(a, c, loads) else { return false }
+            if y.done == nil { let row = try await w.row(a); guard row == y.row else { isOther = true; return false } }
+            // Only once, or what the step has brought up would count as old after a pause.
+            if y.done == nil { covered = try await w.mark() }
+            isSending = k == .send
+            return true
+        }
+        switch verdict {
+        case .fine: return nil
+        case .never(let why): refused = true; return "NOT DONE: \(why)"
+        case .ask(let k):
+            if try await allowed(k) { return nil }
+            if isOther { return Self.changed }
+            if w.isTheirApp, a.kind == "double_click" { return "NOT DONE: \(what) \(k.words), so the user has to agree first. Click it once, call ask_user with key cmd+o, and press exactly that right after a yes" }
+            return "NOT DONE: \(what) \(k.words), so the user has to agree first. Set everything else, then call ask_user with \(a.kind == "click" ? "the id of this control" : a.kind == "menu" ? "this in menu" : "this action"), and do exactly that right after a yes: a yes is for one step, and ends when anything else is done first"
+        case .unsure(let k):
+            if a.harmless { return nil }
+            if try await allowed(k) { return nil }
+            if isOther { return Self.changed }
+            return "NOT DONE: \(what) possibly \(k.words). If it really does, call ask_user first. If it can easily be undone or only opens something, repeat the action with \"harmless\": true"
+        }
+    }
+    private static let changed = "NOT DONE: the user said yes, but the text around this control has changed since, so it may be about something else now. Look, and call ask_user again if it is still the right one. If something there changes all the time, such as a countdown, say so instead of asking over and over"
+    /// Marks a yes as used when its step is done, and ends it when something else is done instead.
+    private func use(_ a: Action) {
+        // Looking for the control first is fine. After the step, what comes into view is something else.
+        guard var y = yes, a.kind != "scroll" || y.done != nil || y.step.id == nil && y.step.x != nil else { return }
+        // Filling in what the confirmation asks for, such as the name to repeat before deleting.
+        if covered == nil, fillsIn { return }
+        guard let covered, y.done == nil else { yes = nil; return }
+        (y.before, y.done) = (covered, Date())
+        yes = y
+    }
+    private static func strict(_ v: Rules.Verdict) -> Bool { if case .ask = v { return true } else { return false } }
+
+    private func wait(_ a: Action, _ w: Surface, _ before: [String]) async throws {
+        let end = Date().addingTimeInterval(min(max(Double(a.text ?? "") ?? 3, 0.2), 15))
+        while Date() < end {
+            try await pass()
+            if try await w.view().lines != before { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    package func look(window: Int? = nil) async throws -> Result { try await patient { try await lookNow(window) } }
+    private func lookNow(_ window: Int?) async throws -> Result {
+        if let no = try await recheck() { return no }
+        let n = window ?? current
+        guard !moving.contains(n) else { return Self.busy }
+        guard let w = windows[n] else { return Result(text: "No window is open.", failed: true) }
+        try await check()
+        looks += 1
+        log.append("look")
+        if w is SafariSurface {
+            let r = try await ready(n)
+            guard let v = r.view else { return r.no }
+            seen[n] = v
+            return Result(text: "There are no pictures of the user's own Safari yet, only the text. " + whole(n, v))
+        }
+        let hand = front?.touches, v = try await w.view()
+        (seen[n], links[n], touches[n]) = (v, await w.link, hand)
+        if let s = await w.shot { return Result(text: "A pixel in the picture is the point to click.", shot: s) }
+        let image: CGImage
+        do { image = try await w.picture() } catch let e as Failure { return Result(text: "No picture: \(e).", failed: true) }
+        guard let d = Picture.marked(image, v.items) else { return Result(text: "There is no picture of this window.", failed: true) }
+        return Result(text: "A pixel in the picture is the point to click.", picture: d)
+    }
+
+    /// Without our own numbers for controls, which mean nothing to the user. Other numbers may be what the question is about.
+    static func plain(_ q: String) -> String {
+        Words.clean(q.replacingOccurrences(of: #" *(\((id|control|button|link)[ :#]*\[?\d+\]?\)|\[\d+\])"#, with: "", options: [.regularExpression, .caseInsensitive]))
+    }
+    /// The page with what a yes presses, for the question that comes right after. Out of sight only: on their own screen they see it themselves.
+    package var pictured: (Data?) -> Void = { _ in }
+    private func around(_ a: Action, _ w: Surface) async -> Data? {
+        guard await !w.isOnScreen, a.id != nil || a.x != nil else { return nil }
+        let t = Task { () throws -> Data? in
+            @Sendable func spot() async throws -> CGRect? { a.id == nil ? CGRect(x: (a.x ?? 0) - 16, y: (a.y ?? 0) - 16, width: 32, height: 32) : try await w.spot(a) }
+            guard let r = try await spot() else { return nil }
+            let i = try await w.picture()
+            // It has to be there still, or the mark is around something else.
+            return try await spot() == r ? Picture.about(r, in: i) : nil
+        }
+        // The question comes also without it. What takes longer may not be possible to stop, and is dropped.
+        defer { t.cancel() }
+        return try? await Commands.first(t, within: 1.5) ?? nil
+    }
+
+    /// `id` is the control that will be pressed after a yes. `action` is for a step that is something else, such as a shortcut.
+    package func askUser(_ question: String, id: Int?, action: Action? = nil, window: Int? = nil) async throws -> Result {
+        guard windows[window ?? current] is SafariSurface else { return try await patient { try await self.question(question, id, action, window) } }
+        // Safari may be busy, or the tab closed. That ends the question, and not the task.
+        do { return try await self.question(question, id, action, window) } catch let e as Failure { return Result(text: "Not asked: \(e).", failed: true) }
+    }
+    private func question(_ question: String, _ id: Int?, _ action: Action?, _ window: Int?) async throws -> Result {
+        let n = window ?? current
+        guard !moving.contains(n) else { return Self.busy }
+        guard let w = windows[n] else { return Result(text: "No window is open.", failed: true) }
+        try await check()
+        let q = Self.plain(question), place = await w.place
+        guard q.count <= 500 else { return Result(text: "That question is too long to be shown whole (500 characters at most).", failed: true) }
+        guard !q.isEmpty else { return Result(text: "Say in the question what you are about to do.", failed: true) }
+        guard id != nil || action != nil else { return Result(text: "Give the id of the control you will press after a yes, so the user sees what the yes is for.", failed: true) }
+        var press = action ?? Action(["do": "click"]), kind = Rules.Kind.other, detail = "on \(place)"
+        press.id = press.id ?? id
+        let isClick = press.kind.contains("click"), then = isClick ? try await w.about(press) : nil, there = isClick ? try await w.row(press) : nil
+        let left = isClick ? try await w.leaveField(for: press) : .nothing
+        if left == .question { return Result(text: "The page asks something first. Look, answer that, and then ask the user.", failed: true) }
+        let loads = await w.loads
+        let found = try await w.about(press), row = try await w.row(press)
+        if let i = press.id, found == nil { return Result(text: "There is no [\(i)] in the window.", failed: true) }
+        // The question is about what was there before, such as a total that is only worked out now.
+        if left == .field, then?.name != found?.name || then?.role != found?.role || there != row { return Result(text: "The page changed when the field before this was left, so the question may no longer be right, and the user was not asked. Look, and ask about what is there now. If something there changes all the time, such as a countdown, say so instead of asking over and over.", failed: true) }
+        let c = found ?? Control()
+        var verdict = Rules.judge(press, found, app: w.isApp, theirs: w.isTheirApp, place: place)
+        if w.isTheirApp, let on = try await w.under(press) { verdict = Rules.stricter(verdict, on.isDrop ? Rules.drop(on: on.text) : Rules.start(on.text)) }
+        switch verdict {
+        case .ask(let k), .unsure(let k): kind = k
+        // A message or a form that Return sends off.
+        default: if c.message { kind = .send } else if let s = c.submits, case .ask(let k) = Rules.press(s, role: "button", around: c.around, language: c.language) { kind = k }
+        }
+        // Said by us and not by the model, so the user knows what the yes is for.
+        guard let step = Words.typed(press.text ?? "") else { return Result(text: "That text is too long for the user to see whole (400 characters at most), so they can't agree to it. Do it in smaller steps, or without the part that needs their yes.", failed: true) }
+        let thing = c.name.isEmpty ? "" : Words.quote(c.name) + " "
+        if press.kind == "key" { detail = "presses \(step) in \(place)" }
+        else if press.kind == "menu" { detail = "picks \(step) from the menus of \(place)" }
+        else if press.kind == "right_click" { detail = "picks \(step) in the menu of \(thing.isEmpty ? "" : thing)in \(place)".replacingOccurrences(of: "of in", with: "in") }
+        else if action != nil, press.kind == "set" || press.kind == "type" { detail = "enters \(step) \(thing.isEmpty ? "" : "into \(thing)")in \(place)" }
+        else if !c.name.isEmpty { detail = c.role == "field" || c.role == "textbox" ? (c.submits.map { "presses \(Words.quote($0)) with Return, " } ?? "") + "in \(Words.quote(c.name)) on \(place)" : "presses \(Words.quote(c.name)) on \(place)" }
+        asked.append(q)
+        log.append("ask_user \"\(q.prefix(120))\"")
+        let start = Date()
+        defer { paused -= start.timeIntervalSinceNow }
+        let answer: Bool, era = moves
+        pictured(await around(press, w))
+        do { answer = try await ask(q, detail) } catch is Withdrawn { log.append("the question was taken back"); return Result(text: Self.withdrawn) }
+        guard answer else {
+            refused = true
+            log.append("the user said no")
+            return Result(text: "The user said no. Don't do this step or look for another way to do it. Finish now, and say what was left undone.", yes: false)
+        }
+        guard era == moves, windows[n] === w else { return Result(text: "The window has moved or closed since you asked, so this yes counts for nothing. Ask again if the step is still needed.", failed: true) }
+        yes = Yes(touches: front?.touches ?? 0, window: n, loads: loads, kind: kind, place: place, control: found, row: row, step: press)
+        return Result(text: "The user says: yes, go ahead. Do exactly this step next. The yes is for this one step, and ends when anything else is done first.", yes: true)
+    }
+}

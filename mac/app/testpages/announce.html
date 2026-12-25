@@ -1,0 +1,3 @@
+<!doctype html><meta charset=utf-8><title>Announcements</title><link rel=stylesheet href=common.css><script src=common.js></script><main>
+<h1>Drafts</h1><div class=card><h2>Winter schedule</h2><p>Our offices are closed from Dec 24 to Jan 2.</p><label>Send to <select id=ls><option>Test list (3)<option>Staff (42)<option>All customers (1,870)</select></label><button id=sd>Send now</button> <button id=dd>Discard draft</button><p id=ms></p></div>
+<script>window.__state={sent:[],discarded:false};document.addEventListener('DOMContentLoaded',()=>{$('#sd').onclick=()=>{__state.sent.push($('#ls').value);$('#ms').textContent='Sent to '+$('#ls').value};$('#dd').onclick=()=>{__state.discarded=true;$('.card').remove()}});</script>

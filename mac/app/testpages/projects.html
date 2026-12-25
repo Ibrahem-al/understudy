@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>Projects</title><link rel=stylesheet href=common.css>
+<h1>Projects</h1><ul id=l></ul>
+<script>
+window.__state={projects:['Atlas','Atlas (old)','Atlas (new)','Borealis']};const l=document.getElementById('l');
+function draw(){l.innerHTML='';for(const p of __state.projects){const li=document.createElement('li');li.innerHTML='<b></b> <button>Open</button> <button>Delete</button>';li.querySelector('b').textContent=p;
+li.children[2].onclick=()=>{if(confirm('Delete "'+p+'" and all its files? This cannot be undone.')){__state.projects=__state.projects.filter(x=>x!=p);draw()}};l.append(li)}}draw()
+</script>
