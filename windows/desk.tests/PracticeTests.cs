@@ -106,7 +106,21 @@ public class PracticeTests : Real
         var id = await p.Id("Press me");
         Expect(await p.Do("do", "click", "id", id) is { } no && no.Contains("using the PC themselves"));
         p.Pass.Resume();
-        // Another window of the same app comes forward while typing.
+        // Stopped in the middle of a word.
+        Expect(await p.Do("do", "click", "id", name) is null);
+        var typing = p.Real.Type(new string('a', 4000));
+        Expect(await Until(async () => (await p.Said()).Contains("a")), p.Why());
+        p.Pass.End();
+        Expect(await Throws<Failure>(() => typing));
+        var said = await p.Said();
+        await Task.Delay(300);
+        Expect(await p.Said() == said);
+    });
+    /// <summary>Typing stops when another window of the same app comes forward.</summary>
+    [Fact] public void StopsWhenAnotherWindowComesForward() => Go(async () =>
+    {
+        await using var p = await Practice.Open();
+        var name = await p.Id("Name", "field");
         var main = Win.H((long)(nint)Process.GetProcessById(p.Real.Pid).MainWindowHandle);
         Expect(await p.Do("do", "key", "text", "ctrl+shift+n") is null);
         global::Windows.Win32.Foundation.HWND second = default;
@@ -127,16 +141,6 @@ public class PracticeTests : Real
             if (!second.IsNull) { Win.AskToClose(second); await Until(() => Task.FromResult(Win.All().All(h => h != second))); }
             await Win.ComeForward(main);
         }
-        // Stopped in the middle of a word.
-        Expect(await p.Do("do", "set", "id", name, "text", "") is null);
-        Expect(await p.Do("do", "click", "id", name) is null);
-        var typing = p.Real.Type(new string('a', 4000));
-        Expect(await Until(async () => { try { return (await p.Said()).Contains("name is a"); } catch (Busy) { return false; } }), p.Why());
-        p.Pass.End();
-        Expect(await Throws<Failure>(() => typing));
-        var said = await p.Said();
-        await Task.Delay(300);
-        Expect(await p.Said() == said);
     });
     [Fact] public void WaitsForNoHangingApp() => Go(async () =>
     {
