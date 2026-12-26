@@ -273,7 +273,8 @@ public enum Understudy {
         case .done(_, "done", _, let answer, .opened):
             let rest = told(answer)
             return about + (rest.isEmpty ? "It's open." : rest)
-        case .done(_, "done", _, _, .background): return about + "That's done. It's waiting on the screen."
+        case .done(_, "done", _, let answer, .background):
+            return about + (KeepListening.closingQuestion(answer) == nil ? "That's done. It's waiting on the screen." : "There's a question on the screen.")
         case .done(_, let state, _, let answer, _):
             // "That isn't done. It didn't work: …" says it twice.
             let why = "It didn't work: ", isOurs = state != "done" && answer.hasPrefix(why)

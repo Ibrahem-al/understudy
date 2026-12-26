@@ -328,7 +328,7 @@ package final class Desk {
         while let j = waiting.first(where: { $0.after.flatMap(job).map { $0.state.over && $0.state != .done } ?? false }) {
             over(j.id, .stopped, "The task before it didn't work.")
             // One that went on with another can still be gone on with.
-            if j.follows != nil { edit(j.id) { $0.cut = true } }
+            if j.follows != nil { edit(j.id) { $0.cut = true }; save() }
         }
         for j in waiting {
             let why = blocked(j), busy = jobs.filter { $0.state == .working }.count

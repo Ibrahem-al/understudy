@@ -863,7 +863,8 @@ actor Conversation {
             if let q, !asked.insert("\(q) \(need) \(who) \(text)").inserted { return }
             // A program that asks again and again is announced once.
             if t == nil { let key = who + need.rawValue; if now - (announced[key] ?? -1000) < 120 { return }; announced[key] = now }
-            news.append(News(what: n, job: errands.open.first { $0.task == t }, at: now))
+            // Something waits for them, so it comes before results that are still to be told. Not "Shall I open that page?": a yes to it counts only for what was said last.
+            news.insert(News(what: n, job: errands.open.first { $0.task == t }, at: now), at: need == .switch ? news.endIndex : news.firstIndex { $0.result != nil } ?? news.endIndex)
         case .answered(let q, let t):
             if let q { openQuestions.remove(q) }
             if let m = missing, q != nil ? q == m.q : t == m.task { missing = nil; errands.missing = nil }; if let t { signs[t] = (now, nil) }
@@ -879,8 +880,8 @@ actor Conversation {
             let wanted = job?.goal ?? goal
             if errands.front, shown == .opened, !Understudy.wantsToSee(wanted) { shown = nil }
             let long = (shown != .background || state != "done") && (answer.count > 200 || answer.contains("\n"))
-            // "The same with Berlin": the first list needn't be read out any more. What that one asks nobody has heard, so it isn't open.
-            if state == "done" { news.removeAll { if case .done(let old, _, let goal, _, _) = $0.what, Understudy.includes(wanted, $0.job?.goal ?? goal) { if let i = errands.results.firstIndex(where: { $0.task == old }) { errands.results[i].told = true; errands.results[i].settled = true }; return true } else { return false } } }
+            // "The same with Berlin": the first list needn't be read out any more. What that one asks nobody has heard, so it isn't open. That one of them didn't work is always told, unless it only had a question.
+            if state == "done" { news.removeAll { if case .done(let old, let was, let goal, let said, _) = $0.what, was == "done" || was == "failed" && KeepListening.closingQuestion(said) != nil, Understudy.includes(wanted, $0.job?.goal ?? goal) { if let i = errands.results.firstIndex(where: { $0.task == old }) { errands.results[i].told = true; errands.results[i].settled = true }; return true } else { return false } } }
             note(t, wanted, state, answer)
             // It is in front of them, and there is nothing more to say about it.
             if state == "done", shown == .opened, errands.front, Understudy.isOnlyOpen(answer) { haveHeard(t, byItself: true); return }
@@ -930,7 +931,7 @@ actor Conversation {
         // Nobody can answer, so there is nothing to wait for.
         if resting { return now - agentEnded > 0.6 && now - restBegan > 0.4 }
         // One person who has given a task and said nothing more: they are waiting for just this. Tell it right away with the microphone on, also long ones and questions.
-        if rests, isGiven, now - wokeAt >= 4 || voiceEnded > wokeAt, nameQuestion == nil, cuts == 0, !who.several, case .done = n.what, now - turns.lastSyllable > Self.breath, now - agentEnded > 0.6 { return true }
+        if rests, isGiven, now - wokeAt >= 4 || turns.lastSyllable > wokeAt, nameQuestion == nil, cuts == 0, !who.several, case .done = n.what, now - turns.lastSyllable > Self.breath, now - agentEnded > 0.6 { return true }
         // They have just pressed the key to say something.
         if now - wokeAt < 4 { return false }
         // "Garmin?" is still open, for 8 seconds at most when they are quiet. News in between would hold up that task, and a "yes" after it could mean either.
@@ -1051,7 +1052,7 @@ actor Conversation {
         // From here to the new reply nothing may wait, or the old one could still act.
         if let r = reply, let heard = r.stopped {
             // What Claude hasn't finished may still have been something to do. So it goes along with what they say now. A mere answer doesn't come again.
-            if !isDone(r), r.acting || !r.orders.isEmpty || !r.thought && Understudy.mayMeanATask(r.words) { takeBack(r); tell(.dropped(heard, r.source)) } else { endStopped(r, heard, said) }
+            if !isDone(r), r.acting || !r.orders.isEmpty || !r.thought && Understudy.mayMeanATask((r.carried + r.new).map(\.text).joined(separator: " ")) { takeBack(r); tell(.dropped(heard, r.source)) } else { endStopped(r, heard, said) }
         } else if let r = reply, r.committed != nil, !r.audible {
             if isDone(r) { settle(r, "", said) } else { takeBack(r); if r.mine == true, r.news == nil { givenUp += 1; tell(.dropped("", nil)) } }
         }
@@ -1162,6 +1163,8 @@ actor Conversation {
         reply!.thought = true
         if !r.orders.isEmpty { await carryOut(); return }
         if r.onlyActs { await dropAnswer(id); return }
+        // Without an answer to this nothing is done, so they have to hear it. Only this: an answer in front of it isn't given again.
+        if r.acting, !r.carriedOut, r.needs == nil { let said = await mouth.said, q = "Which one do you mean?"; guard reply?.id == id else { return }; reply!.needs = said.hasSuffix(q) ? q : nil }
         // Behind "Okay" for the rest of what they said.
         if let q = r.asksAgain, !r.asksForFile, !r.asksForName { reply!.silent = false; reply!.needs = [r.needs, q.words].compactMap(\.self).joined(separator: " "); await stillComes(id); await say(q.words, id) }
         if r.ends, !r.bye { reply!.bye = true; await say(Goodbye.words(errands.open, id), id) }

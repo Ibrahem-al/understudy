@@ -318,6 +318,8 @@ import Testing
         for state in ["done", "failed"] { let s = Understudy.spoken(done(state, long + ask + "\nSource: https://example.com/a"), nil, clear: true)!; #expect(s.hasSuffix(ask) && s.count < 1_000 && !s.contains("isn't done"), "\(s.suffix(80))") }
         #expect(Understudy.spoken(done("failed", "Two people are called Sam. Which one?"), nil, clear: true) == "Two people are called Sam. Which one?")
         #expect(Understudy.spoken(done("failed", "Is it open? No, it's closed."), nil, clear: true) == "That isn't done. Is it open? No, it's closed.")
+        let hidden = done("done", "Two dates match. Which one?\nSource: https://example.com/a", .background)
+        #expect(Understudy.spoken(hidden, nil, clear: true) == "There's a question on the screen.")
         // Cut off twice.
         for (state, shown) in [("done", nil), ("failed", nil), ("done", Understudy.Shown.opened)] { #expect(Understudy.brief(done(state, "There are quite a few people here who are called Sam. Which one?", shown), nil, clear: true) == "There's a question on the screen.") }
     }

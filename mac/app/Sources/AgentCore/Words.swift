@@ -239,6 +239,10 @@ package enum Words {
     static func namesSound(_ s: String) -> Bool { s.range(of: #"\b"# + sounding, options: [.regularExpression, .caseInsensitive]) != nil }
     /// Whether it names a game rather than audio or video.
     static func namesGame(_ s: String) -> Bool { s.range(of: gaming, options: [.regularExpression, .caseInsensitive]) != nil }
+    /// "Text Sam I'm late", "Send Sam a message", but not "Open the messages with Sam".
+    static func wantsAMessage(_ s: String) -> Bool {
+        clean(s).range(of: #"^(?:please )?(?:(?:text|message|(?:send|write|draft) (?:an? )?(?:text|message) to) \S|(?:send|write|draft) (?!an? |the |my )\p{L}+(?: \p{L}+)? an? (?:text|message)\b)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
     /// Whether something should be playing at the end, and not only be open. What they said last about it counts.
     static func wantsItToPlay(_ s: String) -> Bool { s.components(separatedBy: Agent.added).reversed().lazy.compactMap(plays).first ?? false }
     /// nil when it says nothing about it.

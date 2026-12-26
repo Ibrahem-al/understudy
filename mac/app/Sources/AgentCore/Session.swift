@@ -101,6 +101,8 @@ package final class Session {
     @MainActor package final class Known {
         fileprivate(set) package var read: Set<String>, seen: Set<String>
         fileprivate var mayHear: Set<String> = []
+        /// For a second try too, or it would write again what the first one has sent.
+        fileprivate var hasWritten = false, toldToWrite = false
         package init(read: Set<String> = [], seen: Set<String> = []) { (self.read, self.seen) = (read, seen) }
     }
     private let known: Known
@@ -111,6 +113,13 @@ package final class Session {
     private var entered: [Int: String] = [:], isSending = false
     /// The same for a message, or where it can't be told what the field is for, once it really was entered. `writes`: where the step at hand does that.
     private var wrote: [Int: String] = [:], writes: String?
+    /// They asked for a message, and nothing was written, sent or asked: to have found the person isn't it. Said only once, since the model may be right.
+    /// Not in a task that goes on: it may have sent the message before.
+    func missesTheMessage() -> Bool {
+        guard askedByUser, !isGoingOn, !known.toldToWrite, !known.hasWritten, asked.isEmpty, !refused, Words.wantsAMessage(wish) else { return false }
+        known.toldToWrite = true
+        return true
+    }
     /// The addresses that pages in front of the user lead to. A page can't know what was read somewhere else, so there is nothing of it in them.
     private var leadsTo: Set<String> = []
     /// How often `login` has really asked the user, and not only looked up an answer from before.
@@ -1197,7 +1206,7 @@ package final class Session {
                     // Judged anew when it is its turn, because the app may show something else by then.
                     do { wrong = try await w.act(a) } catch is NeedsHands where !isReal { (isReal, yes) = (true, y); continue } catch let e as Failure { wrong = "\(e)" }
                     if isEntry, wrong == nil { typed[n] = entryLoads }
-                    if let writes, wrong == nil { wrote[n] = writes }
+                    if let writes, wrong == nil { (wrote[n], known.hasWritten) = (writes, true) }
                     if isSending, wrong == nil { (entered[n], wrote[n]) = (nil, nil) }
                 }
             }

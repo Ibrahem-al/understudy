@@ -465,6 +465,7 @@ package struct Agent {
                     if acted || results.contains(where: { $0["is_error"] as? Bool == true }) { r.text = "Not finished yet: check the result above first, then call done on its own. The user never saw this call, so don't mention it."; break }
                     let ok = input["success"] as? Bool ?? false
                     let answer = input["answer"] as? String ?? ""
+                    if ok, session.missesTheMessage() { r.text = "Not finished yet: nothing was written, sent or asked. If they wanted a message, open the conversation and write it. Otherwise call done again. The user never saw this call, so don't mention it."; break }
                     // A sign-in that we didn't recognize. Theirs to do, and no reason to end.
                     if !ok, front != nil, !session.refused, let by = input["blocked_by"] as? String, ["sign_in", "human_check"].contains(by), handedOver < 3, let back = try await session.handOver(isProof: by == "human_check") { (handedOver, r) = (handedOver + 1, back); break }
                     // Failing for a reason that a cleverer model could get around is worth a second try.

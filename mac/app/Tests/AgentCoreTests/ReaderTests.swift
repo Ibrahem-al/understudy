@@ -291,6 +291,42 @@ private final class CallsThem: URLProtocol {
         (CallsThem.calls, CallsThem.sent) = (calls, [])
         return await Agent(claude: Claude(purse: Purse(limit: 1), answers: CallsThem.self, pace: 200), session: s, models: [.haiku, .sonnet], shows: true, ear: ear).run(goal)
     }
+    /// "Text Sam ..." isn't done when Sam was only searched for. Told once, and a second time it is believed.
+    @Test func findingThePersonIsNoMessage() async {
+        func act(_ kind: String, _ id: Int, _ text: String? = nil) -> (String, [String: Any]) { ("act", ["actions": [["do": kind, "id": id, "text": text as Any?].compactMapValues { $0 }]]) }
+        let search = act("set", 1, "Sam"), choose = act("click", 13), type = act("set", 3, "I'm late"), send = act("click", 4), claim = done("Sent to Sam.")
+        let ask: (String, [String: Any]) = ("ask_user", ["id": 4, "question": "Send “I'm late” to Sam?"])
+        var questions = 0, yes = true
+        func go(_ wish: String, _ calls: [(String, [String: Any])], before: [String] = []) async -> (Chat, Outcome) {
+            questions = 0
+            let chat = Chat(), s = Session(askedByUser: true, opener: { _ in throw Failure("no other window") }, ask: { _, _ in questions += 1; return yes })
+            s.goesOn(from: before)
+            s.add(chat)
+            let o = await run(s, wish, calls)
+            await s.close()
+            return (chat, o)
+        }
+        let goal = "Text Sam I'm late", (chat, o) = await go(goal, [search, claim, choose, type, ask, send, claim])
+        #expect(o.answer == "Sent to Sam." && o.claimed == true && chat.isOnly(to: 3) && questions == 1, "\(o)")
+        #expect(CallsThem.sent.count == 7 && CallsThem.sent[2].contains("nothing was written"))
+        let (_, twice) = await go(goal, [search, claim, done("There's nothing to send.")])
+        #expect(twice.answer == "There's nothing to send." && twice.steps == 3)
+        // Nothing is said about it where a message was written, sent or asked about, or where they wanted none.
+        for (wish, calls) in [("Open the conversation with Sam", [search, claim]), ("Draft a message to Sam saying I'm late", [search, choose, type, claim]), (goal, [search, choose, type, ask, send, claim])] {
+            let (_, o) = await go(wish, calls)
+            #expect(o.answer == "Sent to Sam." && o.steps == calls.count, "\(wish): \(o)")
+        }
+        // It may have been sent before the task was cut off.
+        let (_, later) = await go(goal, [search, claim], before: ["ask_user \"Send it?\" -> yes"])
+        #expect(later.answer == "Sent to Sam." && later.steps == 2)
+        yes = false
+        let (denied, _) = await go(goal, [search, choose, type, ask, claim])
+        #expect(questions == 1 && denied.sent.isEmpty && !CallsThem.sent.contains { $0.contains("nothing was written") })
+    }
+    @Test func whatAsksForAMessage() {
+        for s in ["Text Sam I'm late", "please message Mom that I'm home", "Send a text to Sam Reed: hi", "Send Sam a message saying hi", "Write Sam Reed a text", "Draft a message to Sam"] { #expect(Words.wantsAMessage(s), "\(s)") }
+        for s in ["Open the messages with Sam", "Read my texts", "Send the file to Sam", "Write an essay on otters", "Messages from Sam", "Find the text that Sam sent me", "Make the text bigger"] { #expect(!Words.wantsAMessage(s), "\(s)") }
+    }
     private func done(_ answer: String, _ page: String = "") -> (String, [String: Any]) { ("done", ["success": true, "answer": answer, "page": page]) }
     private func note(_ p: PretendSafari) async -> String? { try? await p.pages.last?.web.evaluateJavaScript("document.getElementById('n')?.value") as? String }
     private static let search: (String, [String: Any]) = ("open", ["target": "https://duckduckgo.com/?q=otters", "read": true])

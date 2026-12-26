@@ -62,7 +62,7 @@ import Testing
 }
 
 /// A window of messages that is only text: conversations on the left with a search field, the one that is open on the right.
-private final class Chat: Surface, @unchecked Sendable {
+final class Chat: Surface, @unchecked Sendable {
     static let all = [("Mom", "Call me when you can", "5:12 PM"), ("Samantha Reed", "See you tomorrow!", "4:40 PM"), ("Leo Hart", "Will do", "1:05 PM"), ("Sam", "Thanks again", "Yesterday"), ("Maya Ortiz", "The invoice is attached", "Yesterday"), ("Parcel Point", "Your code is 4471. Don't share it", "Tuesday"), ("Maya Lund", "See you at the climbing wall?", "Monday"), ("Alex", "Did you see it?", "Sunday")]
     /// `wrote`: in whose conversation something was typed, sent or not.
     var search = "", open: Int?, text = "", sent: [(Int, String)] = [], wrote: Set<Int> = []
