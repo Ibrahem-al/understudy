@@ -6,7 +6,7 @@ import Testing
     func sent(_ o: Understudy.Order) -> String { String(decoding: Understudy.write(o, 3), as: UTF8.self) }
     @Test func orders() {
         #expect(sent(.task("Find \"it\"\nnow")) == "{\"do\":\"task\",\"goal\":\"Find \\\"it\\\"\\nnow\",\"id\":3}\n")
-        #expect(sent(.task("g", after: 12)) == "{\"after\":12,\"do\":\"task\",\"goal\":\"g\",\"id\":3}\n")
+        #expect(sent(.task("g", after: [12])) == "{\"after\":12,\"do\":\"task\",\"goal\":\"g\",\"id\":3}\n"); #expect(sent(.task("g", after: [12, 13])) == "{\"after\":[12,13],\"do\":\"task\",\"goal\":\"g\",\"id\":3}\n")
         #expect(sent(.task("the second one", answers: 12)) == "{\"answers\":12,\"do\":\"task\",\"goal\":\"the second one\",\"id\":3}\n")
         #expect(sent(.task("g", background: true)) == "{\"background\":true,\"do\":\"task\",\"goal\":\"g\",\"id\":3}\n")
         #expect(sent(.task("g", later: true)) == "{\"do\":\"task\",\"goal\":\"g\",\"id\":3,\"later\":true}\n"); #expect(sent(.task("g", with: 12)) == "{\"do\":\"task\",\"goal\":\"g\",\"id\":3,\"with\":12}\n")
@@ -26,6 +26,19 @@ import Testing
         #expect(Understudy.read(#"{"id":4,"tasks":[{"task":13,"goal":"g","state":"waiting","line":1,"why":"w","seconds":31,"spoken":false}]}"#) == .reply(4, .init(jobs: [.init(task: 13, goal: "g", state: .waiting, line: 1, why: "w", seconds: 31, spoken: false)])))
         #expect(Understudy.read(#"{"error":"refused: it isn't Talk Back"}"#) == .refused("refused: it isn't Talk Back"))
     }
+    /// "It's open" is said only of what is open.
+    @Test func opening() {
+        func said(_ line: String) -> String? { if case .reply(_, let r) = Understudy.read(line) { Understudy.opened(r) } else { nil } }
+        #expect(said(#"{"id":1,"ok":true}"#) == "Okay, it's open."); #expect(said(#"{"id":1,"ok":true,"pending":true}"#) == "Okay, I'm opening it.")
+        #expect(said(#"{"id":1,"error":"the page didn’t come up"}"#)?.hasPrefix("I can't open that one.") == true)
+        guard case .news(let n) = Understudy.read(#"{"event":"unopened","task":13}"#) else { Issue.record("no news"); return }
+        #expect(n == .unopened(13) && Understudy.spoken(n, .init(task: 13, goal: "g", name: "the cats"), clear: false)?.hasPrefix("About the cats: I can't open that one.") == true)
+    }
+    @Test func limits() {
+        #expect(Understudy.read(#"{"event":"limit","reached":"day"}"#) == .news(.limit("day"))); #expect(Understudy.read(#"{"event":"limit","reached":null}"#) == .news(.limit(nil)))
+        guard case .reply(1, let r) = Understudy.read(#"{"id":1,"version":5,"limit":"month"}"#), case .reply(1, let none) = Understudy.read(#"{"id":1,"version":5}"#) else { Issue.record("no reply"); return }
+        #expect(r.limit == "month" && none.limit == nil)
+    }
     @Test func events() {
         #expect(Understudy.read(#"{"event":"done","task":13,"state":"done","goal":"g","answer":"a","page":"https://x"}"#) == .news(.done(task: 13, state: "done", goal: "g", answer: "a")))
         #expect(Understudy.read(#"{"event":"question","task":13,"text":"t","detail":"d"}"#) == .news(.question(nil, task: 13, .approve, who: "", text: "t")))      // version 1
@@ -39,7 +52,8 @@ import Testing
 
     /// Version 3: the user's key starts and ends the call, and Understudy's box shows it.
     @Test func calls() {
-        #expect(sent(.hello) == "{\"can\":[\"rest\",\"typing\",\"maybe\",\"quiet\"],\"do\":\"hello\",\"id\":3,\"version\":5}\n"); #expect(sent(.open(13)) == "{\"do\":\"open\",\"id\":3,\"task\":13}\n")
+        #expect(Understudy.read(#"{"event":"micOff","call":7}"#) == .news(.micOff(7)))
+        #expect(sent(.hello) == "{\"can\":[\"rest\",\"typing\",\"maybe\",\"quiet\",\"micOff\"],\"do\":\"hello\",\"id\":3,\"version\":5}\n"); #expect(sent(.open(13)) == "{\"do\":\"open\",\"id\":3,\"task\":13}\n")
         #expect(sent(.call(7, .init(.listening, heard: "go to"))) == "{\"call\":7,\"do\":\"call\",\"heard\":\"go to\",\"id\":3,\"said\":\"\",\"state\":\"listening\"}\n")
         #expect(sent(.level(7, 0.4)) == "{\"call\":7,\"do\":\"level\",\"level\":0.4}\n")
         #expect(sent(.call(nil, .init(.off, problem: "no"))) == "{\"do\":\"call\",\"heard\":\"\",\"id\":3,\"problem\":\"no\",\"said\":\"\",\"state\":\"off\"}\n")
@@ -292,6 +306,19 @@ import Testing
     @Test func waitsForWhatRuns() {
         for t in ["Look up the weather when you're done with that.", "When they're both done, open YouTube", "After that, show me the trains", "Once everything's finished, close the tabs", "Okay, and when that's done open the news"] { #expect(Understudy.waitsForTheOthers(t), "\(t)") }
         for t in ["Look up the weather", "Go there and then log in", "Tell me when it's open", "After lunch I'll need the train prices", "Look up when the shop is open"] { #expect(!Understudy.waitsForTheOthers(t), "\(t)") }
+    }
+
+    /// "Both" and "all" are every one of them, and not only the one that was asked for last.
+    @Test func waitsForAllOfThem() {
+        for t in ["When both are finished, close all tabs", "When they're both done, open YouTube", "Once everything's finished, close the tabs", "After all of them are done, quit Safari", "Find a hotel and a flight, and when both searches are done, close the tabs", "After both, play music", "As soon as the others are through, show me the news", "Close all tabs when you're done with everything", "Close all tabs when you are finished with both", "Once you've finished with all of them, open Notes", "After you're done with them, play music", "When you're done with all, close all tabs"] { #expect(Understudy.waitsForAll(t), "\(t)") }
+        for t in ["When that's done, close all tabs", "After that, close both windows", "Look up the weather when you're done with that", "Close all tabs when you're done with this", "Close all tabs when you're done with it", "Close all tabs and then open the news"] { #expect(!Understudy.waitsForAll(t), "\(t)") }
+    }
+    /// What comes after others of the same breath: their numbers, and how many of them wait for an answer themselves.
+    @Test func comesBehindOthers() {
+        func same(_ a: (tasks: [Int], waiting: Int), _ tasks: [Int], _ waiting: Int) -> Bool { a.tasks == tasks && a.waiting == waiting }
+        #expect(same(Understudy.behind(0, of: [4, 5]), [], 0) && same(Understudy.behind(1, of: [4, 5]), [5], 0) && same(Understudy.behind(2, of: [4, 5]), [4, 5], 0))
+        #expect(same(Understudy.behind(1, of: [4, nil]), [], 1) && same(Understudy.behind(2, of: [4, nil]), [4], 1), "not the one before that")
+        #expect(same(Understudy.behind(1, of: []), [], 0) && same(Understudy.behind(3, of: [4]), [4], 0))
     }
 
     @Test func namesWithoutAnArticle() {

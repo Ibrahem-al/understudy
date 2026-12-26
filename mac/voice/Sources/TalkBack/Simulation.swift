@@ -266,7 +266,7 @@ enum Simulation {
                                 case .order(.settings): v.kinds.append("settings")
                                 case .asksAgain(let q, _): v.kinds.append("asks again"); v.text += " " + q
                                 case .notMeant: v.kinds.append("quiet")
-                                case .order(.start(let goal, let name, let after, let previous, let later, let file, let hidden)): v.kinds.append("task" + (file == nil ? "" : " with file") + (after.map { " after \($0)" } ?? "") + (previous ? " after that" : "") + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(goal) (\(name))\(file.map { " file “\($0.name)” in “\($0.folder)” kind “\($0.kind)”" } ?? "")>"
+                                case .order(.start(let goal, let name, let after, let previous, let later, let file, let hidden)): v.kinds.append("task" + (file == nil ? "" : " with file") + (after.isEmpty ? "" : " after \(after.map(String.init).joined(separator: " and "))") + (previous > 1 ? " after those" : previous > 0 ? " after that" : "") + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(goal) (\(name))\(file.map { " file “\($0.name)” in “\($0.folder)” kind “\($0.kind)”" } ?? "")>"
                                 case .order(.answer(let t, let words, let whole, let later, let hidden)): v.kinds.append("answers \(t)" + (later ? " later" : "") + (hidden ? " in background" : "")); v.text += " <\(words)> or else <\(whole)>"
                                 case .order(.change(let t, let what)): v.kinds.append("change \(t)"); v.text += " <\(what)>"
                                 case .order(.pause(let t)): v.kinds.append("pause" + all(t))

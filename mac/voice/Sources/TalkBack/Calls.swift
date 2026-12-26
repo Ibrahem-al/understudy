@@ -72,6 +72,8 @@ import TalkCore
         case .quiet(let number):
             key?.forget()
             if let a = asked, number == nil || number == a.number { call?.quiet() }
+        case .micOff(let number):
+            if let a = asked, number == nil || number == a.number { call?.micOff() }
         case .typing(let number):
             // They have begun to type: the microphone goes off, also while the call is still loading.
             if let a = asked, number == nil || number == a.number { stopListening() }

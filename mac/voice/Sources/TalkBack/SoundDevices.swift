@@ -89,17 +89,26 @@ final class SoundDevices: CallDevices, @unchecked Sendable {
             capture = c
         }
     }
+    /// Retries an audio-device operation on `queue` until it succeeds, stops, or runs out of tries.
+    static func retry(_ tries: Int, delay: TimeInterval = 0.4, on queue: DispatchQueue, active: @escaping @Sendable () -> Bool, work: @escaping @Sendable () throws -> Void, failed: @escaping @Sendable (Error) -> Void) {
+        guard active() else { return }
+        do { try work() } catch {
+            if tries > 1 { queue.asyncAfter(deadline: .now() + delay) { retry(tries - 1, delay: delay, on: queue, active: active, work: work, failed: failed) } }
+            else { failed(error) }
+        }
+    }
     /// The device may still be busy, for example right after another call.
     private func openRest(tries: Int = 4) {
-        guard running, !restarting, engine == nil, !stopped.withLock({ $0 }) else { return }
-        do {
-            try open()
-            if !usesEchoCancellation { playWaiting() } else { let e = engine; queue.asyncAfter(deadline: .now() + 4) { [weak self] in if let self, self.engine === e { self.playWaiting() } } }      // no sound from voice processing: talk anyway
-        } catch {
-            closeRest()
-            if tries > 1 { queue.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.openRest(tries: tries - 1) }; return }
+        Self.retry(tries, on: queue, active: { [weak self] in guard let self else { return false }; return running && !restarting && engine == nil && !stopped.withLock { $0 } }, work: { [weak self] in
+            guard let self else { return }
+            do {
+                try open()
+                if !usesEchoCancellation { playWaiting() } else { let e = engine; queue.asyncAfter(deadline: .now() + 4) { [weak self] in if let self, self.engine === e { self.playWaiting() } } }      // no sound from voice processing: talk anyway
+            } catch { closeRest(); throw error }
+        }, failed: { [weak self] error in
+            guard let self else { return }
             close(); running = false; dead.withLock { $0 = true }; onTrouble(error.localizedDescription)
-        }
+        })
     }
     /// From the plain microphone to the one with voice processing, which gives nothing or silence at first and may stop once more: it takes over when it has run for a quarter
     /// of a second and gives sound (or after a second, if the microphone is muted). Until then the agent doesn't talk, because it would hear itself.
@@ -195,10 +204,11 @@ final class SoundDevices: CallDevices, @unchecked Sendable {
 
     private func reopen(tries: Int) {
         queue.asyncAfter(deadline: .now() + 0.4) { [self] in
-            guard running else { restarting = false; return }
-            do { try openMicrophone(); restarting = false; openRest() } catch {
-                if tries > 1 { reopen(tries: tries - 1) } else { restarting = false; close(); running = false; dead.withLock { $0 = true }; onTrouble(error.localizedDescription) }
-            }
+            Self.retry(tries, on: queue, active: { [self] in if !running { restarting = false; return false }; return true }, work: { [self] in
+                try openMicrophone(); restarting = false; openRest()
+            }, failed: { [self] error in
+                restarting = false; close(); running = false; dead.withLock { $0 = true }; onTrouble(error.localizedDescription)
+            })
         }
     }
 

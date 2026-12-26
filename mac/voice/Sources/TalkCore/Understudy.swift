@@ -68,8 +68,14 @@ public enum Understudy {
         case listen(Int?), hush(Int?)
         /// They pressed the key while this app was talking: be quiet at once, and go on listening in the same call.
         case quiet(Int?)
+        /// The shortcut while thinking. Finish the spoken wish without waiting for them to type.
+        case micOff(Int?)
         /// They have begun to type into the box: the microphone of this call has to go off, and the call goes on.
         case typing(Int?)
+        /// They wanted to see the page of this task, which is over. It was on its way, and then it didn't come up.
+        case unopened(Int)
+        /// What they have set as the limit for Claude is used up, for this "day" or "month". Nil: it isn't.
+        case limit(String?)
     }
     /// What Understudy's box shows of a call. Only for showing: never a task or a yes.
     public struct Showing: Codable, Equatable, Sendable {
@@ -79,13 +85,13 @@ public enum Understudy {
         public init(_ state: State, heard: String = "", said: String = "", problem: String? = nil) { (self.state, self.heard, self.said, self.problem) = (state, heard, said, problem) }
     }
     public enum Order: Codable, Equatable, Sendable {
-        case hello, warm, status
+        case hello, warm, status, playing
         /// They may have asked for this, and may still go on. Nothing of it may show, and nothing happens. The same words as a `task` make it real; without them it is dropped.
         case maybe(String)
-        /// It starts at once, and an earlier one that is in its way steps aside. `after`: not before that one is over. `with`: said in the same breath as that one, so it
+        /// It starts at once, and an earlier one that is in its way steps aside. `after`: not before all of these are over. `with`: said in the same breath as that one, so it
         /// comes right behind it and doesn't push it away. `later`: at the end of the line, and if nothing else runs, when they say go.
         /// `answers`: this is only what they say to the question that task ended with, word for word. It goes on with the wish of that one.
-        case task(String, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool = false, answers: Int? = nil)
+        case task(String, after: [Int] = [], with: Int? = nil, later: Bool = false, background: Bool = false, answers: Int? = nil)
         case tell(Int, String), pause(Int?), resume(Int?), move(Int, line: Int), stop(Int?)
         /// Go for all that were kept for later, one after the other.
         case go
@@ -110,6 +116,12 @@ public enum Understudy {
         public var recent: [String] = []
         /// The new task stays out of sight.
         public var background = false
+        /// It is on its way, and nobody knows yet whether it gets there.
+        public var pending = false
+        /// The limit for Claude that is used up.
+        public var limit: String?
+        /// Whether something plays that a pause would stop.
+        public var playing = false
         public init(version: Int? = nil, task: Int? = nil, state: Job.State? = nil, line: Int? = nil, which: [Int] = [], jobs: [Job] = [], error: String? = nil) {
             (self.version, self.task, self.state, self.line, self.which, self.jobs, self.error) = (version, task, state, line, which, jobs, error)
         }
@@ -125,11 +137,12 @@ public enum Understudy {
         case .level(let n, let v): d = ["do": "level", "call": n, "level": NSDecimalNumber(string: String(v))]
         case .spent(let v): d = ["do": "spent", "dollars": NSDecimalNumber(string: String(format: "%.7f", v))]
         // It can go on with the microphone off, and switches it off when they begin to type.
-        case .hello: d["do"] = "hello"; d["version"] = 5; d["can"] = ["rest", "typing", "maybe", "quiet"]
+        case .hello: d["do"] = "hello"; d["version"] = 5; d["can"] = ["rest", "typing", "maybe", "quiet", "micOff"]
         case .warm: d["do"] = "warm"
         case .maybe(let goal): d["do"] = "maybe"; d["goal"] = goal
         case .status: d["do"] = "status"
-        case .task(let goal, let after, let with, let later, let background, let answers): d["do"] = "task"; d["goal"] = goal; d["after"] = after; d["with"] = with; d["answers"] = answers; if later { d["later"] = true }; if background { d["background"] = true }
+        case .playing: d["do"] = "playing"
+        case .task(let goal, let after, let with, let later, let background, let answers): d["do"] = "task"; d["goal"] = goal; if !after.isEmpty { d["after"] = after.count == 1 ? after[0] : after }; d["with"] = with; d["answers"] = answers; if later { d["later"] = true }; if background { d["background"] = true }
         case .tell(let task, let text): d["do"] = "tell"; d["task"] = task; d["text"] = text
         case .pause(let task): d["do"] = "pause"; d["task"] = task
         case .resume(let task): d["do"] = "resume"; d["task"] = task
@@ -162,13 +175,17 @@ public enum Understudy {
         case "listen"?: return .news(.listen(d["call"] as? Int))
         case "hush"?: return .news(.hush(d["call"] as? Int))
         case "quiet"?: return .news(.quiet(d["call"] as? Int))
+        case "micOff"?: return .news(.micOff(d["call"] as? Int))
         case "typing"?: return .news(.typing(d["call"] as? Int))
+        case "unopened"?: return task.map { .news(.unopened($0)) } ?? .other
+        case "limit"?: return .news(.limit(d["reached"] as? String))
         default: return .other
         }
         if let id = d["id"] as? Int {
             let list = d["tasks"] as? [Any] ?? []
             var r = Reply(version: d["version"] as? Int, task: task, state: (d["state"] as? String).flatMap(Job.State.init), line: d["line"] as? Int, which: d["stopped"] as? [Int] ?? list.compactMap { $0 as? Int }, jobs: list.compactMap(Job.init), error: d["error"] as? String)
-            r.listen = d["listen"] as? Bool ?? false; r.call = d["call"] as? Int; r.can = Set((d["can"] as? [String] ?? []).compactMap(Can.init)); r.background = d["background"] as? Bool ?? false
+            r.playing = d["playing"] as? Bool ?? false
+            r.listen = d["listen"] as? Bool ?? false; r.call = d["call"] as? Int; r.can = Set((d["can"] as? [String] ?? []).compactMap(Can.init)); r.background = d["background"] as? Bool ?? false; r.limit = d["limit"] as? String; r.pending = d["pending"] as? Bool ?? false
             r.recent = (d["recent"] as? [Any] ?? []).prefix(20).compactMap { ($0 as? String).map { String($0.prefix(400)) } }; return .reply(id, r)
         }
         return (d["error"] as? String).map(Line.refused) ?? .other
@@ -249,8 +266,9 @@ public enum Understudy {
     public static func spoken(_ news: News, _ job: Job?, clear: Bool, deaf: Bool = false) -> String? {
         let about = clear ? "" : job.map(Self.about) ?? ""
         switch news {
-        case .here, .answered, .started, .aside, .typed, .listen, .hush, .quiet, .typing: return nil
+        case .here, .answered, .started, .aside, .typed, .listen, .hush, .quiet, .micOff, .typing, .limit: return nil
         case .doing: return job.flatMap { progress($0, clear: clear) }
+        case .unopened: return about + unopened
         case .question(_, let task, let need, let who, let text):
             // Another program: only who wants what, never its own words.
             if task == nil {
@@ -322,6 +340,10 @@ public enum Understudy {
         return SpokenText.words(full).count <= SpokenText.words(short).count ? full : short
     }
 
+    /// What is said when they want to see the page of a task that is over. Never that it is open before it is there.
+    public static func opened(_ r: Reply) -> String { r.error != nil ? unopened : r.pending ? "Okay, I'm opening it." : "Okay, it's open." }
+    private static let unopened = "I can't open that one. Have a look at the screen, the result is there."
+
     /// What is said when tasks were handed over. `later`: they wanted it later. `turn` only varies the words.
     public static func taken(_ tasks: [Reply], after: Bool, later: Bool = false, front: Bool = false, _ turn: Int) -> String {
         let waiting = tasks.filter { $0.state == .waiting }, kept = tasks.count { $0.state == .paused }
@@ -380,14 +402,15 @@ public enum Understudy {
     }
 
     /// Plainly something to do, look up or know, so Apple's model would only hand it on. Nil answers nothing by itself: then that model decides.
-    public static func isForHaiku(_ text: String) -> Bool {
+    public static func isForHaiku(_ text: String, tasksOnly: Bool = false) -> Bool {
         guard !text.contains("\n") else { return false }
         let w = SpokenText.words(text).joined(separator: " ").replacing(#/^((hey|hi|okay|ok|alright|well|so|and|oh|no|yeah|yes|great|cool|now|then|um|uh|also|just|please|quickly|under ?study|talk ?back|can you|could you|would you|will you|can we|let's|go ahead and|i want you to|i need you to|i'd like you to|help me) )+/#, with: "")
             // "In Notes, add a line".
             .replacing(#/^in (my |the |this )?\w+ (\w+ )?(?=(add|write|type|make|change|create|open|select|delete|remove|find|click|press|put|set|turn|save|start|show|move|rename|copy|paste|insert|play|go) )/#, with: "")
         // Small talk stays on this Mac: whatever is about the two of them, or about how they are.
         if w.firstMatch(of: #/^(go to sleep|go on|what's (up|new|good|wrong)$|tell me (about yourself|more about you)|see you|look at you)\b|\b(your name|you feel|you doing|are you|do you (like|think|feel|have|know me)|about you|going on|it going|up with you)\b/#) != nil { return false }
-        return w.firstMatch(of: #/^((go|navigate|head|scroll|get me|take me) (to|back|down|up|over|into)|(open|show|find|play|pause|mute|unmute|skip|close|reopen|minimize|maximize|book|order|buy|search|google|look (up|for|at)|look (it|that|this|something) up|check|compare|download|upload|install|rename|move|delete|remove|change|undo|redo|select|quit|highlight|insert|click|press|type|fill|sign (me )?(in|into|up|out)|log (me )?(in|into|out)|turn (it|that|this|the|my|on|off|up|down)|switch|bring|pull up|send|write|create|make|set|start|add|put|run|print|save|copy|paste|remind|translate|calculate|convert|explain|read) |(what|when|where|who|which)('s| is| are| was| were| did| does| year| time| day) |(why|how) (is|are|do|does|did|many|much|long|far|tall|old|big|high|fast) )/#) != nil
+        if w.firstMatch(of: #/^((go|navigate|head|scroll|get me|take me) (to|back|down|up|over|into)|(open|show|find|play|pause|mute|unmute|skip|close|reopen|minimize|maximize|book|order|buy|search|google|look (up|for|at)|look (it|that|this|something) up|check|compare|download|upload|install|rename|move|delete|remove|change|undo|redo|select|quit|highlight|insert|click|press|type|fill|sign (me )?(in|into|up|out)|log (me )?(in|into|out)|turn (it|that|this|the|my|on|off|up|down)|switch|bring|pull up|send|write|create|make|set|start|add|put|run|print|save|copy|paste|remind|read) )/#) != nil { return true }
+        return !tasksOnly && w.firstMatch(of: #/^((translate|calculate|convert|explain) |(what|when|where|who|which)('s| is| are| was| were| did| does| year| time| day) |(why|how) (is|are|do|does|did|many|much|long|far|tall|old|big|high|fast) )/#) != nil
     }
 
     /// The same, also when it comes after something else: "The soup is nearly done. Read me the next step."
@@ -433,6 +456,16 @@ public enum Understudy {
     public static func waitsForTheOthers(_ text: String) -> Bool {
         let done = "(done|finished|over|ready|through)"
         return plain(text).range(of: #"\b(when|whenever|once|as soon as|after) (you|that|this|it|they|those|both|all( of (them|that|it))?|everything|the (others?|rest))('re|'s| are| is| have| has)?( both| all)?( been)? "# + done + #"\b|^(ok(ay)?,? )?(and )?(after (that|those|them|this)|afterwards|when (that|you)('s|'re) "# + done + #")\b"#, options: .regularExpression) != nil
+    }
+
+    /// "When both are finished", "once they're all done": it waits for every one of them, and not only for the last. What it waits for at all is known by then.
+    public static func waitsForAll(_ text: String) -> Bool {
+        plain(text).range(of: #"\b(when|whenever|once|as soon as|after|until|till) ((they|those|these|both|all|everything|the (others|rest|two|three))\b[^.,;:!?]{0,40}\b(done|finished|over|ready|through)\b|you('re| are|'ve| have)? (done|finished|over|ready|through) with (everything|both|all( of them)?|them)\b|(those|these|them|both|all)\b)"#, options: .regularExpression) != nil
+    }
+    /// What a task has to wait for that comes `after` so many of those said before it in the same breath. `before`: their numbers, nil for one that waits for an answer itself. `waiting`: so many of
+    /// them do, and then so does this one.
+    public static func behind(_ after: Int, of before: [Int?]) -> (tasks: [Int], waiting: Int) {
+        let its = before.suffix(after); return (its.compactMap(\.self), its.count { $0 == nil })
     }
 
     /// The later task asks for all of the earlier one and more: "the same with Berlin". Then only its result is worth telling.

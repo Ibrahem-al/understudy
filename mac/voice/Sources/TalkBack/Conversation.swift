@@ -9,6 +9,36 @@ struct TaskDesk: Sendable {
     let warm: @Sendable () -> Void
 }
 
+/// The parts of a conversation that need models. Tests can answer and speak without loading them.
+protocol ConversationBrain: Actor {
+    var takesTasks: Bool { get }
+    func limited(_ l: String?)
+    func prepare(_ history: [Turn], several: Bool, tasks: Bool)
+    func isMeant(_ talk: [Addressed.Said]) async -> (Bool, sure: Bool)
+    func isWorthTrying(_ talk: [Addressed.Said]) -> Bool
+    func retell(_ goal: String, _ answer: String, begins: @Sendable (String) async -> Void) async -> String?
+    func reply(to user: String, newest: String?, answer: String?, history: [Turn], several: Bool, owed: Bool, older: Bool, trial: Trial?, errands: Errands?, _ emit: @escaping @Sendable (Brain.Event) -> Void) async throws
+}
+extension Brain: ConversationBrain {}
+
+protocol ConversationMouth: Actor {
+    func begin(held: Bool)
+    func say(_ text: String)
+    func hold()
+    func release()
+    func stop()
+    func mute()
+    func drop(_ filler: String) -> Bool
+    var done: Bool { get }
+    var hasSound: Bool { get }
+    var isHeld: Bool { get }
+    var audible: Bool { get }
+    var secondsLeft: Double { get }
+    var heard: String { get }
+    var said: String { get }
+}
+extension Mouth: ConversationMouth {}
+
 /// The whole back and forth: listens all the time, also while talking, and decides when to answer, carry on or stop.
 actor Conversation {
     enum Event: Sendable, Codable {
@@ -35,7 +65,7 @@ actor Conversation {
         case over
     }
 
-    private let ears: Ears, brain: Brain, mouth: Mouth, speaker: any Loudspeaker
+    private let ears: Ears, brain: any ConversationBrain, mouth: any ConversationMouth, speaker: any Loudspeaker
     private let tell: @Sendable (Event) -> Void
 
     private var turns = TurnTaker(), voice = VoiceActivity(), gate = VoiceGate(), who = WhoTalks(), leftover: [Float] = [], heardSamples = 0
@@ -64,6 +94,8 @@ actor Conversation {
         var orders: [Brain.Errand] = [], sending = false, started: [Int] = [], carriedOut = false, done: [String] = [], fromTask = false
         /// It asks which file they mean, or goes on asking. `note`: what the models see of it, because file names stay here.
         var asksForFile = false, asksForName = false, note: String?
+        /// They have said that it is none of the files.
+        var dropsFile = false
         /// It didn't get what they answered to a task's question, and asks for that with these words.
         var asksAgain: (words: String, task: Int)?
         /// Why Claude couldn't be asked, until they have finished speaking.
@@ -143,7 +175,7 @@ actor Conversation {
     /// When the agent last stopped speaking, and whether that was news. What began before `echoUntil` can be its own voice.
     private var agentEnded = -60.0, toldNews = false, beganAt = 0.0, echoUntil = -60.0
     /// How many times somebody has finished speaking.
-    private var commits = 0
+    private var commits = 0, interruptedSpeech = false
     /// How often Understudy was asked to get ready since they began to speak.
     private var maybes = 0
     /// Somebody has just finished, and the reply is being told so. `cutting`: or the time was up.
@@ -161,8 +193,14 @@ actor Conversation {
     /// What the tasks are called, and how often something about them was changed.
     private var names: [Int: String] = [:], changes = 0
     /// The file somebody wants something done with, once it has been asked about. `person`: only they can say that it's the right one. `heard`: they heard its name.
-    /// `bare`: a mere yes is about this, because nobody has said anything else since.
-    private struct FileQuestion { let goal: String, called: String, after: Int?, later: Bool, background: Bool, found: [Files.Found], person: Int; var heard = false, bare = true, at = 0.0 }
+    /// `bare`: a mere yes is about this, because nobody has said anything else since. `rest`: what was to come after it, which goes out with it or not at all.
+    /// `since`: how often they have said something else since, as with what a task asks. `isBehind`: it has said something else itself. `isDue`: that was a result, so it asks once more, but only once (`askedAgain`).
+    /// `asked`: the last question of a task before it.
+    private struct FileQuestion { let goal: String, called: String, after: [Int], later: Bool, background: Bool, found: [Files.Found], person: Int; var rest: [Brain.Errand] = [], heard = false, bare = true, at = 0.0
+        var since = 0, isBehind = false, isDue = false, askedAgain = false, asked = 0
+        /// Now it is the last thing that was asked.
+        mutating func isAsked(_ now: Double, _ e: Errands) { (at, bare, isBehind, asked) = (now, true, false, e.results.map(\.asked).max() ?? 0) }
+    }
     private var fileQuestion: FileQuestion?, files: FileSearch?
     /// "Garmin?": a name in a task sounds like one from their last tasks. `orders` wait for the answer; everything else they asked for has gone out, the last of it was `behind`. `heard`: they didn't press the key before the name.
     private struct NameQuestion { var doubt: SoundsAlike; let orders: [Brain.Errand], person: Int, behind: Int?; var at: Double, spelled = false, heard = false }
@@ -175,7 +213,7 @@ actor Conversation {
     /// What waits only because there is one question at a time, and isn't about that name.
     private func others(_ q: NameQuestion) -> [Brain.Errand] {
         var its = false, out: [Brain.Errand] = []
-        for o in q.orders { if case .start(_, _, _, let previous, _, _, _) = o { its = Self.edited(o, q.doubt.corrected) != o || previous && its }; if !its { out.append(o) } }
+        for o in q.orders { if case .start(_, _, _, let previous, _, _, _) = o { its = Self.edited(o, q.doubt.corrected) != o || previous > 0 && its }; if !its { out.append(o) } }
         return out
     }
     private func settleName() {
@@ -211,10 +249,10 @@ actor Conversation {
     private func voice(in s: Ears.Span?) -> Int? { s.flatMap { s in who.turns(from: s.start, to: s.end).max { $0.length < $1.length }?.voice } }
     /// When they put a task on hold in this call.
     private var heldAt: [Int: Double] = [:]
-    /// The task given last, for "…and also…".
-    private var lastBegun: (task: Int, at: Double)?
+    /// The task given last, for "…and also…", and what it was: it may be over by the time the next one is given.
+    private var lastBegun: (task: Int, at: Double, goal: String)?
 
-    init(ears: Ears, brain: Brain, mouth: Mouth, speaker: any Loudspeaker, onlyWhenSpokenTo: @escaping @Sendable () -> Bool = { Settings.onlyWhenSpokenTo }, listensFor: @escaping @Sendable () -> Double = { Settings.listensFor }, tell: @escaping @Sendable (Event) -> Void) {
+    init(ears: Ears, brain: any ConversationBrain, mouth: any ConversationMouth, speaker: any Loudspeaker, onlyWhenSpokenTo: @escaping @Sendable () -> Bool = { Settings.onlyWhenSpokenTo }, listensFor: @escaping @Sendable () -> Double = { Settings.listensFor }, tell: @escaping @Sendable (Event) -> Void) {
         self.onlyWhenSpokenTo = onlyWhenSpokenTo; self.listensFor = listensFor; self.ears = ears; self.brain = brain; self.mouth = mouth; self.speaker = speaker; self.tell = tell
     }
 
@@ -304,15 +342,16 @@ actor Conversation {
 
     nonisolated static let times = ProcessInfo.processInfo.environment["TALK_TIMES"] != nil
     private func clock(_ what: String) { if Self.times { print(String(format: "T %7.2f  %+.2f", now, now - voiceEnded), what) } }
-    private func act(_ action: TurnTaker.Action) async {
+    func act(_ action: TurnTaker.Action) async {
         clock("\(action)")
         if ending { return }
         switch action {
         case .began:
+            interruptedSpeech = false
             if let desk {
                 if now - warmed > 60 { warmed = now; desk.warm() }
                 // So that it knows how the tasks stand by the time they have finished speaking.
-                if errands.full, now - looked > 2 { looked = now; Task { [changes] in if let r = try? await desk.ask(.status), r.error == nil, changes == self.changes { take(r.jobs) } } }
+                if now - looked > 2 { look() }
             }
             latest = ""; beganAt = now; maybes = 0; if !(reply?.news != nil && isOthers) { lowered = true; speaker.volume(0.25) }
             await ears.utteranceBegan(gate.noisy ? who.talkingSince.map { heardFor - Double($0) / 1000 } ?? 0.1 : 0.1)
@@ -327,6 +366,7 @@ actor Conversation {
             if await mouth.audible { tell(.carriedOn) }
         case .interrupt:
             if let id = reply?.id {
+                interruptedSpeech = true // Even the first word may have been cut short.
                 let played = await mouth.heard, said = await mouth.said
                 // Something may have happened to it meanwhile.
                 guard let r = reply, r.id == id else { break }
@@ -346,6 +386,7 @@ actor Conversation {
             }
             speaker.volume(1); lowered = false
         case .prepare(let text):
+            if errands.busy.isEmpty, SpokenText.words(text) == ["stop"] { return }
             // Somebody else already goes on, but the last question still gets its answer. Whoever calls it by name comes first.
             if let r = reply, r.committed != nil, !r.audible, someoneElse(than: r), Addressed.called(text) != true { return }
             await think(text, early: true)
@@ -361,9 +402,30 @@ actor Conversation {
             if StopWord.ends(text), !music, errands.busy.isEmpty || !justBegun && toIt {
                 news.removeAll { $0.again || now - $0.cut < 4 }
                 for t in reply?.started ?? [] { withdraw(t) }
+                let bare = SpokenText.words(text) == ["stop"]
+                let question = nameQuestion != nil || fileQuestion != nil || errands.openQuestion != nil || KeepListening.endsInQuestion(history.last?.agent ?? "")
+                if StopWord.drops(text), question {
+                    if nameQuestion == nil { dropQuestion() }
+                    fileQuestion = nil; lastSaid = ""
+                    history.append(Said(user: [Line(person: who.several ? 0 : 1, text: text)], agent: "", byHaiku: false))
+                }
                 isGiven = false; nameQuestion = nil; lastUserWord = now
-                reply?.task?.cancel(); reply = nil; carried = []; await mouth.stop(); await ears.forget()
+                let checkPlayer = bare && !question && !toIt && !interruptedSpeech && reply?.audible != true && errands.open.isEmpty && errands.front && errands.can.contains(.media)
+                reply?.task?.cancel(); reply = nil; carried = []; await mouth.stop()
+                let span = await ears.span(); await ears.forget()
                 tell(.user(text)); tell(.listening)
+                if checkPlayer, let desk, await brain.takesTasks {
+                    // The media key toggles playback. Ask about sound now, even when the last task started music.
+                    let turn = commits
+                    guard (try? await desk.ask(.playing).playing) == true, !ending, !resting, commits == turn,
+                          reply == nil, errands.open.isEmpty, self.desk != nil else { return }
+                    lastID += 1
+                    let id = lastID, lines = [Line(person: who.several ? 0 : 1, text: text)]
+                    reply = Reply(id: id, words: text, span: span, user: lines, asides: 0, new: lines, source: .mac, committed: voiceEnded, began: beganAt, thought: true)
+                    guard await isMine(id, owed: false) != nil, reply?.id == id else { return }
+                    reply!.orders = [.start("Pause the music.", name: "the music")]
+                    tell(.thinking); Task { await carryOut() }
+                }
                 return
             }
             let leaving = farewell.map { now - $0 < 20 } ?? false; farewell = nil
@@ -445,10 +507,12 @@ actor Conversation {
         // The answer to that question goes on, so it is open again.
         if var q = r.settled { q.at = now; nameQuestion = q; confirmed.removeAll { $0 == q.doubt }; refused.removeAll { $0 == q.doubt } }
         news.insert(contentsOf: r.told, at: 0)
-        // What has been changed or stopped stays that way.
-        if let last = history.indices.last { history[last].done += r.done.filter { !$0.hasPrefix(Self.newTask) } }
-        // It wasn't the whole task yet, so what they say now starts a new one.
-        for t in r.started { withdraw(t) }
+        // What has been changed, stopped or finished stays that way. The models see it before what they say next, so that it isn't done a second time.
+        let finished = r.started.map { t in errands.results.contains { $0.task == t && $0.state == "done" } }; var begun = finished[...]
+        let done = r.done.filter { !$0.hasPrefix(Self.newTask) || begun.popFirst() == true }
+        if let last = history.indices.last { history[last].done += done } else if !done.isEmpty { history.append(Said(user: r.user, agent: "", byHaiku: false, done: done)) }
+        // Any other wasn't the whole task yet, so what they say now starts a new one.
+        for (t, isOver) in zip(r.started, finished) where !isOver { withdraw(t) }
         // If somebody else has turned up since, it may have been meant for them. What they said to each other stays marked as that.
         if r.mine == true { lastUserWord = max(lastUserWord, r.committed ?? -60) }
         if r.mine == true, !(r.alone && who.several) { if r.carried.isEmpty { carriedBy = voice(in: r.span) }; carried = Line.joined(r.carried + r.new); owes = r.sure } else { undecided += r.new }
@@ -458,6 +522,8 @@ actor Conversation {
     /// Nil: they said something else.
     private func aboutFile(_ id: Int) -> [Brain.Event]? {
         guard let q = fileQuestion, q.heard, let r = reply, r.id == id else { return nil }
+        // It has asked something else since, and "the second one" is about that.
+        if q.isBehind, KeepListening.endsInQuestion(lastSaid) || isOlder(q) { return nil }
         func answer(_ l: [Line]) -> Files.Answer { l.isEmpty ? .other : Files.answer(l.map(\.text).joined(separator: " "), q.found) }
         func say(_ text: String) -> [Brain.Event] { reply!.asksForFile = true; reply!.note = "(You asked again which file they mean.)"; return [.source(.mac), .text(text)] }
         let all = r.carried + r.new, theirs = who.several ? all.filter { $0.person == q.person && q.person != 0 } : all, got = answer(theirs)
@@ -466,11 +532,16 @@ actor Conversation {
             guard who.several, theirs.isEmpty, case .this = answer(r.new), q.bare else { return nil }
             return say(r.new.allSatisfy { $0.person == 0 } ? "I didn't catch who said that. Please say it once more, with the name of the file." : "I need to hear that from the person who asked for it.")
         }
-        if case .this(_, let more) = got, more.isEmpty, !q.bare || now - q.at > 60, SpokenText.words(theirs.map(\.text).joined(separator: " ")).count < 3 { return nil }
+        // "Okay", "no" or "yes, and …" is about what has been said in between.
+        if q.isBehind {
+            if got == .no ? q.since > 0 : Files.isMere(theirs.map(\.text).joined(separator: " ")) { return nil }
+            if case .this(_, let more) = got, !more.isEmpty { return nil }
+        }
+        else if case .this(_, let more) = got, more.isEmpty, !q.bare || now - q.at > 60, SpokenText.words(theirs.map(\.text).joined(separator: " ")).count < 3 { return nil }
         switch got {
-        case .this(let n, let more): return [.source(.mac), .order(.confirm(n, more: more))]
+        case .this(let n, let more): return [.source(.mac), .order(.confirm(n, more: more))] + q.rest.map { .order($0) }
         case .which: return say("Which one, the first or the second?")
-        case .no: reply!.note = "(You asked them what else the file could be called.)"; return [.source(.mac), .text("Okay. What else could it be called?")]
+        case .no: reply!.dropsFile = true; reply!.note = "(You asked them what else the file could be called.)"; return [.source(.mac), .text("Okay. What else could it be called?")]
         case .other: return nil
         }
     }
@@ -479,6 +550,12 @@ actor Conversation {
     private static func edited(_ o: Brain.Errand, _ f: (String) -> String) -> Brain.Errand {
         guard case .start(let goal, let name, let after, let previous, let later, let file, let hidden) = o else { return o }
         return .start(f(goal), name: f(name), after: after, previous: previous, later: later, file: file, background: hidden)
+    }
+    private static func named(_ orders: [Brain.Errand]) -> String { orders.compactMap { if case .start(let g, _, _, _, _, _, _) = $0 { "“\(g.prefix(300))”" } else { nil } }.joined(separator: ", ") }
+    /// One that waits for an answer, with the numbers of those it comes after that have gone out already.
+    private static func waiting(_ o: Brain.Errand, behind before: [Int?]) -> Brain.Errand {
+        guard case .start(let goal, let name, let after, let previous, let later, let file, let hidden) = o else { return o }
+        let b = Understudy.behind(previous, of: before); return .start(goal, name: name, after: after + b.tasks, previous: b.waiting, later: later, file: file, background: hidden)
     }
     /// The name to ask about before this can go out, if there is one.
     private func doubt(_ goal: String) -> SoundsAlike? {
@@ -505,7 +582,7 @@ actor Conversation {
         }
         guard found != nil else { return (put, nil, []) }
         // One question at a time, so what may need one about a file waits too, and so does whatever comes after something that waits.
-        for i in orders.indices { if case .start(_, _, _, let previous, _, let file, _) = orders[i], file != nil || previous && held.contains(i - 1) { held.insert(i) } }
+        for i in orders.indices { if case .start(_, _, _, let previous, _, let file, _) = orders[i], file != nil || (max(0, i - previous)..<i).contains(where: held.contains) { held.insert(i) } }
         return (put, found, held)
     }
     /// The answer to "Garmin?". It is settled here. Nil: they said something else.
@@ -562,7 +639,7 @@ actor Conversation {
     private func isStranger(_ id: Int) -> Bool { reply?.id == id && isStranger(reply?.span) }
     /// They have been answered. Whether that was something to do decides how long the microphone stays open.
     private func isOver(_ r: Reply, _ said: String) {
-        guard r.news == nil else { return }
+        guard r.news == nil, !r.user.isEmpty else { return }
         // It has asked for the answer to a task's question once more, so that one stays open. After the second time they say all of it anew.
         let open = r.asksAgain.flatMap { a in errands.results.firstIndex { $0.task == a.task } }
         for i in errands.results.indices where errands.results[i].told { if i == open ? errands.results[i].isLastTry : !r.started.isEmpty { errands.results[i].settled = true }; errands.results[i].since += 1 }
@@ -582,10 +659,36 @@ actor Conversation {
     /// They have heard this much of a reply. A question about a file stands until something else is talked about.
     private func hasEnded(_ r: Reply, _ heard: String) {
         if r.asksForName, let q = nameQuestion, r.stopped == nil || heard.contains(q.doubt.name) { nameQuestion!.heard = true }
-        guard fileQuestion != nil else { return }
-        if !r.asksForFile { fileQuestion = nil; return }
-        if fileQuestion!.found.allSatisfy({ heard.contains($0.name) }) { fileQuestion!.heard = true }
-        fileQuestion!.at = now; fileQuestion!.bare = true
+        if r.news == nil, r.orders.isEmpty, KeepListening.givesUp(r.words) { dropQuestion() }
+        guard let q = fileQuestion else { return }
+        if r.asksForFile {
+            if q.found.allSatisfy({ heard.contains($0.name) }) { fileQuestion!.heard = true }
+            fileQuestion!.isAsked(now, errands); return
+        }
+        fileQuestion!.bare = false; fileQuestion!.isBehind = true
+        // They haven't said anything to it. What a task has brought only came in between.
+        if r.news != nil { fileQuestion!.isDue = !q.askedAgain && q.since == 0; return }
+        fileQuestion!.since += 1
+        // A new task settles it, unless that comes from their answer to what another one has asked since.
+        if !q.heard || r.dropsFile || !r.started.isEmpty && !isOlder(q) || fileQuestion!.since > 2 || KeepListening.givesUp(r.words) { fileQuestion = nil }
+    }
+    /// They want nothing of what a task has asked, unless the question about a file came after that.
+    private func dropQuestion() {
+        guard fileQuestion.map(isOlder) ?? true, let t = errands.openQuestion?.task, let i = errands.results.firstIndex(where: { $0.task == t }) else { return }
+        errands.results[i].settled = true
+    }
+    /// A task has asked something after it, and that is still open.
+    private func isOlder(_ q: FileQuestion) -> Bool { errands.openQuestion.map { $0.asked > q.asked } ?? false }
+    /// A result came between the question about a file and their answer: it asks once more, in a few words, when nothing else is open.
+    private func askForFileAgain() async {
+        guard let q = fileQuestion, reply == nil else { return }
+        if now - q.at > Self.unanswered { fileQuestion = nil; return }
+        guard q.isDue, !resting, news.isEmpty, nameQuestion == nil, !isOlder(q), !checking, !turns.userIsTalking, now - wokeAt >= 4, now - max(agentEnded, turns.lastSyllable) > Self.breath else { return }
+        fileQuestion!.isDue = false; fileQuestion!.askedAgain = true; fileQuestion!.isAsked(now, errands)
+        lastID += 1; let id = lastID
+        reply = Reply(id: id, words: "", span: nil, user: [], asides: 0, sorted: true, new: [], mine: true, alone: true, committed: now, asksForFile: true, note: "(You asked again which file they mean.)")
+        await mouth.begin(held: false); await say(q.heard ? Files.again(q.found) : Files.question(q.found, home: files?.home ?? ""), id)
+        if reply?.id == id { reply!.generated = true }
     }
 
     /// With several people it only answers what was said to it. False: it has nothing to say.
@@ -621,31 +724,31 @@ actor Conversation {
         guard let r = reply, r.committed != nil, !r.sending, let first = r.orders.first, r.thought || goesAhead(first) else { return }
         reply!.sending = true; settleName()
         if r.onlyActs { reply!.onlyActs = false; await mouth.release(); guard reply?.id == r.id else { return } }
-        var kept: [Brain.Errand] = [], answers: [String] = [], begun: [Understudy.Reply] = [], after = false, late = false, ask = "", lost = false
+        var kept: [Brain.Errand] = [], answers: [String] = [], begun: [Understudy.Reply] = [], sent: [Int?] = [], unsent: [Brain.Errand] = [], after = false, late = false, ask = "", lost = false
         func job(_ task: Int, _ goal: String, _ got: Understudy.Reply, _ name: String) -> Understudy.Job { signs[task] = (now, nil); var j = Understudy.Job(task: task, goal: goal, state: got.state ?? .working, line: got.line, name: name); if got.background { j.background = true }; if got.state == .paused { j.later = true }; return j }
         func did(_ what: String) { tell(.task(what)); if reply?.id == r.id { reply!.done.append(what) } else if let last = history.indices.last { history[last].done.append(what) } }
         func name(_ t: Int?) -> String { t.map { t in errands.open.first { $0.task == t }.map(Understudy.called) ?? "task \(t)" } ?? "everything" }
         // "There is no such task" is an answer. Anything else means that nothing has changed.
         func done(_ r: Understudy.Reply) throws -> [Int] { if let e = r.error, !e.contains("no such task") { throw TalkError("That didn't work, so nothing has changed. Please have a look at the screen.") }; return r.which }
         /// False: they went on speaking meanwhile, so that wasn't all of it.
-        func begin(_ goal: String, _ called: String, after behind: Int?, later: Bool, background: Bool, _ found: Files.Found?, answer: (task: Int, words: String)? = nil) async throws -> Bool {
-            guard let desk else { throw TalkError("Tasks are switched off.") }
+        func begin(_ goal: String, _ called: String, after behind: [Int], later: Bool, background: Bool, _ found: Files.Found?, answer: (task: Int, words: String)? = nil) async throws -> Bool {
+            guard let desk, await brain.takesTasks else { throw TalkError("Tasks are switched off.") }
             // An answer to a task about a file goes on with that file. Where it is stays hidden there, too.
             let file = found ?? answer.flatMap { filed[$0.task]?.file }
             let whole = file.map { goal + " The file they mean is: " + Files.path($0, home: files?.home ?? "") } ?? goal
             // The second thing they said in one go comes behind the first, and doesn't push it away.
             // So does one they add right after: "…and also…".
-            let joined = r.behind.flatMap { b in errands.open.contains { $0.task == b } ? b : nil } ?? lastBegun.flatMap { l in now - l.at < 8 && errands.open.contains { $0.task == l.task } && Understudy.goesOn(r.new.last?.text ?? "") ? l.task : nil }
-            let first = behind == nil && !later ? begun.last?.task ?? joined : nil
-            // "Bring back the tab I just closed and print it": that has to wait until it is there.
-            let waits = first.flatMap { t in errands.open.first { $0.task == t } }.map { Understudy.isAboutWhatComes(goal, after: $0.goal) } ?? false
+            let joined = r.behind ?? lastBegun.flatMap { l in now - l.at < 8 && errands.open.contains { $0.task == l.task } && Understudy.goesOn(r.new.last?.text ?? "") ? l.task : nil }
+            let first = behind.isEmpty && !later ? begun.last?.task ?? joined : nil
+            // "Bring back the tab I just closed and print it": that has to wait until it is there. Also when it has just come up, or didn't: otherwise it would be about the page from before.
+            let waits = first.flatMap { t in lastBegun?.task == t ? lastBegun?.goal : errands.open.first { $0.task == t }?.goal }.map { Understudy.isAboutWhatComes(goal, after: $0) } ?? false
             clock("HANDED OVER"); let handed = real, times = reply?.id == r.id ? reply : nil; var got = Understudy.Reply(error: "")
             // In their own words to the one that asked, which knows what they could choose from.
             if let answer { got = try await desk.ask(.task(answer.words, with: first, later: later, background: background, answers: answer.task)) }
             // That was too long ago. Then it takes the whole of it, and "the second one" says nothing there. With any other reason that would be refused, too.
             if answer == nil || got.error.map(Understudy.isTooLate) == true {
                 if let answer, KeepListening.isOnlyAPlace(answer.words) { ask = "That was a while ago. Which one was it, by name?"; return true }
-                got = try await desk.ask(.task(whole, after: waits ? first : behind, with: waits ? nil : first, later: later, background: background))
+                got = try await desk.ask(.task(whole, after: waits ? [first].compactMap(\.self) : behind, with: waits ? nil : first, later: later, background: background))
             }
             guard got.error == nil, let task = got.task else { throw TalkError(got.error.map(Understudy.isFull) == true ? "There's too much in line already, so I can't take that right now." : "The task wasn't taken.") }
             // Only numbers, so that a real call shows how long it took.
@@ -654,7 +757,7 @@ actor Conversation {
             }
             guard reply?.id == r.id else { withdraw(task); return false }
             if let file { filed[task] = (goal, file) } else if Understudy.isGoOn(goal), let old = errands.results.last.flatMap({ filed[$0.task] }) { filed[task] = old }
-            asked(task, for: goal); lastBegun = (task, now); reply!.started.append(task); begun.append(got); after = after || behind != nil; late = late || later; given[task] = history.count; names[task] = called
+            asked(task, for: goal); lastBegun = (task, now, goal); reply!.started.append(task); begun.append(got); sent.append(task); after = after || !behind.isEmpty; late = late || later; given[task] = history.count; names[task] = called
             errands.open.removeAll { $0.task == task }; errands.open.append(job(task, goal, got, called)); did(Self.newTask + goal)
             return true
         }
@@ -666,7 +769,7 @@ actor Conversation {
                 if n < reply!.orders.count {
                     guard goesAhead(reply!.orders[n]) else { break }
                     var one = [reply!.orders[n]]; let names = aboutNames(&one); if !names.held.isEmpty { break }; put = names.put ?? put; n += 1; changes += 1
-                    if case .start(let goal, let called, _, _, _, _, _) = one[0] { guard try await begin(goal, called, after: nil, later: false, background: false, nil) else { return }; dropHalfHeard() }
+                    if case .start(let goal, let called, _, _, _, _, _) = one[0] { guard try await begin(goal, called, after: [], later: false, background: false, nil) else { return }; dropHalfHeard() }
                 } else { try? await Task.sleep(for: .milliseconds(10)) }
             }
             while reply?.id == r.id, !reply!.thought { try? await Task.sleep(for: .milliseconds(10)) }
@@ -675,35 +778,36 @@ actor Conversation {
             for (i, order) in orders.enumerated() {
                 guard reply?.id == r.id else { return }
                 // It waits for their answer. If it was to come after one that goes out now, that stays so.
-                if held.contains(i) {
-                    if case .start(let goal, let called, _, true, let later, let file, let hidden) = order, !held.contains(i - 1), let last = begun.last?.task { kept.append(.start(goal, name: called, after: last, later: later, file: file, background: hidden)) } else { kept.append(order) }
-                    continue
-                }
+                if held.contains(i) { kept.append(Self.waiting(order, behind: sent)); sent.append(nil); continue }
                 guard let desk else { throw TalkError("Tasks are switched off.") }
                 if !errands.full, let no = Self.notYet(order) { answers.append(no); continue }
                 changes += 1
                 switch order {
                 case .start(let goal, let called, let wait, let previous, let later, let file, let hidden):
-                    let behind = previous ? begun.last?.task : wait; var theirs: Files.Found?
+                    let was = sent.count; defer { if sent.count == was { sent.append(nil) } }
+                    let before = Understudy.behind(previous, of: sent), behind = wait + before.tasks
+                    // It comes after one with a file that they have to name first.
+                    if before.waiting > 0 { unsent.append(Self.waiting(order, behind: sent)); continue }
+                    var theirs: Files.Found?
                     if let file, let files {
                         if reply!.asksForFile { ask += " One file at a time, so ask me for the other one after that."; continue }
                         let (found, sure) = await files.find(file), person = (r.carried + r.new).last { $0.person != 0 }?.person ?? 0
                         guard reply?.id == r.id else { return }
                         if found.isEmpty, Files.isSurely(file) { ask = Files.missing(file); reply!.note = "(You told them that there is no file with that name on this Mac, and asked what else it could be called.)"; continue }
                         if sure, Files.isClear(file, found, home: files.home) { theirs = found[0] } else if !found.isEmpty {
-                            fileQuestion = FileQuestion(goal: goal, called: called, after: behind, later: later, background: hidden, found: found, person: person)
+                            fileQuestion = FileQuestion(goal: goal, called: called, after: behind, later: later, background: hidden, found: found, person: person, at: now)
                             ask = Files.question(found, home: files.home); reply!.asksForFile = true; reply!.note = "(You told them which file you found, and asked whether that's the one they mean.)"; continue
                         }
                     }
                     guard try await begin(goal, called, after: behind, later: later, background: hidden, theirs) else { return }
                     dropHalfHeard()
                 case .answer(let task, let words, let whole, let later, let hidden):
-                    guard try await begin(whole, names[task] ?? "", after: nil, later: later, background: hidden, nil, answer: (task, words)) else { return }
+                    guard try await begin(whole, names[task] ?? "", after: [], later: later, background: hidden, nil, answer: (task, words)) else { return }
                     dropHalfHeard()
                 case .confirm(let n, let more):
                     guard let q = fileQuestion, q.found.indices.contains(n) else { answers.append("Please tell me once more what you'd like me to do with that file."); continue }
-                    let goal = more.isEmpty ? q.goal : SpokenText.followed(q.goal, more), behind = q.after.flatMap { t in errands.open.contains { $0.task == t } ? t : nil }
-                    guard try await begin(goal, q.called, after: behind, later: q.later, background: q.background, q.found[n]) else { return }
+                    let goal = more.isEmpty ? q.goal : SpokenText.followed(q.goal, more)
+                    guard try await begin(goal, q.called, after: q.after, later: q.later, background: q.background, q.found[n]) else { return }
                 case .change(let task, let change):
                     // Over in the meantime: then it takes a new one, but only if they want that.
                     if try await desk.ask(.tell(task, change)).error != nil { answers.append("That one's already over. Shall I start again with that?"); lost = true; continue }
@@ -733,8 +837,8 @@ actor Conversation {
                     errands.open.removeAll { n.contains($0.task) }; news.removeAll { $0.job.map { n.contains($0.task) } ?? false }
                     answers.append(n.isEmpty ? task.flatMap(over) ?? "There's nothing running right now." : n.count > 1 ? "Okay, I've stopped them." : "Okay, I've stopped it.")
                 case .open(let task):
-                    let it = errands.results.first { $0.task == task }, opened = try await desk.ask(.open(task)).error == nil; if opened { did("Open the page of: \(it?.goal ?? "task \(task)")") }
-                    answers.append(opened ? "Okay, it's open." : "I can't open that one. Have a look at the screen, the result is there.")
+                    let it = errands.results.first { $0.task == task }, got = try await desk.ask(.open(task)); if got.error == nil { did("Open the page of: \(it?.goal ?? "task \(task)")") }
+                    answers.append(Understudy.opened(got))
                 case .settings:
                     let opened = if let m = missing { try await desk.ask(.settings(m.q)).error == nil } else { false }
                     answers.append(opened ? "Okay, \(Understudy.isInSafari(errands.missing) ? "Safari's in front" : "it's open"). I'll go on as soon as the switch is on." : missing == nil ? "That's settled already." : "I can't open that one. It says on the screen where it is.")
@@ -761,11 +865,11 @@ actor Conversation {
         if reply!.asksAgain != nil, reply!.asksForFile || doubt != nil && !kept.isEmpty { answers.append("I didn't get your answer to my other question, so please tell me the whole thing again afterwards.") }
         if !ask.isEmpty { answers.append(ask) }
         if let put, !begun.isEmpty { if answers.first == "Okay." { answers[0] = "Okay, \(put)." } else { answers.insert(put + ".", at: 0) } }
+        if !unsent.isEmpty, let n = reply!.note { if reply!.asksForFile { fileQuestion?.rest = unsent }; reply!.note = n.dropLast() + " Waiting for that and not started: \(Self.named(unsent)).)" }
         if let doubt, !kept.isEmpty {
             nameQuestion = NameQuestion(doubt: doubt, orders: kept, person: (r.carried + r.new).last { $0.person != 0 }?.person ?? 0, behind: begun.last?.task, at: now)
             reply!.asksForName = true; answers.append(doubt.name + "?")
-            let waits = kept.compactMap { if case .start(let g, _, _, _, _, _, _) = $0 { "“\(g.prefix(300))”" } else { nil } }.joined(separator: ", ")
-            reply!.note = "(You asked them whether they meant \(doubt.name). \(begun.isEmpty ? "Nothing has been started yet" : "Still waiting for that and not started: \(waits). The rest has been started").)"
+            reply!.note = "(You asked them whether they meant \(doubt.name). \(begun.isEmpty ? "Nothing has been started yet" : "Still waiting for that and not started: \(Self.named(kept)). The rest has been started").)"
         }
         reply!.orders = []; reply!.carriedOut = kept.isEmpty || !begun.isEmpty
         if instant, await mouth.said.isEmpty, reply?.id == r.id { reply!.silent = true }
@@ -784,7 +888,7 @@ actor Conversation {
     private static func isInstant(_ goal: String) -> Bool { QuickWords.wish(goal) != nil || PlainTask(goal)?.opens == true }
     /// It doesn't depend on anything else in the same answer: one thing to do, now, in front of them, with a name that is in no doubt.
     private func goesAhead(_ o: Brain.Errand) -> Bool {
-        guard case .start(let goal, _, nil, false, false, nil, false) = o, errands.full, errands.front, !who.several, reply?.name == nil, reply?.asksForName == false else { return false }
+        guard case .start(let goal, _, [], 0, false, nil, false) = o, errands.full, errands.front, !who.several, reply?.name == nil, reply?.asksForName == false else { return false }
         return doubt(goal) == nil
     }
     /// While it isn't certain yet that they are done, Understudy can already get ready for what it will probably be. It has to be the same text as in the task, letter for letter.
@@ -796,7 +900,7 @@ actor Conversation {
     /// An older Understudy (version 1) can only start and stop tasks. It would take anything else for something it doesn't know, or do it right away.
     private static func notYet(_ order: Brain.Errand) -> String? {
         switch order {
-        case .start(_, _, let after, let previous, _, _, _): after != nil || previous ? "I can't line tasks up yet, so ask me for that one once the other is done." : nil
+        case .start(_, _, let after, let previous, _, _, _): !after.isEmpty || previous > 0 ? "I can't line tasks up yet, so ask me for that one once the other is done." : nil
         case .change: "I can't change a task that's already running yet. You can stop it and tell me the whole thing again."
         case .pause: "I can't put tasks on hold yet, so it's still running. I can only stop it."
         case .resume: "I can't put tasks on hold yet, so there's nothing to go on with."
@@ -805,13 +909,19 @@ actor Conversation {
         }
     }
 
+    /// Asks how the tasks stand, without a word about it. Again when they have changed something meanwhile.
+    private func look() {
+        guard let desk, errands.full, !ending else { return }
+        looked = now
+        Task { [changes] in if let r = try? await desk.ask(.status), r.error == nil { if changes == self.changes { take(r.jobs) } else { look() } } }
+    }
     /// The tasks as Understudy has them now. News that they are over may have overtaken this.
     private func take(_ raw: [Understudy.Job]) {
-        let jobs = raw.map(hidden)
+        let jobs = raw.map(hidden), were = Set(errands.open.map(\.task))
         errands.open = jobs.filter { !$0.state.over && !withdrawn.contains($0.task) && !ended.contains($0.task) }.map { var j = $0; j.name = names[j.task]; return j }
         // Typed ones end without a word, but can be asked about.
         for j in jobs.reversed() { asked(j.task, for: j.goal) }
-        for j in jobs where j.state.over && !j.spoken { note(j.task, j.goal, j.state.rawValue, j.answer) }
+        for j in jobs where j.state.over && !j.spoken { note(j.task, j.goal, j.state.rawValue, j.answer, isOld: !were.contains(j.task)) }
     }
     /// A task that goes on with one about a file ("go on", or the button for that on the screen) is about the same file: where it is stands in its wish.
     private func sameFile(_ task: Int, _ goal: String) {
@@ -823,11 +933,12 @@ actor Conversation {
         sameFile(job.task, job.goal); guard let a = filed[job.task] else { return job }
         var j = job; j.goal = a.goal; j.doing = j.doing.map { Files.without(a.file, $0) }; j.answer = Files.without(a.file, j.answer); return j
     }
-    private func note(_ task: Int, _ goal: String, _ state: String, _ answer: String) {
-        if !errands.results.contains(where: { $0.task == task }) { errands.results = (errands.results + [.init(task: task, goal: goal, state: state, answer: String(answer.prefix(4_000)), asks: KeepListening.closingQuestion(answer) != nil)]).suffix(5) }
+    private func note(_ task: Int, _ goal: String, _ state: String, _ answer: String, isOld: Bool = false) {
+        errands.add(.init(task: task, goal: goal, state: state, answer: String(answer.prefix(4_000)), asks: KeepListening.closingQuestion(answer) != nil), isOld: isOld)
     }
     private func asks(_ task: Int?) -> Bool { errands.results.contains { $0.task == task && $0.asks } }
 
+    func limited(_ l: String?) async { await brain.limited(l) }
     /// Understudy has something to tell. It is said at the next good moment.
     func heard(_ raw: Understudy.News) {
         guard desk != nil else { return }
@@ -855,11 +966,15 @@ actor Conversation {
             isTyping = false; isGiven = true; entrusted = true; leftAlone = false; asked(j.task, for: j.goal); if rests { Task { await rest() } }
             if ended.contains(j.task) || errands.open.contains(where: { $0.task == j.task }) { return }
             errands.open.append(j); given[j.task] = history.count; signs[j.task] = (now, nil)
-        case .listen, .hush, .quiet, .typing: break
-        case .started(let t): edit(t) { $0.state = .working; $0.later = nil }; signs[t] = (now, nil)
+        case .listen, .hush, .quiet, .micOff, .typing, .limit: break
+        case .started(let t):
+            edit(t) { $0.state = .working; $0.later = nil }; signs[t] = (now, nil)
+            // The next one of a chain that goes on: only the first of them came with a reply.
+            if !errands.open.contains(where: { $0.task == t }), !ended.contains(t), !withdrawn.contains(t) { look() }
         // For a newer one of theirs. It goes on by itself, so there is nothing to say about it.
         case .aside(let t): edit(t) { $0.state = .waiting; $0.doing = nil }
         case .doing(let t, let text): edit(t) { $0.doing = text }
+        case .unopened(let t): news.append(News(what: n, job: errands.results.first { $0.task == t }.map { .init(task: t, goal: $0.goal, state: .done, name: names[t]) }, at: now))
         case .question(let q, let t, let need, let who, let text):
             edit(t) { $0.state = .asking }
             if let q { openQuestions.insert(q) }
@@ -1059,6 +1174,9 @@ actor Conversation {
             if !isDone(r), r.acting || !r.orders.isEmpty || !r.thought && Understudy.mayMeanATask((r.carried + r.new).map(\.text).joined(separator: " ")) { takeBack(r); tell(.dropped(heard, r.source)) } else { endStopped(r, heard, said) }
         } else if let r = reply, r.committed != nil, !r.audible {
             if isDone(r) { settle(r, "", said) } else { takeBack(r); if r.mine == true, r.news == nil { givenUp += 1; tell(.dropped("", nil)) } }
+        } else if let r = reply, r.committed != nil, r.audible {
+            r.task?.cancel()
+            finishReply(r, said)
         }
         if carried.isEmpty { stalled = false }
         let owed = !carried.isEmpty, open = asides + carried + undecided, new = [Line(person: who.several ? 0 : 1, text: text)]
@@ -1201,6 +1319,7 @@ actor Conversation {
         let onlyOthers = !talkers.isEmpty && who.onlyOthers(than: talkers, since: max(0, Int((max(baseLastWord, theirs) - rested) * 1000)))
         let last = onlyOthers ? theirs : turns.lastSyllable, lastWord = !leftAlone && last > notMeantAt ? max(baseLastWord, last) : baseLastWord
         let replyActive = reply.map { r in !(onlyOthers && r.news == nil && r.mine != true) } ?? false
+        makeSure(lastWord + KeepListening.wait(listensFor: listensFor(), questionOpen: false))
         let states = Set(errands.open.map(\.state))
         var state = KeepListening.State(
             now: now,
@@ -1249,12 +1368,12 @@ actor Conversation {
     /// They have begun to type, so they don't want to talk: the microphone goes off, whatever is being said in the room.
     func typing() async { isTyping = true; await rest() }
     /// The microphone goes off now. What was only half said is nothing to act on.
-    private func rest(keepsReply: Bool = false) async {
+    func rest(keepsReply: Bool = false) async {
         guard !resting, !ending else { return }
         resting = true; restBegan = now; toldOver = false; turns.reset(); latest = ""; leftover = []; speaker.volume(1); lowered = false
         clock("MICROPHONE OFF"); tell(.rest); await ears.forget()
         guard let r = reply else { return }
-        if keepsReply, r.cutShort { await mouth.release(); return }
+        if keepsReply, r.cutShort || r.committed != nil && !r.audible { await mouth.release(); return }
         if r.committed == nil { if committing { reply!.onlyActs = true } else { r.task?.cancel(); reply = nil; await mouth.stop() } }
         // The loudspeaker is opened anew, so what it is saying ends here. News comes again. What they asked it to do still gets done.
         else if r.news != nil || r.audible && !r.carriedOut && !r.acting && r.orders.isEmpty && !r.asksForName { await act(.interrupt); cuts = 0 }
@@ -1314,9 +1433,14 @@ actor Conversation {
         if r.carriedOut || r.asksForFile || r.asksForName || r.asksAgain != nil { settle(r, heard, said); justBegun = !r.started.isEmpty } else { leave(r, heard, said) }
         dropHalfHeard(r.told)
     }
+    /// Without work the call would be over at this time. What they have typed before the call ends without a word, so it looks whether anything is still open, and then every half a minute.
+    private func makeSure(_ due: Double) {
+        if now >= due, looked < due || now - looked >= 30, errands.open.contains(where: { [.working, .waiting].contains($0.state) }) { look() }
+    }
     private func endIfDone() {
         guard !toldOver, reply == nil, news.isEmpty, nameQuestion == nil else { return }
-        let states = Set(errands.open.map(\.state)), quiet = now - max(agentEnded, taskEnded, restBegan)
+        let since = max(agentEnded, taskEnded, restBegan), states = Set(errands.open.map(\.state)), quiet = now - since
+        makeSure(since + Self.after)
         if quiet > (states.contains(.working) || states.contains(.waiting) ? Self.longest : states.contains(.asking) || isTyping ? Self.unanswered : Self.after) { toldOver = true; clock("NOTHING LEFT"); tell(.over) }
     }
 
@@ -1332,19 +1456,19 @@ actor Conversation {
     func remember(_ m: Memory) async {
         // Whatever was asked in this call came later.
         let before = m.results.map(\.asked).max() ?? 0; for i in errands.results.indices { errands.results[i].asked += before }
-        history = m.history + history; errands.results = (m.results + errands.results).suffix(5); names.merge(m.names) { $1 }; recent = (m.recent + recent).suffix(12); ended.formUnion(m.ended)
+        history = m.history + history; let new = errands.results; errands.results = m.results; for r in new { errands.add(r, isOld: !r.told) }; names.merge(m.names) { $1 }; recent = (m.recent + recent).suffix(12); ended.formUnion(m.ended)
         filed.merge(m.filed.mapValues { ($0.goal, $0.file) }) { $1 }; given = given.mapValues { $0 + m.history.count }; confirmed = m.confirmed + confirmed; refused = m.refused + refused
         for i in errands.open.indices { let t = errands.open[i].task; errands.open[i].name = names[t]; if let f = filed[t] { errands.open[i].goal = f.goal } }
         if lastSaid.isEmpty { await brain.prepare(past, several: who.several, tasks: desk != nil) }
     }
 
     /// It stays quiet while it thinks, and the screen shows that it's working. Only after this many seconds it says so, once for each question.
-    private static let patience = 6.0, stalling = "Still working on it."
+    private static let patience = 2.6, stalling = "Still working on it."
 
     /// Runs with every bit of microphone sound: notices when a reply starts, takes long or ends.
     /// Whenever it waits for something, the reply may be gone afterwards, so it looks again each time.
     private func followReply() async {
-        await sendAsHeard(); await tellNews()
+        await sendAsHeard(); await tellNews(); await askForFileAgain()
         if resting { endIfDone() } else { await restIfGiven() }
         if resting || isKept || reply != nil || !news.isEmpty || errands.open.contains(where: { [.working, .waiting, .asking].contains($0.state) }) || now - max(voiceEnded, agentEnded, taskEnded) < 120 { toldNobody = 0 } else if now - toldNobody > 10 { toldNobody = now; tell(.nobody) }
         guard let r = reply, let asked = r.committed else { return }
@@ -1375,16 +1499,21 @@ actor Conversation {
             let said = await mouth.said; if gone() || reply!.pressed != r.pressed { return }
             if let heard = r.stopped { reply = nil; stalled = false; endStopped(r, heard, said); await mouth.stop(); await brain.prepare(past, several: who.several, tasks: desk != nil); tell(.listening); return }
             if r.silent, !r.audible { settleName(); carried = []; undecided = []; asides.removeFirst(min(r.asides, asides.count)); givenUp = 0; cuts = 0; news.removeAll { $0.again && $0.tries > 1 }; clock("NOTHING TO SAY") }
-            reply = nil; stalled = false; cuts = 0; lastSaid = said; agentEnded = now; if r.news?.isDoing != true { lastSpoken = now }; toldNews = r.news != nil; echoUntil = now + (KeepListening.endsInQuestion(said) ? 0 : 0.3);        // the room and the microphone take a moment
-            if r.news == nil, r.mine == true { lastUserWord = max(lastUserWord, r.committed ?? now); noteTalker(r) }
-            justBegun = !r.started.isEmpty; hasTold(r, said)
-            haveHeard(r.told); haveHeard([r.news].compactMap(\.self), byItself: true)
-            if !said.isEmpty || r.silent { history.append(Said(user: r.user, agent: said, byHaiku: r.source == .haiku, fromTask: r.fromTask, done: r.done, about: r.news.flatMap(about), marked: r.marked, note: r.note)); remember(r.new, said, r.note); hasEnded(r, said); isOver(r, said) }
-            if !said.isEmpty { tell(.agent(said, r.source)) }
+            finishReply(r, said)
             await mouth.stop()
             if r.ends { tell(.goodbye); return }
             await brain.prepare(past, several: who.several, tasks: desk != nil)
             tell(.listening)
         }
+    }
+
+    /// They can answer in the last second of a question, before playback has quite finished.
+    private func finishReply(_ r: Reply, _ said: String) {
+        reply = nil; stalled = false; cuts = 0; lastSaid = said; agentEnded = now; if r.news?.isDoing != true { lastSpoken = now }; toldNews = r.news != nil; echoUntil = now + (KeepListening.endsInQuestion(said) ? 0 : 0.3);        // the room and the microphone take a moment
+        if r.news == nil, r.mine == true { lastUserWord = max(lastUserWord, r.committed ?? now); noteTalker(r) }
+        justBegun = !r.started.isEmpty; hasTold(r, said)
+        haveHeard(r.told); haveHeard([r.news].compactMap(\.self), byItself: true)
+        if !said.isEmpty || r.silent { history.append(Said(user: r.user, agent: said, byHaiku: r.source == .haiku, fromTask: r.fromTask, done: r.done, about: r.news.flatMap(about), marked: r.marked, note: r.note)); remember(r.new, said, r.note); hasEnded(r, said); isOver(r, said) }
+        if !said.isEmpty { tell(.agent(said, r.source)) }
     }
 }

@@ -11,6 +11,7 @@ let package = Package(
         // Decisions without audio, models or network, so they can be unit tested.
         .target(name: "TalkCore", swiftSettings: swift5),
         .executableTarget(name: "TalkBack", dependencies: ["TalkCore", .product(name: "ptts", package: "xn-ptts")], swiftSettings: swift5),
+        .testTarget(name: "TalkBackTests", dependencies: ["TalkBack", "TalkCore"], swiftSettings: swift5),
         .testTarget(name: "TalkCoreTests", dependencies: ["TalkCore"], swiftSettings: swift5),
     ]
 )

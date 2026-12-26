@@ -9,6 +9,8 @@ public struct Haiku: Sendable {
 
     public enum Failure: Error, Equatable {
         case badKey, tooBusy, noCredit, offline, declined, empty
+        /// Not asked at all: what they have set as the limit for this "day" or "month" is used up.
+        case limit(String)
         case other(Int, String)
     }
 
@@ -27,6 +29,8 @@ public struct Haiku: Sendable {
         c.timeoutIntervalForRequest = 20; c.waitsForConnectivity = false; c.httpCookieStorage = nil
         session = URLSession(configuration: c)
     }
+
+    init(session: URLSession) { self.session = session; key = ""; spent = { _ in } }
 
     private func request(_ path: String) -> URLRequest {
         var r = URLRequest(url: URL(string: "https://api.anthropic.com/v1/\(path)")!)
@@ -74,7 +78,39 @@ public struct Haiku: Sendable {
     }
 
     /// Streams the reply's text, and each tool it wants to use as soon as that part of the answer is complete. Thinking happens before the first word and is not shown.
-    public func stream(_ model: Model, fixed: String = "", system: String, messages: [Message], tools: [Tool] = [], thinks: Bool = true) -> AsyncThrowingStream<Part, Error> {
+    public func stream(_ model: Model, fixed: String = "", system: String, messages: [Message], tools: [Tool] = [], thinks: Bool = true, beforeRetry: @escaping @Sendable () async throws -> Void = {}) -> AsyncThrowingStream<Part, Error> {
+        // Only the conversation retries. A tool beginning counts too, even before its input is complete.
+        func attempt() -> AsyncThrowingStream<Part, Error> {
+            once(model, fixed: fixed, system: system, messages: messages, tools: tools, thinks: thinks)
+        }
+        guard model == .sonnet, thinks else { return attempt() }
+        return AsyncThrowingStream { out in
+            let task = Task {
+                let deadline = ContinuousClock.now + .milliseconds(2600)
+                var began = false
+                do {
+                    do {
+                        for try await part in attempt() { began = true; out.yield(part) }
+                    } catch let failure as Failure where !began && (failure == .tooBusy || failure == .offline) {
+                        guard ContinuousClock.now + .milliseconds(400) < deadline else { throw failure }
+                        try await Task.sleep(for: .milliseconds(400))
+                        try await beforeRetry()
+                        let timeout = Task {
+                            try await Task.sleep(until: deadline, clock: .continuous)
+                            out.finish(throwing: failure)
+                        }
+                        defer { timeout.cancel() }
+                        for try await part in attempt() { timeout.cancel(); out.yield(part) }
+                    }
+                    try Task.checkCancellation()
+                    out.finish()
+                } catch { out.finish(throwing: error) }
+            }
+            out.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func once(_ model: Model, fixed: String, system: String, messages: [Message], tools: [Tool], thinks: Bool) -> AsyncThrowingStream<Part, Error> {
         AsyncThrowingStream { out in
             let task = Task {
                 do {

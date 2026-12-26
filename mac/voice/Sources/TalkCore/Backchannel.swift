@@ -73,6 +73,8 @@ public enum Echo {
 public enum StopWord {
     private static let all: Set<String> = ["stop", "wait", "hold on", "be quiet", "quiet", "shush", "shh", "shut up", "pause", "stop talking", "stop it", "okay stop", "ok stop", "never mind", "nevermind", "stop stop"]
     public static func matches(_ text: String) -> Bool { all.contains(SpokenText.words(text).joined(separator: " ")) }
+    /// It also takes back what was just asked: "Okay, stop." "Nevermind." After "wait" or "be quiet" they may still answer.
+    public static func drops(_ text: String) -> Bool { text.split { ".!?,…".contains($0) }.map(String.init).contains { KeepListening.givesUp($0) || matches($0) && SpokenText.words($0).contains("stop") } }
     /// Also after other words: "It's in the kitchen. Stop."
     public static func ends(_ text: String) -> Bool { text.split { ".!?,…".contains($0) }.last { $0.contains { $0.isLetter } }.map { matches(String($0)) } ?? false }
 }

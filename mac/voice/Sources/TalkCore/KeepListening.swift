@@ -104,7 +104,7 @@ public enum KeepListening {
     }
     /// "Forget it." "No, never mind." A mere "no" can also be the answer to "Any airline you prefer?".
     public static func givesUp(_ answer: String) -> Bool {
-        SpokenText.words(answer).joined(separator: " ").wholeMatch(of: #/((no|thanks|thank you|please) )*(forget it|never mind|forget about it)( (no|thanks|thank you|please))*/#) != nil
+        SpokenText.words(answer).joined(separator: " ").wholeMatch(of: #/((no|thanks|thank you|please) )*(forget it|never ?mind|forget about it)( (no|thanks|thank you|please))*/#) != nil
     }
     /// They only say which place it has, or point at it: "the second one", "yes, that one". On its own that doesn't tell what they chose. "Yes" alone is something else.
     public static func isOnlyAPlace(_ answer: String) -> Bool {

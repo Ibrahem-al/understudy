@@ -170,6 +170,10 @@ public enum Files {
         if a[0] == a[1] { a = f.map { "\($0.name), \(place($0, home: home)) inside \(words($0.folders.dropLast().last ?? "").joined(separator: " "))" } }
         return "There are two that fit. First: \(a[0]). Second: \(a[1]). Which one do you mean?"
     }
+    /// The same in a few words, for the second time.
+    public static func again(_ f: [Found]) -> String {
+        f.count > 1 ? "And which file did you mean, \(f[0].name == f[1].name ? "the first or the second" : "\(f[0].name) or \(f[1].name)")?" : "And did you mean \(f[0].name)?"
+    }
     public static func missing(_ w: Wish) -> String { "I can't find a file called \(words(split(w.name).stem).joined(separator: " ")) on this Mac. What else could it be called?" }
 
     public enum Answer: Equatable, Sendable {
@@ -182,6 +186,8 @@ public enum Files {
     private static let yes: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "right", "correct", "exactly", "perfect", "absolutely", "definitely", "ok", "okay"]
     private static let no: Set<String> = ["no", "nope", "not", "neither", "none", "wrong", "dont", "never", "nah", "other", "another", "cancel", "stop", "forget", "wait", "isnt"]
     private static let around: Set<String> = ["thats", "that", "is", "it", "its", "the", "one", "please", "do", "go", "ahead", "open", "of", "course", "i", "mean", "meant", "thanks", "thank", "you", "talk", "back", "talkback", "in", "folder", "from", "file", "my", "a", "with", "take", "on", "place", "this", "um", "uh", "well", "yes", "would", "be"]
+    /// "Okay, thank you." "Yes, that's it.": it names no file, so once something else has been said it may be about that.
+    public static func isMere(_ text: String) -> Bool { words(text).allSatisfy { yes.contains($0) || around.contains($0) } }
     /// What was said to that question. Decided here, word by word: no model has a say in it.
     public static func answer(_ text: String, _ f: [Found]) -> Answer {
         let w = words(text); guard !w.isEmpty, !f.isEmpty else { return .other }

@@ -121,7 +121,7 @@ import TalkCore
         case .news(let n): if case .listen = n, !isStillUnderstudy { return }; news(n)
         case .reply(let id, let r):
             if let e = r.error { NSLog("Talk Back: Understudy says: \(e)") }
-            if id == hello { version = r.version ?? 1; counts = r.can.contains(.spent); spent(0); news(.here(version: version, r.jobs, can: r.can, recent: r.recent)); if r.listen, isStillUnderstudy { news(.listen(r.call)) } }
+            if id == hello { version = r.version ?? 1; counts = r.can.contains(.spent); spent(0); news(.here(version: version, r.jobs, can: r.can, recent: r.recent)); news(.limit(r.limit)); if r.listen, isStillUnderstudy { news(.listen(r.call)) } }
             // The person has been told that it didn't work, so it mustn't run after all.
             if late.remove(id) != nil, let task = r.task { lastID += 1; send(.stop(task), lastID) }
             asked.removeValue(forKey: id)?.resume(returning: r)
@@ -154,6 +154,7 @@ final class DeskRelay: Sendable {
         case .on(let on): await conversation.use(on ? desk : nil)
         case .reply(let id, let r): await waiting.answer(id, .success(r))
         case .missing(let id): await waiting.answer(id, .failure(UnderstudyLink.Missing()))
+        case .news(.limit(let l)): await conversation.limited(l)
         case .news(let n): await conversation.heard(n)
         case .memory(let m): await conversation.remember(m)
         }

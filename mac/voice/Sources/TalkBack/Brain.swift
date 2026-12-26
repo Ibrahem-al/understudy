@@ -56,6 +56,13 @@ struct Errands: Equatable, Sendable {
     var openQuestion: Result? { let open = results.filter(\.isOpen), last = open.map(\.asked).max(); return open.last { $0.asked == last } }
     /// They have just heard the question of this one.
     mutating func hasAsked(_ i: Int) { results[i].asked = (results.map(\.asked).max() ?? 0) + 1 }
+    /// One more that is over, and only the last five stay. What they can still answer isn't pushed out by it.
+    /// `isOld`: it only turns up now, so it goes to its place among the others and isn't newer than what they have just heard.
+    mutating func add(_ r: Result, isOld: Bool = false) {
+        guard !results.contains(where: { $0.task == r.task }) else { return }
+        results.insert(r, at: isOld ? results.firstIndex { $0.task > r.task } ?? results.endIndex : results.endIndex)
+        while results.count > 5 { results.remove(at: results.dropLast().firstIndex { !$0.isOpen } ?? 0) }
+    }
     /// The one whose question Understudy itself takes the answer to. One that was stopped doesn't go on.
     var answerable: Int? { can.contains(.answers) ? openQuestion.flatMap { ["done", "failed"].contains($0.state) ? $0.task : nil } : nil }
     /// It was the last thing they heard.
@@ -93,10 +100,10 @@ actor Brain {
 
     /// What a person can want from Understudy. For all but `start`, nil means every task.
     enum Errand: Equatable, Sendable {
-        /// `after`: the number of the task it has to wait for; `previous`: the one handed over right before, in the same breath.
+        /// `after`: the numbers of the tasks it has to wait for; `previous`: also for so many of those handed over right before, in the same breath.
         /// `later`: they put it off themselves. Everything else starts at once.
         /// `file`: one of theirs that it is about. It has to be found first, and if it isn't clear which one it is, they have to say so.
-        case start(String, name: String, after: Int? = nil, previous: Bool = false, later: Bool = false, file: Files.Wish? = nil, background: Bool = false)
+        case start(String, name: String, after: [Int] = [], previous: Int = 0, later: Bool = false, file: Files.Wish? = nil, background: Bool = false)
         /// What they say to the question this task ended with, word for word. `whole`: all they want, in case it can't go on with that task any more.
         case answer(Int, String, whole: String, later: Bool = false, background: Bool = false)
         /// That is the file, the first or the second one it named.
@@ -116,10 +123,16 @@ actor Brain {
     private var given: Haiku?, wantsCloser = false, allowed: @Sendable () -> Bool = { true }
     /// Nil also when the user has just switched it off. Looked up before every single use, so nothing more goes online from that moment on.
     private var haiku: Haiku? { get { allowed() ? given : nil } set { given = newValue } }
-    private var closer: Bool { wantsCloser && haiku != nil }
+    /// The limit that is used up. Then nothing new is asked of Claude, and what is coming in already may finish.
+    private var limit: String?
+    func limited(_ l: String?) { limit = l }
+    private var affordable: Haiku? { limit == nil ? haiku : nil }
+    private var closer: Bool { wantsCloser && affordable != nil }
     private var ready: (session: LanguageModelSession, history: [Turn], helped: Bool, several: Bool, tasks: Bool)?
 
     /// `closer`: in a group it also tells who is spoken to.
+    /// Whether they may hand anything over by voice. The switch counts at once.
+    var takesTasks: Bool { allowed() }
     func use(_ haiku: Haiku?, closer: Bool = false, allowed: @escaping @Sendable () -> Bool = { true }) { given = haiku; wantsCloser = closer; self.allowed = allowed; ready = nil }
 
     private static let style = """
@@ -224,7 +237,9 @@ actor Brain {
 
     /// Loads the conversation so far ahead of time, so the next reply starts sooner.
     func prepare(_ history: [Turn], several: Bool = false, tasks: Bool = false) {
-        let helped = haiku != nil
+        prepare(history, several: several, tasks: tasks, helped: haiku != nil)
+    }
+    private func prepare(_ history: [Turn], several: Bool, tasks: Bool, helped: Bool) {
         if let r = ready, r.history == history, r.helped == helped, r.several == several, r.tasks == tasks { return }
         func text(_ s: String) -> [Transcript.Segment] { [.text(.init(content: s))] }
         var entries: [Transcript.Entry] = [.instructions(.init(segments: text((helped ? Self.smallTalk + (tasks ? Self.handOver : "") : Self.style + (tasks ? "\nRight now you can't do anything on the web or in apps, or look anything up. Say so when asked to." : "")) + (several ? Self.several : "")), toolDefinitions: []))]
@@ -260,7 +275,7 @@ actor Brain {
 
     /// One of the two ways. Nil: it couldn't be asked.
     func look(_ system: String, _ talk: [Addressed.Said]) async -> Bool? {
-        guard let haiku else { return nil }
+        guard let haiku = affordable else { return nil }
         var all = ""
         do { for try await part in haiku.stream(Self.judge, system: system, messages: [.init(role: "user", content: Addressed.talk(talk))]) { if case .text(let t) = part { all += t } } } catch { return nil }
         return all.lowercased().split(separator: ":").last?.contains("yes") == true
@@ -268,7 +283,7 @@ actor Brain {
 
     /// Haiku's answer, asked in two ways at the same time. The first yes counts. Nil: it can't be reached, or takes too long.
     func looksMeant(_ talk: [Addressed.Said]) async -> Bool? {
-        guard haiku != nil else { return nil }
+        guard affordable != nil else { return nil }
         enum Answer { case yes, no, failed, late }
         return await withTaskGroup(of: Answer.self) { g in
             for system in Addressed.closerLooks {
@@ -325,7 +340,9 @@ actor Brain {
         let questionOpen = lastAsked || errands?.hasScreenQuestion == true
         if !several || Addressed.called(words) == true, Goodbye.matches(words, afterTask: hadTask && !questionOpen, forgets: errands?.open.isEmpty != false) { emit(.source(.mac)); emit(.ends(said: false)); return }
         if errands?.missing != nil, let asked = history.last?.agent, Understudy.offers.contains(where: asked.hasSuffix), Understudy.agrees(last) { emit(.source(.mac)); emit(.order(.settings)); return }
-        // What Understudy does without a model needs none here either, so it also works offline and with Claude switched off.
+        // Switched off, it only talks, and says that it can't do anything: what is asked of Understudy may go to Claude, too.
+        let tasks = errands != nil, errands = allowed() ? errands : nil
+        // What Understudy does without a model needs none here either, so it also works offline and without a key.
         if !several || called || owed, let e = errands, let w = QuickWords.wish(last.replacing(#/^(Person \d+|Someone): /#, with: "")), e.can.isSuperset(of: [.front, w.needs]), !w.bare || Self.meansWhatPlays(w, e, history) {
             emit(.source(.mac)); emit(.order(.start(w.goal, name: w.name))); return
         }
@@ -343,7 +360,7 @@ actor Brain {
             // What is plainly something to do or to know it would only hand over, and that takes it half a second.
             || haiku != nil && Understudy.endsForHaiku(words)
         do {
-            if !forHaiku, try await onMac(user, history, several, errands != nil, emit) { return }
+            if !forHaiku, try await onMac(user, history, several, tasks, emit) { return }
         } catch is CancellationError { throw CancellationError()
         } catch where haiku == nil { throw error
         } catch { NSLog("Talk Back: on-device reply failed, asking Haiku: \(error)") }
@@ -355,12 +372,18 @@ actor Brain {
         } catch let e as Haiku.Failure {
             if trial?.fails() == true { throw e }
             emit(.problem(Self.explain(e)))
+            if e == .tooBusy || e == .offline {
+                let request = SpokenText.sentences(words).contains { Understudy.isForHaiku($0, tasksOnly: true) || PlainTask.isRequest($0, alone: true) }
+                let followUp = errands?.openQuestion != nil || errands?.open.isEmpty == false && Understudy.mayMeanATask(words)
+                if request || followUp && !Understudy.isForHaiku(words) {
+                    emit(.source(.mac)); emit(.text(Self.explain(e))); return
+                }
+            }
             // Once, and again only if it has worked in between.
             if let say = Self.aloud(e), told != e { told = e; emit(.source(.mac)); emit(.text(say + " ")) }
             if e == .declined { emit(.source(.haiku)); emit(.text("Sorry, I can't help with that one.")); return }
             // Better a weaker answer than none.
-            self.haiku = nil; defer { self.haiku = haiku; ready = nil }
-            _ = try await onMac(user, history, several, errands != nil, emit)
+            _ = try await onMac(user, history, several, errands != nil, emit, localOnly: true)
         }
     }
 
@@ -372,9 +395,13 @@ actor Brain {
         return w.pauses || last.done != nil && e.results.last.map { QuickWords.wish($0.goal) != nil } ?? true
     }
 
+    private let localAnswer: (@Sendable (String) -> String)?
+    init(localAnswer: (@Sendable (String) -> String)? = nil) { self.localAnswer = localAnswer }
+
     /// False: it handed the question over.
-    private func onMac(_ user: String, _ history: [Turn], _ several: Bool, _ tasks: Bool, _ emit: @escaping @Sendable (Event) -> Void) async throws -> Bool {
-        prepare(history, several: several, tasks: tasks)
+    private func onMac(_ user: String, _ history: [Turn], _ several: Bool, _ tasks: Bool, _ emit: @escaping @Sendable (Event) -> Void, localOnly: Bool = false) async throws -> Bool {
+        if let localAnswer { emit(.source(.mac)); emit(.text(localAnswer(user))); return true }
+        prepare(history, several: several, tasks: tasks, helped: !localOnly && haiku != nil)
         let session = ready!.session, helped = ready!.helped
         ready = nil         // a session remembers what it is asked, so each one is used once
         var sent = "", started = false, last = ""
@@ -454,6 +481,7 @@ actor Brain {
     @discardableResult private func ask(_ haiku: Haiku, _ user: String, _ history: [Turn], _ several: Bool, _ errands: Errands?, results: Bool = false, owed: Bool = false, older: Bool = false, promised: String? = nil, answer spoken: String? = nil, _ emit: @escaping @Sendable (Event) -> Void) async throws -> Bool {
         if late > 0 { try await Task.sleep(for: .seconds(late)) }
         guard allowed() else { return true }
+        if let limit { throw Haiku.Failure.limit(limit) }
         // With the clock time in view, "if it's 3 p.m. in New York…" gets answered with the minutes from the clock.
         let namesATime = user.range(of: #"\d\s*(:\d\d\s*)?([ap]\.?\s?m\b|o'clock)"#, options: [.regularExpression, .caseInsensitive]) != nil
         // They talk with each other too. Whoever says its name means it.
@@ -490,7 +518,7 @@ actor Brain {
         // Broken off after something has gone out already: the rest is lost, and they have to know. Apple's model would say that it can't do any of it.
         var broke = false
         do {
-            for try await part in haiku.stream(Self.talker, fixed: fixed, system: system, messages: messages, tools: tools) {
+            for try await part in haiku.stream(Self.talker, fixed: fixed, system: system, messages: messages, tools: tools, beforeRetry: { [self] in if let limit = await self.limit { throw Haiku.Failure.limit(limit) } }) {
                 if first { first = false; emit(.source(.haiku)) }
                 switch part {
                 case .text(let t):
@@ -512,8 +540,8 @@ actor Brain {
         if uses.contains(where: { $0.0 == Self.useMac.name }) { uses.removeAll { $0.0 == Self.readResults.name } }
         if uses.contains(where: { [Self.resumeTask.name, Self.pauseTask.name, Self.stopTask.name].contains($0.0) }) { uses.removeAll { $0.0 == Self.changeTask.name && Understudy.onlyControls($0.1["change"] as? String ?? "") } }
         // "Do everything on my list": together, or each one would push the one before aside.
-        let going = uses.filter { $0.0 == Self.resumeTask.name }.map { $0.1["task"] as? Int }
-        if going.count > 1, going.contains(nil) || Set(going) == Set((errands?.open ?? []).filter { $0.state == .paused }.map(\.task)) { uses.removeAll { $0.0 == Self.resumeTask.name }; uses.append((Self.resumeTask.name, [:])) }
+        let going = uses.filter { $0.0 == Self.resumeTask.name }.map { $0.1["task"] as? Int }, paused = (errands?.open ?? []).filter { $0.state == .paused }
+        if going.count > 1, going.contains(nil) || Set(paused.map { $0.later == true }).count == 1 && Set(going) == Set(paused.map(\.task)) { uses.removeAll { $0.0 == Self.resumeTask.name }; uses.append((Self.resumeTask.name, [:])) }
         // More than anybody says in one go is a mistake of the model.
         if uses.count > Self.most { emit(.text("That's a lot at once. I'm leaving out \(Self.leftOut(uses.dropFirst(Self.most).map(\.1))).")) }
         // It says now and then that the first one is urgent, or forgets that the second one has to wait.
@@ -535,8 +563,11 @@ actor Brain {
                 var after = (d["after"] as? Int).flatMap { Understudy.putsOff(said, marked: true) ? $0 : nil }; let marked = d["later"] as? Bool == true
                 // It forgets that when there are several to wait for.
                 if after == nil, !marked, uses.count == 1, Understudy.waitsForTheOthers(said) { after = errands?.open.last { [.working, .waiting, .asking].contains($0.state) }?.task }
+                // "When both are finished": all that are open now, and what they asked for right before it. Only the last one's number comes back.
+                let all = after != nil && Understudy.waitsForAll(said), behind = all ? errands?.busy.map(\.task) ?? [] : [after].compactMap(\.self).filter(theirs.contains)
+                let previous = n == 0 ? 0 : all ? n : after == 0 || inOrder && behind.isEmpty ? 1 : 0
                 let later = (marked || uses.count { $0.0 == Self.useMac.name } == 1) && Understudy.putsOff(said, marked: marked)
-                emit(.order(.start(try text("goal"), name: Self.name(d), after: after.flatMap { theirs.contains($0) ? $0 : nil }, previous: n > 0 && (after == 0 || inOrder && after.map(theirs.contains) != true), later: later && after.map { theirs.contains($0) || $0 == 0 && n > 0 } != true && !(inOrder && n > 0), file: Self.file(d),
+                emit(.order(.start(try text("goal"), name: Self.name(d), after: behind, previous: previous, later: later && behind.isEmpty && previous == 0, file: Self.file(d),
                     background: errands?.front == true && Understudy.outOfSight(user.components(separatedBy: Self.toYou).last!, marked: d["background"] as? Bool == true, alone: uses.count { $0.0 == Self.useMac.name } == 1))))
             case Self.answerQuestion.name:
                 guard let t = errands?.answerable, let q = errands?.openQuestion, !uses[..<n].contains(where: { $0.0 == tool }) else { continue }
@@ -578,7 +609,7 @@ actor Brain {
     /// `begins`: its first sentence, as soon as that is there. What comes back at the end begins with the same words.
     /// A question at its end is told in its own words, after the rest.
     func retell(_ goal: String, _ answer: String, begins: @Sendable (String) async -> Void = { _ in }) async -> String? {
-        guard let haiku else { return nil }
+        guard let haiku = affordable else { return nil }
         let question = KeepListening.closingQuestion(answer), answer = question.flatMap { q in answer.range(of: q, options: .backwards).map { answer.replacingCharacters(in: $0, with: "") } } ?? answer
         let system = Self.style + """
             \nYou looked something up for the person, and this came back. Tell them in one breath what they wanted to know, in at most \(question == nil ? 40 : 60) words: \
@@ -609,8 +640,10 @@ actor Brain {
         switch e {
         case .badKey: "Claude doesn't take the key any more, so I can only do the simple things."
         case .noCredit: "The Claude account is out of credit, so I can only do the simple things."
-        case .offline: "I can't reach the internet right now, so I can only do the simple things."
-        case .tooBusy, .declined, .empty, .other: nil
+        case .limit(let l): "\(l == "month" ? "This month's" : "Today's") limit for what Claude may cost is used up, so I can only do the simple things. You can change it in Settings."
+        case .offline: "I can't reach Claude, so I'll try to answer on this Mac."
+        case .tooBusy: "Claude is busy, so I'll try to answer on this Mac."
+        case .declined, .empty, .other: nil
         }
     }
     private var told: Haiku.Failure?
@@ -619,8 +652,9 @@ actor Brain {
         switch e {
         case .badKey: "Claude didn't accept the API key. Check it in Settings."
         case .noCredit: "The Anthropic account is out of credit."
-        case .tooBusy: "Claude is busy right now, so this Mac answered."
-        case .offline: "No internet, so this Mac answered."
+        case .tooBusy: "Claude is busy. Please try again in a moment."
+        case .offline: "I can't reach Claude. Please try again in a moment."
+        case .limit(let l): "\(l == "month" ? "This month's" : "Today's") limit for Claude is used up, so this Mac answered."
         case .declined: "Claude declined that question."
         case .empty: "Claude sent an empty answer, so this Mac answered."
         case .other(let code, let message): "Claude had a problem (\(code)). \(message)"

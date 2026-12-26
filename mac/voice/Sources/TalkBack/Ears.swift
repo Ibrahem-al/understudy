@@ -4,6 +4,12 @@ import Speech
 import Synchronization
 import TalkCore
 
+protocol WordReader: AnyObject, Sendable {
+    func transcribe(_ samples: [Float], limit: Double) async throws -> String
+    func stop()
+}
+extension VoiceEngine: WordReader {}
+
 /// Live speech recognition on this Mac, with NVIDIA's Parakeet model, or Apple's if Parakeet isn't there or fails. It keeps the last 40
 /// seconds or more of 16 kHz mono sound and reads a whole utterance in one go whenever the words are needed. That hears every word in its context and costs nothing in silence. (Streaming the sound in and
 /// asking for early results cuts sentences up and loses words at the cuts.) With Apple's model every reading gets its own analyzer: a
@@ -12,7 +18,17 @@ import TalkCore
 /// It also follows who is talking, for the whole call. Every person's part is read on its own, for the transcript and, with more than one
 /// person, for the question. Where people talk at once it first pulls each voice out of the mix.
 actor Ears {
-    private var parakeet: VoiceEngine?
+    private var parakeet: (any WordReader)?
+    private let restart: @Sendable () throws -> any WordReader, fallback: @Sendable (Ears) async throws -> Void
+    private var failed: (@Sendable () -> Void)?, restarted = false
+    private var switching: Task<Void, Error>?
+
+    init(parakeet: (any WordReader)? = nil, restart: @escaping @Sendable () throws -> any WordReader = { try VoiceEngine.words() },
+         fallback: @escaping @Sendable (Ears) async throws -> Void = { try await $0.startApple() }) {
+        self.parakeet = parakeet; self.restart = restart; self.fallback = fallback
+    }
+    func onFailure(_ report: @escaping @Sendable () -> Void) { failed = report }
+
     /// Which model listens. `useApple` is for comparing them in a simulated call.
     private(set) var name = "Apple"
     private var useApple = false
@@ -49,11 +65,13 @@ actor Ears {
         guard let f = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]), f.commonFormat == .pcmFormatInt16, f.sampleRate == 16_000 else {
             throw TalkError("Apple's speech recognition isn't available on this Mac.")
         }
+        try Task.checkCancellation()
         format = f
         prepare(); _ = try await spare?.value
     }
 
     func stop() async {
+        failed = nil; switching?.cancel(); switching = nil
         ring = []; ringStart = 0; followed = 0; breaks = []; first = nil; samples = [:]; read = [:]; splitter = nil; cuts = []; write = nil
         people?.stop(); people = nil; parakeet?.stop(); parakeet = nil; second?.stop(); second = nil; isReady = false; lastRead = nil; let last = spare; spare = nil; begin = nil; await (try? last?.value)?.analyzer.cancelAndFinishNow()
     }
@@ -174,12 +192,21 @@ actor Ears {
     /// For simulated calls that run faster than real time.
     func caughtUp() async { while people != nil, following || reading || now - followed >= 1_600 { if !following, now - followed >= 1_600 { following = true; await follow() } else { await Task.yield() } } }
 
+    static func sampleRanges(_ who: WhoTalks, voice: Int, from: Int, to: Int, ringStart: Int, count: Int) -> [Range<Int>] {
+        // A trim needn't land on a whole millisecond. Use only complete ones still in the ring.
+        let first = max(from, (ringStart + 15) / 16), last = min(to, (ringStart + count) / 16)
+        guard first < last else { return [] }
+        return who.alone(voice, from: first, to: last).map { part in
+            (part.lowerBound * 16 - ringStart)..<(part.upperBound * 16 - ringStart)
+        }
+    }
+
     private func collectSamples() {
         // Half a second behind, when it's settled who that was.
         let until = who.judged - 500; guard until - sampledUntil >= 500 else { return }
         for v in Set(who.stretches.filter { $0.end > sampledUntil }.map(\.voice)) {
-            for part in who.alone(v, from: max(sampledUntil, ringStart / 16), to: until) {
-                samples[v, default: Sample()].sound += ring[(part.lowerBound * 16 - ringStart)..<(part.upperBound * 16 - ringStart)]
+            for part in Self.sampleRanges(who, voice: v, from: sampledUntil, to: until, ringStart: ringStart, count: ring.count) {
+                samples[v, default: Sample()].sound += ring[part]
             }
             if let n = samples[v]?.sound.count, n > 160_000 { samples[v]!.sound.removeFirst(n - 160_000) }
         }
@@ -311,14 +338,28 @@ actor Ears {
     }
 
     private func transcribe(_ sound: [Float]) async -> String {
-        if let parakeet {
-            do { return try await parakeet.transcribe(sound, limit: 3) } catch {
-                guard self.parakeet != nil else { return "" }       // the call is over
-                NSLog("Talk Back: Parakeet failed, going on with Apple's model: \(error.localizedDescription)")
-                self.parakeet = nil; try? await startApple()
+        while let current = parakeet {
+            do { return try await current.transcribe(sound, limit: 3) } catch {
+                // Another reading may already have restarted it, or the call may be over.
+                guard parakeet === current else { continue }
+                current.stop(); parakeet = nil
+                if !restarted, let next = try? restart() {
+                    restarted = true; parakeet = next
+                    continue
+                }
+                // The transcript and the live conversation share one switch to Apple.
+                switching = Task { try await fallback(self) }
             }
         }
+        if let switching {
+            do { try await switching.value } catch { cannotHear(); return "" }
+            self.switching = nil
+        }
         return await readWithApple(sound)
+    }
+
+    private func cannotHear() {
+        let report = failed; failed = nil; report?()
     }
 
     private static func tidy(_ text: String) -> String {
@@ -335,7 +376,7 @@ actor Ears {
         for i in 0..<n { out[i] = Int16(max(-1, min(1, sound[i])) * 32767) }
         for i in n..<n + Self.pad { out[i] = 0 }
         prepare()
-        guard let r = try? await ready.value else { return "" }
+        guard let r = try? await ready.value else { cannotHear(); return "" }
         let input = AnalyzerInput(buffer: b)
         // Never wait longer than a second, whatever happens in there.
         let limit = Task { try await Task.sleep(for: .seconds(1)); await r.analyzer.cancelAndFinishNow() }

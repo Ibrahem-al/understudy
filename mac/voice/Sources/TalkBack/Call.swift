@@ -18,6 +18,15 @@ import TalkCore
     /// What was said in it, once it is over.
     private(set) var memory: Conversation.Memory?
 
+    /// Exhausted sound-device retries leave the call deaf, so tell the user why and end the call.
+    nonisolated static func soundFailed(_ why: String, tell: @escaping @MainActor (Conversation.Event) -> Void) {
+        let message = why.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { @MainActor in
+            tell(.problem(message.isEmpty ? "The sound device stopped working." : message))
+            tell(.over)
+        }
+    }
+
     init(link: UnderstudyLink?) { self.link = link }
     /// They go on with this earlier conversation.
     func remember(_ m: Conversation.Memory) { earlier = m; if isUp { word(.memory(m)); earlier = nil } }
@@ -27,6 +36,7 @@ import TalkCore
     func wake() { wish("wake") }
     /// They have begun to type: the microphone goes off, and the call goes on.
     func rest() { wish("rest") }
+    func micOff() { wish("micOff") }
     /// The key was pressed while it was talking. While it is still loading it says nothing yet.
     func quiet() { if !ending, engine != nil { order("quiet") } }
     /// The call's own process may still be loading, or not even have begun.
@@ -122,7 +132,7 @@ enum Engine {
             Task.detached { for await l in Lines.of(.standardInput) { if l == "end" { break }; if !mic.took(l) { feed.yield(l) } }; mic.stop(); deaf.withLock { $0 = true }; send(.deaf); feed.finish() }
             let c = try await LiveCall(test: test, sound: sound, mic: mic, tell: { send(.event($0)) }, level: { send(.level($0)) }, spent: { send(.spent($0)) }), desk = DeskRelay { send(.task($0)) }; send(.started)
             ready.withLock { $0 = true }
-            for await l in lines { if l == "settings" { await c.settings { send(.event($0)) } } else if l == "wake" { c.wake() } else if l == "rest" { c.typing() } else if l == "quiet" { c.quiet() } else if let w = try? JSONDecoder().decode(DeskRelay.Word.self, from: Data(l.utf8)) { await desk.got(w, c.conversation) } }
+            for await l in lines { if l == "settings" { await c.settings { send(.event($0)) } } else if l == "wake" { c.wake() } else if l == "rest" { c.typing() } else if l == "micOff" { c.micOff() } else if l == "quiet" { c.quiet() } else if let w = try? JSONDecoder().decode(DeskRelay.Word.self, from: Data(l.utf8)) { await desk.got(w, c.conversation) } }
             await c.end(); if let m = await c.conversation.memory { send(.memory(m)) }
         } catch { send(.failed(error.localizedDescription)) }
         exit(0)
@@ -165,7 +175,7 @@ private final class FirstWishes: Sendable {
     private let spent: @Sendable (Double) -> Void
     private let mic: AsyncStream<[Float]>.Continuation, pump: Task<Void, Never>, others: Task<Void, Never>
     /// Whether the microphone is wanted on or off: one change after the other, however fast they come. `typing`: they have begun to type, so the conversation has to stop listening first.
-    private enum Wish { case on, off, typing, quiet }
+    private enum Wish { case on, off, typing, micOff, quiet }
     private let wishes: AsyncStream<Wish>.Continuation, switching: Task<Void, Never>
 
     /// `test`: keep the transcript and the sound there, whatever the settings say. `file`: heard instead of the microphone, and then nothing is played either.
@@ -181,7 +191,7 @@ private final class FirstWishes: Sendable {
         let options: [String: String] = [:]
         #endif
         if let test, let file { sound = PretendDevices(hears: try Self.read(file.path), keeps: test.appending(path: "answers.wav"), onMic: onMic) } else {
-            let s = SoundDevices(onMic: onMic, onTrouble: { m in Task { @MainActor in tell(.problem(m)) } }); if options["TEST_MICROPHONE"] == "raw" { s.pretendHeadphones = true; s.silent = true }; sound = s
+            let s = SoundDevices(onMic: onMic, onTrouble: { m in Call.soundFailed(m, tell: tell) }); if options["TEST_MICROPHONE"] == "raw" { s.pretendHeadphones = true; s.silent = true }; sound = s
         }
         // The microphone first. What is said while the models load waits in the stream.
         try first.open(sound)
@@ -204,6 +214,7 @@ private final class FirstWishes: Sendable {
             for await wish in wanted {
                 switch wish {
                 case .typing: await c.typing()
+                case .micOff: await c.rest(keepsReply: true)
                 case .quiet: await c.quiet()
                 case .off:
                     // They pressed the key at that very moment.
@@ -219,6 +230,12 @@ private final class FirstWishes: Sendable {
             idle?.cancel()
         }
         do { try await mouth.use(voice: Settings.voice); try await hearing.value } catch { _ = await hearing.result; await ears.stop(); throw error }
+        await ears.onFailure {
+            Task { @MainActor in
+                tell(.problem("Speech recognition stopped working. Please start a new call."))
+                tell(.over)
+            }
+        }
         await c.start()
         if first.ready() { await c.typing() }
         // One that begins now switches this microphone off. With one that was there before, like a call they are in, it goes off soon after a task.
@@ -259,6 +276,7 @@ private final class FirstWishes: Sendable {
 
     func wake() { wishes.yield(.on) }
     func typing() { wishes.yield(.typing) }
+    func micOff() { wishes.yield(.micOff) }
     func quiet() { wishes.yield(.quiet) }
 
     func end() async {
