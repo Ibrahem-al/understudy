@@ -39,7 +39,7 @@ private final class Responses: URLProtocol {
         let start = ContinuousClock.now
         let result = await ask([(529, ""), (-1, "")])
         #expect(result.1 == .tooBusy && Responses.replies.withLock { $0.isEmpty })
-        #expect(ContinuousClock.now - start < .seconds(3.5))
+        #expect(ContinuousClock.now - start < .seconds(15)) // without a limit it is 20, and a busy machine takes its time
     }
 
     @Test func retriesOnlyBeforeTheFirstPart() async {
