@@ -11,11 +11,34 @@ permissions:
   contents: read
 concurrency:
   group: mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
 jobs:
+  tested:
+    # A push whose files are exactly those of a run that passed, for example of its branch before it became main, isn't tested again.
+    # To test it again anyway, start the workflow by hand.
+    name: Passed already?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mac.yml/runs?status=success&per_page=100" \
+            --jq "[.workflow_runs[] | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .html_url][0] // empty")" || run=""
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "${run:-No run with these files has passed yet.}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   personal:
     name: Nothing personal
     runs-on: ubuntu-latest
@@ -26,9 +49,18 @@ jobs:
       - run: scripts/check-personal.sh
 
   app:
-    name: App
+    name: App (${{ matrix.part }} of 2)
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 30
+    env:
+      # What part 2 runs: about half of the time. Part 1 runs everything else, so a new suite is never left out.
+      PART2: 'AgentCoreTests\.(KeysInAppsTests|AppTests|SafariMenuTests|ReaderTests)/'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -69,44 +101,55 @@ jobs:
       # WebKit can drop its in-memory network process when web, login and voice tests run in one process, so those groups run separately.
       # Timing-sensitive suites run with --no-parallel so busy runners don't starve their clocks, with a safeguarded second and third try if needed.
       - name: Tests (AskedTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.AskedTests/'
       - name: Tests (WebTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.WebTests/'
       - name: Tests (LoginTests and KeptTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.(LoginTests|KeptTests)/'
       - name: Tests (VoiceTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --filter 'AgentCoreTests\.VoiceTests/'
       - name: Tests (ConfinedTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --filter 'AgentCoreTests\.ConfinedTests/'
       - name: Tests (FrontTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter 'AgentCoreTests\.FrontTests/'
       - name: Tests (SceneTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter 'AgentCoreTests\.SceneTests/'
       - name: Tests (PageSpeedTests)
+        if: matrix.part == 1
         run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter 'AgentCoreTests\.PageSpeedTests/'
       - name: Tests (the rest)
-        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --skip 'AgentCoreTests\.(AskedTests|WebTests|LoginTests|KeptTests|VoiceTests|ConfinedTests|FrontTests|SceneTests|PageSpeedTests)/'
-      - name: Check every test ran once
+        if: matrix.part == 1
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --skip 'AgentCoreTests\.(AskedTests|WebTests|LoginTests|KeptTests|VoiceTests|ConfinedTests|FrontTests|SceneTests|PageSpeedTests)/' --skip "$PART2"
+      - name: Tests (part 2)
+        if: matrix.part == 2
+        run: bash "$RUNNER_TEMP/run-tests.sh" --retry --no-parallel --filter "$PART2"
+      - name: Check every test of this part ran once
         run: |
-          expected="$(swift test list --package-path mac/app --skip-build | wc -l | tr -d ' ')"
+          swift test list --package-path mac/app --skip-build > all.txt
+          if [[ ${{ matrix.part }} == 2 ]]; then expected="$(grep -cE "$PART2" all.txt)"; else expected="$(grep -vcE "$PART2" all.txt)"; fi
           actual="$(awk '{s+=$1} END{print s+0}' "$RUNNER_TEMP/ran")"
-          echo "Ran $actual tests (listed: $expected)"
+          echo "Ran $actual tests (listed for this part: $expected)"
           [[ "$actual" -eq "$expected" ]]
 
-  voice:
-    name: Voice
-    runs-on: xcode-27
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: swift test --package-path mac/voice
-
   setup:
-    name: Setup without the voice
+    # Two short things on one Mac: at most five Macs work at the same time for all repositories together.
+    name: Setup without the voice, and the voice's tests
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: mac/scripts/test.sh
+      - name: Setup without the voice
+        run: mac/scripts/test.sh
+      - name: Tests of the voice
+        if: ${{ !cancelled() }}
+        run: swift test --package-path mac/voice

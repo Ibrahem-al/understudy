@@ -2,25 +2,57 @@ name: Windows
 on:
   push:
     branches: [main, windows]
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "!windows/*.md", ".github/workflows/windows.yml"]
   pull_request:
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "!windows/*.md", ".github/workflows/windows.yml"]
   workflow_dispatch:
+    inputs:
+      look:
+        description: Also write down what Windows says about browsers and apps (the dumps)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 defaults:
   run:
     shell: pwsh
 jobs:
+  tested:
+    # A push whose files are exactly those of a run that passed, for example of its branch before it became main, isn't tested again.
+    # To test it again anyway, start the workflow by hand.
+    name: Passed already?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows.yml/runs?status=success&per_page=100" \
+            --jq "[.workflow_runs[] | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .html_url][0] // empty")" || run=""
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "${run:-No run with these files has passed yet.}" | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
-    name: Tests on ${{ matrix.os }}
+    name: Tests on ${{ matrix.os }} (${{ matrix.part }})
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, windows-11-arm]
+        # "browser and core" is BrowserTests and what needs no Windows, "the rest" everything else, so a new test is never left out.
+        part: [browser and core, the rest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -33,26 +65,30 @@ jobs:
       - name: Build
         run: dotnet build windows -v q
       - name: What needs no Windows
+        if: matrix.part == 'browser and core'
         run: dotnet test windows/core.tests --no-build --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none
       # Not at the same time as the others: these wait for real windows.
       - name: What uses windows and browsers
         if: ${{ !cancelled() }}
         env:
           UNDERSTUDY_SHOTS: ${{ github.workspace }}/shots
+          WHICH: FullyQualifiedName${{ matrix.part == 'the rest' && '!~' || '~' }}Understudy.Tests.BrowserTests.
         run: |
           # The one that comes with Windows, because the other one has no command for its own certificates.
           powershell -NoProfile -ExecutionPolicy Bypass -File windows/desk.tests/site.ps1
           # A test that hangs is ended, and says which one it was.
-          dotnet test windows/desk.tests --no-build --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none
+          dotnet test windows/desk.tests --no-build --filter $env:WHICH --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: shots-${{ matrix.os }}
+          name: shots-${{ matrix.os }}-${{ matrix.part }}
           path: shots
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
   setup:
     name: The setup on ${{ matrix.os }} with ${{ matrix.with }}
+    needs: tested
+    if: ${{ !cancelled() && !needs.tested.outputs.run }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,9 +113,12 @@ jobs:
           name: setup-${{ matrix.os }}-${{ matrix.with }}
           path: pictures
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
   look:
+    # Files to read while working on windows/desk. It fails only if it can't be built, and the tests build it too, so it runs on main and when asked for:
+    # gh workflow run windows.yml --ref <branch> -f look=true
     name: What Windows says on ${{ matrix.os }}
+    if: ${{ inputs.look || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     strategy:
       fail-fast: false
       matrix:
@@ -102,4 +141,4 @@ jobs:
         with:
           name: look-${{ matrix.os }}
           path: dumps
-          retention-days: 7
+          retention-days: 3
