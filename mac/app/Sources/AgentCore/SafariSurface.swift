@@ -132,7 +132,8 @@ package final class SafariSurface: Surface {
     /// Where a site has the user's mail or messages.
     nonisolated package static func holdsMessages(_ u: URL) -> Bool { Rules.opensMessages(u) || Rules.holdsMessages(u.host()?.lowercased() ?? "") }
     /// Whether this page may be read. A site that was let in still asks before its messages.
-    func isLetIn(_ u: URL) -> Bool { site != nil && Logins.site(u.host() ?? "") == site && Self.isOpen(u) && (messages || !Self.holdsMessages(u)) }
+    func isLetIn(_ u: URL) -> Bool { site != nil && Logins.site(u.host() ?? "") == site && Self.isOpen(u) && (messages || !Self.holdsMessages(u)) && (!isSearchOnly || Search.isWeb(u)) }
+    private var isSearchOnly = false
 
     /// The address our tab is at, or nil when it is gone. The user can move, open and close tabs at any time, and Safari has no name for a tab that stays.
     /// So it counts as ours by the mark that we left in it, or while nothing else in its window has changed. When in doubt it is gone.
@@ -235,8 +236,10 @@ package final class SafariSurface: Surface {
     /// From here on pages of this site are read. `allowed`: the user has agreed to their login there.
     package func accept(_ s: String, allowed: Bool, messages m: Bool = false) {
         (isAllowed, messages) = (allowed || isAllowed && s == site, m || messages && s == site)
-        site = s
+        (site, isSearchOnly) = (s, false)
     }
+    /// Only the results of a search are read, and nothing else of that site.
+    func acceptSearch(_ s: String) { (site, isAllowed, messages, isSearchOnly) = (s, false, false, true) }
     /// Runs something that tells nothing of the page itself, wherever the tab is.
     private func raw(_ script: String) async throws -> String? {
         guard let u = try await here(), Self.isOpen(u) else { return nil }
@@ -334,14 +337,19 @@ package final class SafariSurface: Surface {
     static func isSearch(_ address: String) -> Bool {
         guard let c = URLComponents(string: address) else { return false }
         func asks(_ n: String) -> Bool { c.queryItems?.contains { $0.name == n && $0.value?.isEmpty == false } == true }
-        return c.host == "duckduckgo.com" && asks("q") || c.host == "www.youtube.com" && c.path == "/results" && asks("search_query")
+        return c.host == "duckduckgo.com" && asks("q") || c.host == "www.google.com" && c.path == "/search" && asks("q") || c.host == "www.youtube.com" && c.path == "/results" && asks("search_query")
     }
-    /// Where the results lead that this page of a search shows, the best first: DuckDuckGo's own, and on YouTube the channels. An advert leads over DuckDuckGo
-    /// itself, and is left alone.
-    func results() async -> [URL] {
-        guard Self.isSearch(address) else { return [] }
-        let q = URLComponents(string: address)?.host == "duckduckgo.com" ? "a[data-testid=\"result-title-a\"]" : "ytd-channel-renderer a#main-link,ytd-channel-renderer a.channel-link,ytd-video-renderer ytd-channel-name a"
-        return (try? await run("const s=new Set();for(const a of document.querySelectorAll('\(q)')){if(a.href.length<2000&&!/(^|\\.)duckduckgo\\.com$/.test(a.hostname))s.add(a.href);if(s.size>=12)break}return[...s]") as? [String])?.compactMap { URL(string: $0) } ?? []
+    /// Where the results lead that this page of a search shows, the best first. Of Google and DuckDuckGo their own ones, without adverts and without what others
+    /// ask, and on YouTube the channels. An advert leads over DuckDuckGo. `areHidden`: Google mostly doesn't tell any more where its results lead (google.com/goto?url=CAES…),
+    /// because it wants no programs that go through them. That is left alone: then a result is clicked, as the user would.
+    func results() async -> (to: [URL], areHidden: Bool) {
+        guard Self.isSearch(address) else { return ([], false) }
+        let q = switch URLComponents(string: address)?.host { case "duckduckgo.com": "a[data-testid=\"result-title-a\"]"; case "www.google.com": "#search a:has(h3)"; default: "ytd-channel-renderer a#main-link,ytd-channel-renderer a.channel-link,ytd-video-renderer ytd-channel-name a" }
+        let all = (try? await run(#"""
+        const s=new Set();let h=0;for(const a of document.querySelectorAll('\#(q)')){let u;try{u=new URL(a.href);if(/^(www\.)?google\.[a-z.]+$/.test(u.hostname)&&u.pathname=='/goto')h++;if(/^(www\.)?google\.[a-z.]+$/.test(u.hostname))u=u.pathname=='/url'?new URL(u.searchParams.get('q')||u.searchParams.get('url')):null}catch{u=null}
+        if(u&&/^https?:$/.test(u.protocol)&&u.href.length<2000&&!/(^|\.)duckduckgo\.com$/.test(u.hostname)&&!a.closest('[data-text-ad],[data-initq],.related-question-pair,#tads,#tadsb,#bottomads'))s.add(u.href);if(s.size>=12)break}return h?['hidden']:[...s]
+        """#) as? [String]) ?? []
+        return all == ["hidden"] ? ([], true) : (all.compactMap { URL(string: $0) }, false)
     }
     /// Whether there is anything to play in it. Some players are in a frame of another site, or have no element at all and only show a button.
     func hasPlayer() async -> Bool { (try? await run("return !!document.querySelector('video,audio,iframe[allow*=autoplay],iframe[src*=\"/embed\"],[aria-label^=pause i],[title^=pause i]')")) as? Bool == true }
@@ -361,11 +369,13 @@ package final class SafariSurface: Surface {
         guard Self.isSearch(address) else { waitedFor = nil; return }
         if let w = waitedFor, w.address == address, w.page == current { return }
         let end = Date().addingTimeInterval(2)
-        while Date() < end, await results().isEmpty { try await Task.sleep(for: .milliseconds(40)) }
+        while Date() < end, case let r = await results(), r.to.isEmpty, !r.areHidden { try await Task.sleep(for: .milliseconds(40)) }
         waitedFor = (address, current)
     }
     package var loads: Int { get async { _ = try? await run("return 0"); return shown } }
 
+    /// Where a way to a result ended after all, such as at Google's word that it leads elsewhere. It isn't waited for again.
+    private var endedAt: URL?
     package func settle() async throws {
         let end = Date().addingTimeInterval(8), soft = Date().addingTimeInterval(1.2)
         var isFirst = true
@@ -374,14 +384,16 @@ package final class SafariSurface: Surface {
             if !isFirst { try await Task.sleep(for: .milliseconds(30)) }
             isFirst = false
             guard let u = try await here() else { return }
+            // The tab has this address while Google still answers, and the page in it is the one with the results.
+            if Search.isOnward(u), u != endedAt { if Date() > end.addingTimeInterval(-1) { endedAt = u }; continue }
             guard isLetIn(u) else {
                 // Not let in yet: only whether it has loaded. A page that is off limits isn't even asked that.
                 if u.host() != nil, !Self.isOpen(u) { return }
-                if try await raw("document.readyState=='loading'||!document.body||window.__agentLeft?'':'1'") == "1" { return }
+                if try await raw("document.readyState=='loading'||!document.body||window.__agentLeft||window.__agent&&Date.now()-(__agent.leaving||0)<4000?'':'1'") == "1" { return }
                 continue
             }
             // The page itself knows how long nothing has changed. After a step of ours it gets a moment more, because what the step brings can come late.
-            guard let still = try await run("const t=Date.now();return document.readyState=='loading'||!A.styled()||t-(A.leaving||0)<4000?null:Math.min(t-A.last-120,t-(A.acted||0)-220)") as? Int else { continue }
+            guard let still = try await run("const t=Date.now();return document.readyState=='loading'||!A.styled()||A.blank()||t-(A.leaving||0)<4000?null:Math.min(t-A.last-120,t-(A.acted||0)-220)") as? Int else { continue }
             if still >= 0 || Date() > soft { return }
         }
     }

@@ -15,6 +15,7 @@ package enum Media: String, Sendable, CaseIterable {
         }
     }
 
+    struct NotPaused: Error { let text: String }
     package static let nothing = "I pressed play, but nothing started."
     /// What was done, in words for the user, and only what is true. `sounding` tells which players make a sound, and `press` presses the key.
     @MainActor static func run(_ m: Media, sounding: () async -> Set<pid_t>, press: () -> Void, within limit: Double = 3) async throws -> String {
@@ -31,7 +32,8 @@ package enum Media: String, Sendable, CaseIterable {
             press()
             var isWrong = false
             if try await wait({ isWrong = !$0.subtracting(before).isEmpty; return isWrong || $0.isEmpty }), !isWrong { return "Paused." }
-            if isWrong { press(); return "That didn’t work: the pause key went to another player, so I took it back." }
+            if isWrong { press(); throw NotPaused(text: "That didn’t work: the pause key went to another player, so I took it back.") }
+            // Some keep their sound open for a while after it, so this is no failure.
             return "I pressed pause, but I can still hear something playing."
         case .play:
             if !before.isEmpty { return "It’s playing already." }

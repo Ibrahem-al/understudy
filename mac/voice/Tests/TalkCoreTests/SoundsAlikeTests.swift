@@ -64,8 +64,8 @@ import Testing
 @Suite struct TypingAndCutOffTests {
     private let job = Understudy.Job(task: 13, goal: "g", name: "Garmin support")
     @Test func messages() {
-        #expect(Understudy.read(#"{"event":"typing","call":7}"#) == .news(.typing(7)))
-        #expect(String(decoding: Understudy.write(.hello, 1), as: UTF8.self) == "{\"can\":[\"rest\",\"typing\",\"maybe\"],\"do\":\"hello\",\"id\":1,\"version\":5}\n")
+        #expect(Understudy.read(#"{"event":"typing","call":7}"#) == .news(.typing(7))); #expect(Understudy.read(#"{"event":"quiet","call":7}"#) == .news(.quiet(7)))
+        #expect(String(decoding: Understudy.write(.hello, 1), as: UTF8.self) == "{\"can\":[\"rest\",\"typing\",\"maybe\",\"quiet\"],\"do\":\"hello\",\"id\":1,\"version\":5}\n")
         guard case .reply(1, let r) = Understudy.read(#"{"id":1,"version":5,"can":["front","rest"],"tasks":[],"recent":["call Garmin",7,"open the news"]}"#) else { Issue.record("no reply"); return }
         #expect(r.recent == ["call Garmin", "open the news"] && r.can == [.front, .rest])
     }

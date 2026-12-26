@@ -71,7 +71,7 @@ import Testing
         let (s, _) = session()
         #expect(try await s.open("https://duckduckgo.com/?q=otters").text.contains("The first result"))
         #expect(SafariSurface.isSearch("https://www.youtube.com/results?search_query=x") && !SafariSurface.isSearch("https://duckduckgo.com/") && !SafariSurface.isSearch("https://duckduckgo.com/?q=") && !SafariSurface.isSearch("https://a.example/?q=x"))
-        #expect(await (s.surfaceForTests as? SafariSurface)?.results().map(\.absoluteString) == ["https://one.example/"], "no adverts")
+        #expect(await (s.surfaceForTests as? SafariSurface)?.results().to.map(\.absoluteString) == ["https://one.example/"], "no adverts")
         // One without results of the usual kind is waited for once, and not at every look.
         _ = try await s.open("https://duckduckgo.com/pictures?q=otters")
         let start = Date()

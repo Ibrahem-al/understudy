@@ -39,7 +39,7 @@ import Testing
 
     /// Version 3: the user's key starts and ends the call, and Understudy's box shows it.
     @Test func calls() {
-        #expect(sent(.hello) == "{\"can\":[\"rest\",\"typing\",\"maybe\"],\"do\":\"hello\",\"id\":3,\"version\":5}\n"); #expect(sent(.open(13)) == "{\"do\":\"open\",\"id\":3,\"task\":13}\n")
+        #expect(sent(.hello) == "{\"can\":[\"rest\",\"typing\",\"maybe\",\"quiet\"],\"do\":\"hello\",\"id\":3,\"version\":5}\n"); #expect(sent(.open(13)) == "{\"do\":\"open\",\"id\":3,\"task\":13}\n")
         #expect(sent(.call(7, .init(.listening, heard: "go to"))) == "{\"call\":7,\"do\":\"call\",\"heard\":\"go to\",\"id\":3,\"said\":\"\",\"state\":\"listening\"}\n")
         #expect(sent(.level(7, 0.4)) == "{\"call\":7,\"do\":\"level\",\"level\":0.4}\n")
         #expect(sent(.call(nil, .init(.off, problem: "no"))) == "{\"do\":\"call\",\"heard\":\"\",\"id\":3,\"problem\":\"no\",\"said\":\"\",\"state\":\"off\"}\n")
@@ -62,6 +62,11 @@ import Testing
     /// In front of them "It's open." is an answer only to those who wanted to see something.
     @Test(arguments: [("Open the Wikipedia page about otters", true), ("Can you show me the weather?", false), ("Please go to youtube.com and play a song by Adele", true), ("Take me to my GitHub", true), ("Look up the train prices to Berlin", false), ("How tall is the Eiffel Tower?", false),
         ("Open the Wikipedia page about otters and tell me how long they live", false), ("Fill in the form on this page", false), ("Go to the library website and log in", false)]) func wantsToSee(_ goal: String, _ yes: Bool) { #expect(Understudy.wantsToSee(goal) == yes) }
+    /// What has opened in front of them needs no announcement. Anything beyond that does.
+    @Test(arguments: [("", true), ("The ferry page is open.", true), ("maps.example.com is open in your browser.", true), ("Your calendar is open now.", true), ("It's open.", true), ("Opened the ferry page in Safari.", true), ("The song is playing.", true),
+        ("The ferry page is open, but it asks for your password.", false), ("The pool is open until nine.", false), ("The page isn't open.", false), ("The page is open. The first ferry leaves at 7:10.", false), ("Ferry 12 is open.", false),
+        ("It's 4 degrees and raining.", false), ("The page is open. Which day do you mean?", false), ("I opened the map instead.", false), ("You need to sign in first.", false),
+        ("Showing the weather in Harbor Town, it's raining.", false), ("Opened the ferry page and all ferries are cancelled.", false), ("The video was removed, the channel page is open.", false), ("The login page is open.", false), ("A different song is playing.", false), ("The page is open\nFerries: none", false), ("The Wikipedia page about otters is open.", true), ("I opened the ferry page that says all of them are cancelled.", false)]) func onlyOpen(_ answer: String, _ yes: Bool) { #expect(Understudy.isOnlyOpen(answer) == yes, "\(answer)") }
     /// Opened pages say the task's own answer (falling back to "It's open."); background tasks wait on the screen; failed questions speak without "That isn't done.".
     @Test func shownResults() {
         let open = Understudy.read(#"{"event":"done","task":13,"state":"done","goal":"g","answer":"A long page.","opened":true}"#), hidden = Understudy.read(#"{"event":"done","task":13,"state":"done","goal":"g","answer":"A long page.","background":true}"#)
@@ -200,14 +205,14 @@ import Testing
         #expect(Haiku.read(#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#) == .stopped("tool_use"))
     }
     @Test func whatARequestCosts() {
-        var u = Haiku.Usage(); #expect(u.dollars == 0)
+        var u = Haiku.Usage(); #expect(u.dollars(.haiku) == 0)
         u.read(#"data: {"type":"message_start","message":{"usage":{"input_tokens":3000,"cache_read_input_tokens":0,"output_tokens":1}}}"#); #expect(u.input == 3000)
         // Broken off here: 40 letters are about ten tokens.
-        u.read("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\(String(repeating: "a", count: 40))\"}}"); #expect(abs(u.dollars - 0.000305) < 1e-9)
-        u.read(#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":100}}"#); #expect(abs(u.dollars - 0.00035) < 1e-9)
+        u.read("data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\(String(repeating: "a", count: 40))\"}}"); #expect(abs(u.dollars(.haiku) - 0.000305) < 1e-9)
+        u.read(#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":100}}"#); #expect(abs(u.dollars(.haiku) - 0.00035) < 1e-9)
         // What is kept for the next request costs a quarter more, and a tenth when it's used.
         var k = Haiku.Usage(); k.read(#"data: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_creation_input_tokens":2000,"cache_read_input_tokens":1000,"output_tokens":0}}}"#)
-        #expect(k.input == 3100); #expect(k.kept == 2000); #expect(k.known == 1000); #expect(abs(k.dollars - 0.00027) < 1e-9)
+        #expect(k.input == 3100); #expect(k.kept == 2000); #expect(k.known == 1000); #expect(abs(k.dollars(.haiku) - 0.00027) < 1e-9); #expect(abs(k.dollars(.sonnet) - 0.0053) < 1e-9)
         #expect(String(decoding: Understudy.write(.spent(0.00035), 0), as: UTF8.self) == "{\"do\":\"spent\",\"dollars\":0.00035}\n")
     }
     @Test func theSwitchByAnyName() {
@@ -215,9 +220,9 @@ import Testing
         if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27, Locale.preferredLanguages.first?.hasPrefix("en") == true { #expect(Understudy.knownSwitch("Device Control and Data Access") == "Device Control and Data Access") }
     }
     @Test func offersTools() throws {
-        let plain = try #require(try JSONSerialization.jsonObject(with: Haiku.body(system: "s", messages: [])) as? [String: Any]); #expect(plain["tools"] == nil)
+        let plain = try #require(try JSONSerialization.jsonObject(with: Haiku.body(.sonnet, system: "s", messages: [])) as? [String: Any]); #expect(plain["tools"] == nil)
         let t = Haiku.Tool("stop_task", "Stops it.", ["task": ("integer", "Its number."), "why": ("string", "w")], optional: ["task"])
-        let j = try #require(try JSONSerialization.jsonObject(with: Haiku.body(system: "s", messages: [], tools: [t])) as? [String: Any]), tool = try #require((j["tools"] as? [[String: Any]])?.first), schema = try #require(tool["input_schema"] as? [String: Any])
+        let j = try #require(try JSONSerialization.jsonObject(with: Haiku.body(.sonnet, system: "s", messages: [], tools: [t])) as? [String: Any]), tool = try #require((j["tools"] as? [[String: Any]])?.first), schema = try #require(tool["input_schema"] as? [String: Any])
         #expect(tool["name"] as? String == "stop_task"); #expect(schema["type"] as? String == "object"); #expect(schema["required"] as? [String] == ["why"])
     }
 }

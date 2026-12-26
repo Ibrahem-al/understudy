@@ -44,6 +44,9 @@ import Testing
     func straightToHaiku(_ t: String) { #expect(Understudy.isForHaiku(t)) }
     @Test(arguments: ["Hey, how's it going?", "What's your name?", "Thanks, that was really helpful.", "Good morning!", "Can you hear me?", "What are you doing?", "What's up?", "How are you?", "I had such a long day at work.", "Tell me about yourself.", "What do you think?", "Who are you?", "Ha, that's funny.", "In the end it was fine."])
     func staysHere(_ t: String) { #expect(!Understudy.isForHaiku(t)) }
+    /// A wish after something else they said, and one that is only told by its verb.
+    @Test(arguments: ["The soup is nearly done. Read me the next step.", "That's hers. Look up the ferry times.", "Text Sam that we're late.", "Nice. Open the news."]) func endsWithAWish(_ t: String) { #expect(Understudy.endsForHaiku(t)) }
+    @Test(arguments: ["I had such a long day at work.", "Nice. How are you?", "The soup is nearly done.", "Open the news, I said to her. She laughed."]) func endsWithoutOne(_ t: String) { #expect(!Understudy.endsForHaiku(t) || Understudy.isForHaiku(t)) }
     @Test func whatItCanDo() {
         guard case .reply(1, let r) = Understudy.read(#"{"id":1,"version":5,"can":["front","tabs","magic"],"tasks":[]}"#) else { Issue.record("no reply"); return }
         #expect(r.can == [.front, .tabs]); guard case .reply(1, let old) = Understudy.read(#"{"id":1,"version":4,"tasks":[]}"#) else { return }; #expect(old.can.isEmpty)

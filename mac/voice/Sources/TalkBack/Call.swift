@@ -27,6 +27,8 @@ import TalkCore
     func wake() { wish("wake") }
     /// They have begun to type: the microphone goes off, and the call goes on.
     func rest() { wish("rest") }
+    /// The key was pressed while it was talking. While it is still loading it says nothing yet.
+    func quiet() { if !ending, engine != nil { order("quiet") } }
     /// The call's own process may still be loading, or not even have begun.
     private func wish(_ w: String) { if ending { return }; if engine == nil { early = w } else { order(w) } }
     private var early: String?
@@ -120,7 +122,7 @@ enum Engine {
             Task.detached { for await l in Lines.of(.standardInput) { if l == "end" { break }; if !mic.took(l) { feed.yield(l) } }; mic.stop(); deaf.withLock { $0 = true }; send(.deaf); feed.finish() }
             let c = try await LiveCall(test: test, sound: sound, mic: mic, tell: { send(.event($0)) }, level: { send(.level($0)) }, spent: { send(.spent($0)) }), desk = DeskRelay { send(.task($0)) }; send(.started)
             ready.withLock { $0 = true }
-            for await l in lines { if l == "settings" { await c.settings { send(.event($0)) } } else if l == "wake" { c.wake() } else if l == "rest" { c.typing() } else if let w = try? JSONDecoder().decode(DeskRelay.Word.self, from: Data(l.utf8)) { await desk.got(w, c.conversation) } }
+            for await l in lines { if l == "settings" { await c.settings { send(.event($0)) } } else if l == "wake" { c.wake() } else if l == "rest" { c.typing() } else if l == "quiet" { c.quiet() } else if let w = try? JSONDecoder().decode(DeskRelay.Word.self, from: Data(l.utf8)) { await desk.got(w, c.conversation) } }
             await c.end(); if let m = await c.conversation.memory { send(.memory(m)) }
         } catch { send(.failed(error.localizedDescription)) }
         exit(0)
@@ -163,7 +165,7 @@ private final class FirstWishes: Sendable {
     private let spent: @Sendable (Double) -> Void
     private let mic: AsyncStream<[Float]>.Continuation, pump: Task<Void, Never>, others: Task<Void, Never>
     /// Whether the microphone is wanted on or off: one change after the other, however fast they come. `typing`: they have begun to type, so the conversation has to stop listening first.
-    private enum Wish { case on, off, typing }
+    private enum Wish { case on, off, typing, quiet }
     private let wishes: AsyncStream<Wish>.Continuation, switching: Task<Void, Never>
 
     /// `test`: keep the transcript and the sound there, whatever the settings say. `file`: heard instead of the microphone, and then nothing is played either.
@@ -202,6 +204,7 @@ private final class FirstWishes: Sendable {
             for await wish in wanted {
                 switch wish {
                 case .typing: await c.typing()
+                case .quiet: await c.quiet()
                 case .off:
                     // They pressed the key at that very moment.
                     guard await c.isResting else { continue }
@@ -256,6 +259,7 @@ private final class FirstWishes: Sendable {
 
     func wake() { wishes.yield(.on) }
     func typing() { wishes.yield(.typing) }
+    func quiet() { wishes.yield(.quiet) }
 
     func end() async {
         others.cancel(); sound.stop(); wishes.finish(); await conversation.quit()

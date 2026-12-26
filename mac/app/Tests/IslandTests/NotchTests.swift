@@ -108,6 +108,25 @@ import Testing
         func unfold() { out.unfold() }
         func arrange(_ c: [Card], _ w: Set<String>, at d: Date) -> [Card] { out.arrange(c, w, at: d) }
     }
+    @Test func olderResultsAreOneClickAway() {
+        let o = Shown()
+        func links() -> Int {
+            o.arrange(o.results.map(done), [], at: at(1)).flatMap(\.buttons).filter { $0.title == "All tasks" }.count
+        }
+        o.add(1, at: at(0)); o.add(2, at: at(0))
+        #expect(links() == 0)
+        o.add(3, at: at(0))
+        #expect(o.results == [2, 3] && links() == 1)
+        o.drop(2)
+        #expect(links() == 1)
+        o.drop(3)
+        o.add(4, at: at(1))
+        #expect(links() == 0)
+        o.add(5, at: at(1)); o.add(6, at: at(1))
+        o.close()
+        o.add(7, at: at(2))
+        #expect(links() == 0)
+    }
     /// Closing one result must not bring up older ones.
     @Test func nothingOlderMovesUp() {
         let o = Shown()
@@ -144,6 +163,15 @@ import Testing
         #expect(!texts(p.build([done(1)], within: 700)).contains { $0.hasPrefix("Shortened") })
     }
     private func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+    @Test func theFoldedListSaysWhoNeedsYou() {
+        _ = NSApplication.shared
+        let b = CommandBox(flat: true), v = b.build()
+        b.lines = { [Job.State.working, .asking, .waiting, .paused].enumerated().map {
+            TaskLine(id: $0.offset, title: "Train", status: "", state: $0.element, byUser: true)
+        } + [TaskLine(id: 4, title: "Train", status: TaskLine.kept, state: .paused, byUser: true)] }
+        b.show(Call(number: 1, state: .listening), "")
+        #expect(texts(v).contains("1 running, 1 needs you, 1 waiting, 1 paused, 1 for later  Show"))
+    }
     /// Listening, working and done are three different things to see.
     @Test func theBoxShowsWhetherTheMicrophoneIsOn() throws {
         _ = NSApplication.shared

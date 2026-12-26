@@ -6,9 +6,9 @@ This describes the Mac app. The Windows version follows the same parts, words an
 flowchart TD
     You[You: type or talk] --> Words{Can it be done<br/>without a model?}
     Words -- "open, close, pause, volume" --> Now[Done at once]
-    Words -- no --> Haiku[Claude Haiku 5.5<br/>Sonnet when it is stuck]
+    Words -- no --> Claude[Claude Sonnet 5.6<br/>Haiku when it is busy<br/>or declines]
     Agents[Claude Code, Codex, …] -- queue_task --> Desk[The line]
-    Haiku --> Rules
+    Claude --> Rules
     Desk -- their turn --> Rules
     Rules{Rules: allowed,<br/>ask, or never} -- ask --> Pill[The pill asks you]
     Pill -- yes --> Do
@@ -53,7 +53,7 @@ Text instead of pictures is why it is fast and cheap: a picture is only taken wh
 
 ## The voice (mac/voice)
 
-A program inside the app with one end of an unnamed pair of sockets, so no other program can take its place. It hears with NVIDIA's Parakeet, tells people apart with Nemotron diarization, pulls voices apart that talk at once with PS4, and speaks with Phonon, all on the Mac. What you say becomes a task in your own words. The microphone goes on only for a real press of the key or a real click, and off once the task is given.
+A program inside the app with one end of an unnamed pair of sockets, so no other program can take its place. It hears with NVIDIA's Parakeet, tells people apart with Nemotron diarization, pulls voices apart that talk at once with PS4, and speaks with Phonon, all on the Mac. What you say becomes a task in your own words. The microphone goes on only for a real press of the key or a real click. It keeps listening so that you can add something: about 30 seconds after the last word, 90 when a question is open, and up to 5 minutes while a task runs. The key makes it stop talking and listen, and pressed while it listens it ends the call. Claude Sonnet talks and hands over the tasks; small talk stays with Apple's own model on the Mac.
 
 ## Settings
 

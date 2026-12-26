@@ -479,6 +479,26 @@ private final class PretendBackstage: @unchecked Sendable {
         #expect(try await s.askUser("Send it?", id: nil, action: Action(["do": "key", "text": "return", "id": reply])).yes == false && said.last?.contains("that may press “Delete”") == true, "\(said)")
         await s.close()
     }
+    /// What has the keyboard is named in the question, whatever the question itself says.
+    @Test func theQuestionNamesTheButtonAKeyPresses() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: false)
+        var said = ""
+        let s = Session(askedByUser: false, opener: { _ in w }, ask: { _, d in said = d; return false }, login: { _, _, _ in true })
+        _ = try await s.open("Shop")
+        put([.field("Name"), .button("Delete"), .button("")], on: b)
+        let t = try await s.look().text, i = Int(try #require(Words.matches(#"\[(\d+) button "Delete""#, t).first)[1])!, field = Int(try #require(Words.matches(#"\[(\d+) field "Name""#, t).first)[1])!
+        for k in ["return", "space", "cmd+return"] {
+            #expect(try await s.askUser("Go on?", id: nil, action: Action(["do": "key", "text": k, "id": i])).yes == false)
+            #expect(said == "presses “\(k)” in Shop, which presses “Delete”", "\(k): \(said)")
+        }
+        _ = try await s.askUser("Go on?", id: nil, action: Action(["do": "key", "text": "down", "id": i]))
+        #expect(said == "presses “down” in Shop", "\(said)")
+        _ = try await s.askUser("Go on?", id: nil, action: Action(["do": "key", "text": "space", "id": field]))
+        #expect(said == "presses “space” in Shop", "\(said)")
+        await s.close()
+    }
     @Test func noKeysHiddenInAText() async throws {
         let list = [("type", "SAVE10\u{3}"), ("type", "\u{3}"), ("type", "a\u{1B}"), ("type", "a\u{19}b"), ("type", "a\u{F700}"), ("set", "a\u{3}")].flatMap { a in ["Place order", "Coupon", "Notes"].map { (a.0, a.1, $0) } }
         for (a, r) in zip(list, try await steps(list, isTheirs: false)) { #expect(r.r.failed && r.r.text.contains("a key and no text") && r.keys.isEmpty, "\(a): \(r)") }

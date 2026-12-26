@@ -55,6 +55,7 @@ package struct Job: Codable, Identifiable, Sendable {
 
 /// A task as the list shows it.
 package struct TaskLine: Equatable, Identifiable, Sendable {
+    package static let kept = "kept for later"
     package let id: Int, title: String, status: String, state: Job.State, byUser: Bool
     package let canGoUp: Bool, canGoDown: Bool
     /// Not begun yet.
@@ -235,10 +236,10 @@ package final class Desk {
         return add(j.goal, from: "You", byUser: true, background: j.background, added: j.added, follows: asked, answers: asked != nil)
     }
     /// Goes on with one that ended before it was finished. The new one is told what was done already.
-    @discardableResult package func further(_ id: Int, spoken: Bool = false) -> Job? {
+    @discardableResult package func further(_ id: Int, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
         guard let j = job(id), j.byUser, j.state.over, j.cut == true else { return nil }
         edit(id) { $0.cut = nil }
-        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, background: j.background, added: j.added, follows: id)
+        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, with: with, later: later, background: background == true ? true : j.background, added: j.added, follows: id)
     }
     /// The user answers what a task of theirs has asked at its end: "which one?", "the second one". A new one goes on with it. It has the same wish, and their answer
     /// as what they have added; what was asked is only told as something that was done (`past`), because it can have text from pages in it.
@@ -324,7 +325,11 @@ package final class Desk {
     }
     private func next() {
         // One whose turn depends on another that didn't work out will never run.
-        while let j = waiting.first(where: { $0.after.flatMap(job).map { $0.state.over && $0.state != .done } ?? false }) { over(j.id, .stopped, "The task before it didn't work.") }
+        while let j = waiting.first(where: { $0.after.flatMap(job).map { $0.state.over && $0.state != .done } ?? false }) {
+            over(j.id, .stopped, "The task before it didn't work.")
+            // One that went on with another can still be gone on with.
+            if j.follows != nil { edit(j.id) { $0.cut = true } }
+        }
         for j in waiting {
             let why = blocked(j), busy = jobs.filter { $0.state == .working }.count
             edit(j.id) { $0.why = why ?? "" }
@@ -462,7 +467,7 @@ package final class Desk {
         func status(_ j: Job, _ place: Int?) -> String {
             let who = j.byUser ? "" : "\(j.from)\(j.state == .waiting ? j.place.map { ", for \($0.words)" } ?? "" : ""): "
             return who + { switch j.state {
-            case .paused: place == nil ? "paused" : j.later == true ? "kept for later" : "paused, not begun"
+            case .paused: place == nil ? "paused" : j.later == true ? TaskLine.kept : "paused, not begun"
             case .asking: "waiting for your answer"
             case .waiting: j.why.isEmpty ? (place.map { $0 == 0 ? "next in line" : "number \($0 + 1) in line" } ?? "waiting") : "waiting: \(j.why)"
             default: !j.doing.isEmpty ? j.doing : j.byUser ? "starting" : "its turn"

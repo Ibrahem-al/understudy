@@ -48,7 +48,8 @@ private final class Unreachable: URLProtocol {
         try await begin("find a train to Lyon", ["open the news"])
         #expect(asked.count == 1 && asked[0].hasPrefix("Task: find a train to Lyon\n") && asked[0].contains("- open the news") && asked[0].hasSuffix("<window_now>\nNo window is open yet.\n</window_now>"))
         let b = try #require(a.take("find a train to Lyon", earlier: ["open the news"]))
-        #expect(try await b.reply.value.stop == "first" && b.opening == asked[0])
+        let said = await b.opening.value
+        #expect(try await b.reply.value.stop == "first" && said == asked[0])
         #expect(a.take("find a train to Lyon", earlier: ["open the news"]) == nil, "only once")
         // Other words, or another task before it, and it is gone.
         for (g, e) in [("find a train to Lille", []), ("find a train to Lyon", ["open the news"])] as [(String, [String])] {
@@ -104,6 +105,21 @@ private final class Unreachable: URLProtocol {
         a.begin("find a train", earlier: []) { _ in asked += 1; return self.reply("") }
         #expect(a.take("find a train", earlier: []) != nil)
     }
+    @Test func aFailedStepMustBeSeenBeforeDone() async throws {
+        let goal = "close the tab", a = Ahead(), (s, safari) = session()
+        OpensThem.reset([])
+        a.begin(goal, earlier: []) { _ in
+            Reply(blocks: [
+                ["type": "tool_use", "id": "close", "name": "tabs", "input": ["do": "close"]],
+                ["type": "tool_use", "id": "end", "name": "done", "input": ["success": true, "answer": "Closed."]]
+            ], stop: "tool_use")
+        }
+        let claude = Claude(purse: Purse(limit: 100), answers: OpensThem.self, pace: 200)
+        let o = await Agent(claude: claude, session: s, begun: a.take(goal, earlier: [])).run(goal)
+        #expect(safari.pages.isEmpty && o.answer != "Closed." && o.steps == 2)
+        #expect(OpensThem.sent.first?.contains("Safari has no open tab") == true)
+        await s.close()
+    }
     /// It saves the first request, and nothing is opened before the task is there.
     @Test func aTaskGoesOnFromIt() async throws {
         OpensThem.reset(["https://one.example/"])
@@ -116,8 +132,22 @@ private final class Unreachable: URLProtocol {
         #expect(OpensThem.sent[1].contains("This is one.example") && OpensThem.sent[1].contains(#"Task: look at one.example\n"#))
         // It is paid for once, whether or not it is used.
         let spent = await purse.spent
-        #expect(abs(spent - 0.2) < 1e-9, "\(spent)")
+        #expect(abs(spent - 0.5 - 2) < 1e-9, "\(spent)")
         await s.close()
+    }
+    /// They have gone on to another page since, and “this” is that one now.
+    @Test func theGuessWasAboutAnotherPage() async throws {
+        for (place, requests) in [("a page of two.example in Safari", 2), ("a page of one.example in Safari", 3)] {
+            OpensThem.reset(["https://two.example/"])
+            let claude = Claude(purse: Purse(limit: 100), answers: OpensThem.self, pace: 200), a = Ahead(), (s, safari) = session()
+            safari.add(URL(string: "https://two.example/start")!)
+            a.begin("read this", earlier: [], place: { place }) { try await claude.send(.haiku, system: "s", messages: [["role": "user", "content": $0]]) }
+            try await Task.sleep(for: .milliseconds(200))
+            OpensThem.steps = ["https://two.example/"].filter { _ in requests == 3 }
+            _ = await Agent(claude: claude, session: s, begun: a.take("read this", earlier: [])).run("read this")
+            #expect(OpensThem.sent.count == requests && OpensThem.sent[0].contains("In front of the user: \(place).") && OpensThem.sent.last!.contains("In front of the user: a page of two.example in Safari."), "\(place): \(OpensThem.sent.count)")
+            await s.close()
+        }
     }
     /// Something new was said before it began, so the first thought is about the old wish.
     @Test func whatWasSaidSinceWins() async throws {
@@ -134,7 +164,7 @@ private final class Unreachable: URLProtocol {
         OpensThem.reset([])
         let (s, safari) = session()
         let o = await Agent(claude: Claude(purse: Purse(limit: 100), answers: OpensThem.self, pace: 200), session: s, begins: Start(search: "otters in rivers", page: nil)).run("where do otters live")
-        #expect(o.claimed == true && o.steps == 1 && safari.pages.count == 1 && OpensThem.sent.count == 1 && OpensThem.sent[0].contains("This is duckduckgo.com"), "\(o)")
+        #expect(o.claimed == true && o.steps == 1 && safari.pages.count == 1 && OpensThem.sent.count == 1 && OpensThem.sent[0].contains("www.google.com/search?udm=14&q=otters+in+rivers"), "\(o) \(OpensThem.sent)")
         await s.close()
         // One that is off limits isn't opened, and the model begins as usual.
         OpensThem.reset([])
@@ -189,7 +219,7 @@ private final class Unreachable: URLProtocol {
         await s.close()
     }
     @Test func whatATaskCanBeginWith() {
-        #expect(Start(search: " C++ & otters in Malmö ", page: nil)?.address == "https://duckduckgo.com/?q=C%2B%2B+%26+otters+in+Malm%C3%B6")
+        #expect(Start(search: " C++ & otters in Malmö ", page: nil)?.address == "https://www.google.com/search?udm=14&q=C%2B%2B+%26+otters+in+Malm%C3%B6")
         #expect(Start(search: nil, page: "https://example.com/a?b=c")?.address == "https://example.com/a?b=c")
         for p in ["http://example.com/", "file:///etc/hosts", "example.com", "javascript:1", ""] { #expect(Start(search: nil, page: p) == nil, "\(p)") }
         #expect(Start(search: "", page: nil) == nil && Start(search: String(repeating: "a", count: 301), page: nil) == nil && Start(search: nil, page: nil) == nil)

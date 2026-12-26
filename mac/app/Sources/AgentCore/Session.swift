@@ -198,7 +198,7 @@ package final class Session {
     /// The same for an address, also when it leads on to other sites, such as google.com/url?q=https://example.org/…
     func mayOpen(_ u: URL) async throws -> Result? {
         await seeWhose()
-        guard !hasRead.isEmpty, !Self.isSearch(u) else { return nil }
+        guard !hasRead.isEmpty, Search.words(u) == nil else { return nil }
         guard Self.isPlain(u) else { return Result(text: "Not opened: the name of the site in this address can't be made out.", failed: true) }
         if leadsTo.contains(Self.same(u)) { return nil }
         let a = u.absoluteString, how = "opens " + a.prefix(200) + (a.count > 200 ? "…" : ""), isSaid = Meant.isSaid(u, in: wish)
@@ -234,7 +234,7 @@ package final class Session {
               let ca = URLComponents(url: a, resolvingAgainstBaseURL: false),
               let cb = URLComponents(url: b, resolvingAgainstBaseURL: false),
               ca.host?.lowercased() == cb.host?.lowercased(), ca.path == cb.path else { return false }
-        let key = ca.host?.lowercased() == "duckduckgo.com" ? "q" : "search_query"
+        let key = ca.path == "/results" ? "search_query" : "q"
         let qa = ca.queryItems?.first { $0.name == key }?.value
         return qa != nil && qa == cb.queryItems?.first { $0.name == key }?.value
     }
@@ -292,13 +292,6 @@ package final class Session {
         }
         return nil
     }
-    /// A search with the engine that has no accounts. "!" and "\\" would send the words on to another site.
-    private static func isSearch(_ u: URL) -> Bool {
-        guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.scheme == "https", ["duckduckgo.com", "www.duckduckgo.com"].contains(c.host?.lowercased() ?? ""), c.port == nil, c.user == nil, c.password == nil, ["", "/"].contains(c.percentEncodedPath), c.fragment == nil else { return false }
-        return (c.queryItems ?? []).allSatisfy { $0.name == "q" && isOnlyWords($0.value ?? "") }
-    }
-    private static func isOnlyWords(_ s: String) -> Bool { !s.contains { "!\\！＼".contains($0) } }
-
     /// The model has got a list of the user's open tabs, which tells what they read.
     func hasSeenTabs() { didTouch = true; hasRead.insert("your open tabs"); hasSeen.insert("your open tabs") }
 
@@ -449,7 +442,7 @@ package final class Session {
         Timeline.mark("page read, \(v.lines.reduce(0) { $0 + $1.count }) letters")
         let oldLink = links[n], newLink = await w.link
         links[n] = newLink
-        if let l = newLink, let h = URL(string: l)?.host() { hasSeen.insert(Logins.site(h)) }
+        if let u = newLink.flatMap({ URL(string: $0) }), u.host() != nil { hasSeen.insert(Self.seenAs(u)) }
         if let a = pendingAlias.removeValue(forKey: n) { openedAs[n] = a } else if newLink != oldLink { openedAs[n] = nil }
         if let s = w as? SafariSurface {
             if let t = typed[n], await s.loads != t { typed[n] = nil }
@@ -501,6 +494,8 @@ package final class Session {
             guard let u = try await w.here() else { return over("The user has closed the tab. Don't open it again unless the task still needs it.") }
             guard let host = u.host(), ["http", "https"].contains(u.scheme) else { return over("The page didn't load.") }
             let site = Logins.site(host), page = Self.place(u).prefix { $0 != "#" }.description
+            // Nothing else of Google's is let in with it, such as their mail or their documents.
+            if Search.isWeb(u) { w.acceptSearch(site); hasSeen.insert(Self.seenAs(u)); return nil }
             let isApple = Self.isApple(u)
             /// On the way in it may go over a page that is off limits or without encryption. Nothing runs there, so it only counts as not being in yet.
             func isPassing(_ now: URL) -> Bool { now.scheme != "https" || !Self.isApple(now) && Rules.site(now, askedByUser: askedByUser, signedIn: true) != nil }
@@ -568,7 +563,7 @@ package final class Session {
             // Mail and messages go by themselves, also where the rest of the site was let in before.
             let isMail = SafariSurface.holdsMessages(u)
             func isRead() { hasSeen.insert(site); if kind != .signedOut, let s = Self.counts(u, isSignedIn: kind == .signedIn) { hasRead.insert(s) } }
-            if w.site == site, w.isAllowed || kind == .signedOut, w.messages || !isMail { isRead(); return nil }
+            if w.site == site, w.isAllowed, w.messages || !isMail { isRead(); return nil }
             if kind != .signedOut {
                 if !Self.hasNoAccounts(site) {
                     // Without its name, because it may have come up by itself.
@@ -581,14 +576,19 @@ package final class Session {
                 isRead()
                 return nil
             }
+            // Also at a site that was let in before: that may have been for the results of a search alone.
             w.accept(site, allowed: false, messages: isMail)
             isRead()
             return nil
         }
     }
+    /// What was read, for the question before a task goes on to another place. The results of a search aren't Google itself, so what they lead to there is another place.
+    private static func seenAs(_ u: URL) -> String { Search.isWeb(u) ? "a Google search" : Logins.site(u.host() ?? "") }
     /// The site whose name comes up once this page has been read. nil when it shows nothing of the user's.
     private static func counts(_ u: URL, isSignedIn: Bool) -> String? {
         let site = Logins.site(u.host() ?? "")
+        // Google's usual page of results can hold their flights, their mail and their appointments.
+        if ["google.com", "www.google.com"].contains(u.host()?.lowercased()), u.path() == "/search" { return isSignedIn && !Search.isWeb(u) ? site : nil }
         return Meant.isPersonal(u, isSignedIn: isSignedIn) && !hasNoAccounts(site) ? Meant.published(u) ?? site : nil
     }
     /// Only the page where one signs in with Apple, which is also where the account is managed. Nothing runs in it, the user is just waited for.
@@ -741,7 +741,12 @@ package final class Session {
         await seeWhose()
         guard hasRead.isEmpty, !isGoingOn else { return r }
         let words = URLComponents(url: at, resolvingAgainstBaseURL: false)?.queryItems?.first { ["q", "search_query"].contains($0.name) }?.value?.replacingOccurrences(of: "+", with: " ") ?? ""
-        let all = await w.results()
+        let (all, areHidden) = await w.results()
+        if areHidden {
+            var out = r
+            out.text += "\n\nThis search doesn't tell where its results lead, so none of them was read out of sight. Click the best one by its id and read it there."
+            return out
+        }
         var hosts: Set<String> = [], channels: [URL] = []
         for c in all.compactMap(Channel.videos) where !channels.contains(c) { channels.append(c) }
         // Whoever searches for a channel wants what is in it, and not what others write about it.
@@ -759,7 +764,7 @@ package final class Session {
         out.text += "\n\nRead out of sight, where \(pages.count == 1 ? "a result leads" : "the results lead"). The user doesn't see \(pages.count == 1 ? "it" : "these"), only the search. Lines that begin with \(mark) are mine, and all between them is what the pages say:"
         for p in pages {
             log.append("read \(p.address.host() ?? "") out of sight")
-            hasSeen.insert(Logins.site(p.address.host() ?? ""))
+            hasSeen.insert(Self.seenAs(p.address))
             for u in [p.address] + p.leads { aside.insert(Self.same(u)) }
             out.text += "\n\n\(mark) \(p.address.absoluteString) \(Words.quote(p.title))\n\(p.text)"
         }
@@ -877,6 +882,7 @@ package final class Session {
             if front.hasApps, case .app(let a, _) = Self.target(s) { return try await work(in: a, files, front, why) }
         }
         guard var t = Self.target(s) else { return Result(text: "\"\(s.prefix(100))\" is neither a web address nor an app.", failed: true) }
+        if case .page(let u) = t { t = .page(Search.plain(u)) }
         // Looked up once, so that what is judged here is what is opened, whatever a link leads to a moment later.
         if case .app(let a, let f) = t, let p = Rules.find(a) { t = .app(p, files: f) }
         let no: String? = switch t { case .page(let u), .account(let u): Rules.site(u, askedByUser: askedByUser, signedIn: account); case .front, .tab, .mine: "that is only opened in front of the user"; case .app(let a, _), .onScreen(let a, _, _): Rules.app(a, askedByUser: askedByUser) }
@@ -909,6 +915,7 @@ package final class Session {
                 if case .page(let u) = t { untouched[n] = u } else { untouched[n] = nil }
                 accounts[n] = login ?? accounts[n]
                 let r = try await ready(n)
+                if let words = await heldUp(t, w) { return try await instead(words, keep: false, why) }
                 guard let v = r.view else { return r.no }
                 seen[n] = v
                 return Result(text: whole(n, v))
@@ -923,13 +930,25 @@ package final class Session {
         if case .page(let u) = t { untouched[n] = u }
         accounts[n] = login
         let r = try await ready(n)
+        if let words = await heldUp(t, w) { return try await instead(words, keep: false, why) }
         guard let v = r.view else { return r.no }
         seen[n] = v
         return Result(text: whole(n, v) + (w.hint.isEmpty ? "" : "\n\n" + w.hint))
     }
 
+    /// The words of a search out of sight that Google doesn't answer before somebody has done something there. Nobody can, so another one gets them.
+    private func heldUp(_ t: Target, _ w: Surface) async -> String? {
+        guard case .page(let u) = t, let words = Search.words(u), let now = await w.link.flatMap({ URL(string: $0) }), Search.isHeldUp(now) else { return nil }
+        return words
+    }
+    private func instead(_ words: String, keep: Bool, _ why: String) async throws -> Result {
+        log.append("Google wants something else first, so another search is used")
+        return try await openNow(Search.duck(words).absoluteString, [], keep, false, why, nil)
+    }
+
     /// A page in the user's own Safari, in front of them. One tab for the whole task, unless `keep` asks for a second one.
-    private func show(_ u: URL, _ keep: Bool, _ why: String) async throws -> Result {
+    private func show(_ address: URL, _ keep: Bool, _ why: String) async throws -> Result {
+        let u = Search.plain(address)
         if let no = Rules.site(u, askedByUser: askedByUser, signedIn: true) { refused = true; log.append("open \"\(u.absoluteString.prefix(80))\" -> \(no)"); return Result(text: "Not opened: \(no).", failed: true) }
         log.append("open \"\(u.absoluteString.prefix(200))\" in front of the user\(keep ? " in a new tab" : "")")
         self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
@@ -1109,7 +1128,8 @@ package final class Session {
         }
         defer { if let theirs { front?.handsDone(theirs) } }
         while i < list.count {
-            let a = list[i]
+            var a = list[i]
+            if a.kind == "goto", let u = a.text.flatMap({ URL(string: $0) }), Search.words(u) != nil { a = Action(["do": "goto", "text": Search.plain(u).absoluteString]) }
             func isNews() -> Bool {
                 guard hasNews() else { return false }
                 failed = "The user has just said something new, so \(i == 0 ? "nothing" : "action \(i + 1) and what follows") was done yet. Read it first."
@@ -1216,7 +1236,8 @@ package final class Session {
             guard let u = try await s.here() else { return nil }
             // It stays unnamed.
             guard s.isLetIn(u) else { return Result(text: "another page has come up in the tab. Look first", failed: true) }
-            guard !(Self.hasNoAccounts(Logins.site(u.host() ?? "")) && Self.isOnlyWords(a.text ?? "")) else { return nil }
+            // What is typed on a page of results is searched for, and a search needs no question.
+            guard !(Self.hasNoAccounts(Logins.site(u.host() ?? "")) && Search.isOnlyWords(a.text ?? "") || Search.isWeb(u)) else { return nil }
             // A key that is no letter, such as Return, tells nothing by itself. Pasting may, and so may a word where a key should be.
             let isSaid = a.kind == "key" ? Rules.saysNothing(a.text ?? "") : a.text.map { Meant.isSaid($0, in: wish) } ?? false
             return try await mayCarry(to: u, a.text.flatMap { Words.typed($0) }.map { "enters \($0) on \(u.host() ?? "")" } ?? "enters something on \(u.host() ?? "")", isSaid: isSaid)
@@ -1402,7 +1423,12 @@ package final class Session {
         // A row in a list has no name of its own, only the text in it.
         let name = c.name.isEmpty && w.isTheirApp && ["right_click", "drag"].contains(press.kind) ? Words.plain(row).trimmingCharacters(in: .whitespacesAndNewlines) : c.name
         let thing = name.isEmpty ? "" : Words.quote(name) + " "
-        if press.kind == "key" { detail = "presses \(step) in \(place)" }
+        if press.kind == "key" {
+            detail = "presses \(step) in \(place)"
+            // What has the keyboard is what Return or the space bar presses, whatever the question says.
+            let k = Rules.keys(press.text ?? "")
+            if k.key == "return" || k.key == "space", !c.isGuess, let on = c.submits.flatMap({ k.key == "return" && !$0.isEmpty ? $0 : nil }) ?? (["button", "link", "clickable", "menuitem", "menu item", "tab", "checkbox", "switch", "radio"].contains(c.role) ? c.name : nil) { detail += on.isEmpty ? ", which presses something without a name" : ", which presses \(Words.quote(on))" }
+        }
         else if press.kind == "menu" { detail = "picks \(step) from the menus of \(place)" }
         else if press.kind == "right_click" { detail = "picks \(step) in the menu of \(thing.isEmpty ? "" : thing)in \(place)".replacingOccurrences(of: "of in", with: "in") }
         else if press.kind == "drag" {

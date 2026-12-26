@@ -3,7 +3,7 @@ import AppKit
 import Testing
 
 /// Safari's menu bar and the windows that its entries open, without a Safari.
-private final class PretendMenus: Eyes, @unchecked Sendable {
+final class PretendMenus: Eyes, @unchecked Sendable {
     var nodes: [Int: Node] = [:], ids: [Int: String] = [:], keys: [Int: (String, Int)] = [:], pressed: [String] = []
     /// Which files are there already, whether a printer is, and whether the save window only takes the name it had.
     var files: Set<String> = [], hasPrinter = true, isSlow = false, isStubborn = false, isFull = false, isDead = false

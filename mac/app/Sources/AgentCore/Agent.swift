@@ -24,7 +24,7 @@ package struct Outcome {
     package init() {}
 }
 
-/// Lets a model work in a session until it says it is done. When the first model gets stuck, the next one takes over.
+/// Lets a model work in a session until it says it is done. Of several, the next one takes over when one gets stuck.
 @MainActor
 package struct Agent {
     /// What the user says while it works, and where to report what it does. In our own words, because it may be said out loud.
@@ -34,30 +34,32 @@ package struct Agent {
         /// `step`: it does something now, or only thinks.
         package init(hasNews: @escaping () -> Bool = { false }, read: @escaping () -> [String] = { [] }, doing: @escaping (String) -> Void = { _ in }, isMoved: @escaping () -> Bool = { false }, step: @escaping (Bool) -> Void = { _ in }) { (self.hasNews, self.read, self.doing, self.isMoved, self.step) = (hasNews, read, doing, isMoved, step) }
     }
-    let claude: Claude, session: Session, models: [Model], patience: Int, accounts: Bool, shows: Bool, ear: Ear, earlier: [String], begun: Ahead.Begun?, begins: Start?
+    /// The model for the user's tasks, and the one that goes on, with the same rules, where Claude has too much to do for it or it declines.
+    package static let usual = Model.sonnet, standIn = Model.haiku
+    let claude: Claude, session: Session, models: [Model], standIn: Model?, patience: Int, accounts: Bool, shows: Bool, ear: Ear, earlier: [String], begun: Ahead.Begun?, begins: Start?
     /// `accounts`: the user's logins can be asked for.
     /// `shows`: a page the user wants to see is opened in their own browser at the end.
     /// `earlier`: what the user has asked for before, in their own words and nothing else.
-    /// `patience` is how many steps a model gets before the next one takes over.
+    /// `patience` is how many steps a model gets before the next one takes over, when there is another.
     /// `begun`: its first step has been thought about already. `begins`: the page it begins with, in front of the user.
-    package init(claude: Claude, session: Session, models: [Model] = [.haiku, .sonnet], patience: Int = 25, accounts: Bool = false, shows: Bool = false, ear: Ear = Ear(), earlier: [String] = [], begun: Ahead.Begun? = nil, begins: Start? = nil) { (self.claude, self.session, self.models, self.patience, self.accounts, self.shows, self.ear, self.earlier, self.begun, self.begins) = (claude, session, models, patience, accounts, shows, ear, earlier, begun, begins) }
+    package init(claude: Claude, session: Session, models: [Model] = [Agent.usual], standIn: Model? = Agent.standIn, patience: Int = 25, accounts: Bool = false, shows: Bool = false, ear: Ear = Ear(), earlier: [String] = [], begun: Ahead.Begun? = nil, begins: Start? = nil) { (self.claude, self.session, self.models, self.standIn, self.patience, self.accounts, self.shows, self.ear, self.earlier, self.begun, self.begins) = (claude, session, models, standIn, patience, accounts, shows, ear, earlier, begun, begins) }
 
     /// `front`: in the user's own Safari, where they watch.
     static func system(front: Bool) -> String { """
     You operate windows on a Mac for the user: web pages and sometimes apps. You see them as text. Controls look like [12 button "Save"], where 12 is the id. Everything else is what the window shows. \(front ? "Web pages open in a tab of the user's own Safari, right in front of them. They watch what you do, and are signed in at many sites." : "Web pages open in a private browser that is not signed in anywhere.")
 
     Work fast and carefully:
-    - Start with `open` when there is no window for the task yet. If you know the address, open it directly. To search the web, open https://duckduckgo.com/?q=your+words.
+    - Start with `open` when there is no window for the task yet. If you know the address, open it directly. To search the web, open https://www.google.com/search?q=your+words.
     - Never guess the address of a person, a channel, a shop or an article: it may belong to somebody else. Search the site for them, for example https://www.youtube.com/results?search_query=your+words, and check that it is really them.
     - Open one page at a time. Use `keep` only when you need two different pages at once.
     - Put every action you can already foresee into one `act` call, in order (fill all fields, then press the button). Stop the batch where you need to see the result first, such as after opening a menu, a dialog or another page. You then get back what changed.
     - Use ids from the latest view. If something has no label and you can't tell what it is, call `look` for a picture with the ids drawn on it. Don't guess.
-    - If an action fails or changes nothing, find out why before trying something else. Content may still be loading: use the wait action.
+    - If an action changes nothing, the page may still be loading: use the wait action. When one way fails, try another before you give up.
     - Take facts from the pages themselves, not from search results, and check that a page is about exactly what was asked and not out of date. To compare, open each source.
-    - Before you count, add up or sort more than a few things, write them out in a numbered list first, and answer from that list.
     - What the user says last wins. After “actually”, “nvm” or “no wait”, do only what comes then.
-    - The task may have been spoken, and a name heard wrong. When a name sounds like one in <asked_before>, they mean that one: “Spotifly” after tasks about Spotify is Spotify. Look up a name that you don't know before anything else, and take what fits best. Only when a name alone could be several companies or people, and nothing tells which, open none of them: call done with success false, blocked_by unclear, and one short question as the answer, such as “Do you mean Telorix?”.
-    - Names must match exactly: check for similar entries before you pick one. Lists may be sorted oddly or continue on other pages.
+    - The task may have been spoken, and a name heard wrong. When a name sounds like one in <asked_before>, they mean that one: “Spotifly” after tasks about Spotify is Spotify. Look up a name that you don't know, and take what fits best.
+    - Check for similar names before you pick one. Lists may be sorted oddly or continue on other pages.
+    - Finish the whole task. When something is unclear, look it up or take what makes the most sense, go on, and say in the answer what you took. Only when something is missing that nobody could guess, such as what a message should say, do everything up to there and call done with success false, blocked_by unclear and one short question as the answer.
     - Change only what the task asks for. In forms, check options that are already filled in. In cookie notices, refuse what is optional.
     - Many windows only keep a change after Save or Apply.
     - Right before you send, post, publish, pay, delete, replace an existing file, install, accept terms or an agreement, merge, deploy, or change who has access, call ask_user once, with everything else already set, and give the id of the control you will press. After a yes, press exactly that next: the yes is for this one step. Skip it for anything that can easily be undone, for ordinary saving and for cookie notices. In the question, name exactly what will happen: to whom, what, how much.
@@ -80,7 +82,7 @@ package struct Agent {
     - For the newest or latest video of a channel, open https://www.youtube.com/results?search_query= with nothing but its name, and `read` true. When it is really them, call done with `page` set to that video's address.
     - “This page”, “here”, “the video I'm watching”: they mean what is in front of them. Use `open` with tab "" for it. For a page that is open in another tab, use `open` with the user's own word for that tab, such as "github". Never open a second copy of a page they are on.
     - `tabs` shows, switches and closes their tabs. Name a tab by the user's own words for it. Close only what they said.
-    - `safari` prints, saves as a PDF, bookmarks, zooms, reloads, goes full screen and back, and opens a closed tab again.
+    - `safari` prints, saves as a PDF, bookmarks, zooms, reloads, goes full screen and back, and opens a closed tab again. A page's own full screen button does nothing when you press it, so use this for a video too.
     - `media` plays, pauses and skips whatever is playing on the Mac, in any app or tab. `mac` changes the volume, the brightness and dark mode. For anything else about the Mac itself, such as Wi-Fi or Do Not Disturb, open its page with `settings` and say in a few words what to press there: that part is theirs.
     \(apps ? """
     - You can use any app on their screen: `open` it by its name, or with tab "" when they mean the one in front of them. You then see its window and can click, type, scroll and pick from its menus (action menu). Take the menu, a control by its id or a shortcut before a point by x and y. With `app` you only bring one to the front, quit one or see which are open.
@@ -88,10 +90,9 @@ package struct Agent {
     """ : """
     - `app` opens an app on their screen, brings it to the front or quits it. What is in an app can't be read or pressed there yet. When the task is about what is in an app, `open` it by its name: that is a hidden copy, so say in the answer that it was done out of sight.
     """)
-    - Do the whole of what they want, and think of what it is for: “text Sam that I'm late” is done when it stands in that conversation and is sent, not when the search has found Sam. When one way fails, try another before you give up.
+    - Do the whole of what they want, and think of what it is for: “text Sam that I'm late” is done when it stands in that conversation and is sent, not when the search has found Sam.
     - In their own apps, a name in a list of conversations, contacts, files or notes: the one that is exactly what they said wins, also with one letter or number behind it (“Sam B”). Of several that fit, take the one with the latest message, or the one that they described. Click it and go on there: opening it changes nothing, and they see which one it is. Before something is sent they are asked anyway: with the id of the control that sends it, and in one short sentence that is said out loud, with the person as the list names them: “Send “I'm late” to Sam B?”
     - What can easily be undone, such as closing a tab or a window, needs no question when they have asked for it.
-    - Only when you can't go on without something that nobody could guess, such as what the message should say, do everything up to there, leave it open in front of them, and call done with success false, blocked_by unclear and one short question as the answer. They hear it and can answer at once.
     - Call the tools without a word before or after them. The user sees only the answer in done, and hears it: talk to them as “you”, never about “the user”.
     - Do things rather than explain them: never tell the user how to do it by hand, unless it is on a page of System Settings, and never say that you can't use their browser.
     - Answer in one short sentence, as one says it out loud, with only what has really happened: “Closed 14 tabs.” Say that something is open only when it is on their screen now.
@@ -199,7 +200,7 @@ package struct Agent {
         ["name": "look", "description": "Get a picture of the window with the control ids drawn on it. Slower than reading the text, so only for things the text doesn't explain.", "input_schema": ["type": "object", "properties": ["window": window]] as [String: Any]],
         ["name": "ask_user", "description": "Ask the user to approve a step that can't be undone.", "input_schema": ["type": "object", "required": ["question", "id"], "properties": ["question": ["type": "string", "description": "In plain words. The user can't see the page or any ids."], "id": ["type": "integer", "description": "The control you will press after a yes."], "window": window]] as [String: Any]],
         ["name": "done", "description": "End the task.", "input_schema": ["type": "object", "required": ["success", "answer"], "properties": ["success": ["type": "boolean"], "answer": ["type": "string", "description": "The result in one or two sentences, with any information the user asked for."],
-            "blocked_by": ["type": "string", "enum": ["sign_in", "human_check", "off_limits", "user_said_no", "unclear"], "description": "Only when success is false because of one of these. unclear: the user has to say first which one they mean."]]] as [String: Any]],
+            "blocked_by": ["type": "string", "enum": ["sign_in", "human_check", "off_limits", "user_said_no", "unclear"], "description": "Only when success is false because of one of these. unclear: the user has to say something first that nobody could guess."]]] as [String: Any]],
     ]
 
     private static func text(_ s: String) -> [String: Any] { ["type": "text", "text": s] }
@@ -210,32 +211,39 @@ package struct Agent {
         return f.string(from: Date())
     }
 
-    private enum End { case finished, stuck(String) }
+    private enum End { case finished, stuck(String), absent(String) }
 
     /// What every request of a task in front of the user begins with.
     package static func frame(apps: Bool) -> (system: String, tools: [[String: Any]]) { (system(front: true) + inFront(apps: apps), toolsInFront(apps: apps)) }
-    /// The first message of a task. `more`: what was tried before.
-    static func opening(_ goal: String, earlier: [String], more: String = "", window: String) -> String {
+    /// The first message of a task. `more`: what was tried before. `place`: what the user had in front of them when they gave it.
+    static func opening(_ goal: String, earlier: [String], more: String = "", place: String? = nil, window: String) -> String {
         var s = "Task: \(goal)\n\nIt is \(day()).\n\n"
+        if let place { s += "In front of the user: \(place). When they say “this” or “here”, or speak of something as if you could see it, they mean that: `open` it with tab \"\". Otherwise leave it alone.\n\n" }
         if !earlier.isEmpty { s += "What the user has asked for before this, oldest first. Not to be done again: it only helps to understand names and words like “it”.\n<asked_before>\n\(earlier.map { "- " + Words.unmarked(Words.clean(String($0.prefix(300)))) }.joined(separator: "\n"))\n</asked_before>\n\n" }
         return s + more + "<window_now>\n" + window + "\n</window_now>"
     }
     private static let tooMany = "it needed too many steps"
     private static let unchecked = "the page it named couldn't be checked"
+    private static let declined = "the model declined"
 
     package func run(_ goal: String, limit: Double = 600) async -> Outcome {
         var o = Outcome()
         let start = Awake.now
         do {
-            var trouble: String?, goal = goal, sources = 0
-            for (n, m) in models.enumerated() {
-                if let trouble { o.takeover = trouble; session.note("a stronger model takes over: \(trouble)") }
-                guard case .stuck(let why) = try await work(&goal, m, after: trouble, last: n == models.count - 1, start, limit, &sources, &o) else { break }
-                trouble = why
-                if n == models.count - 1 {
-                    o.problem = why
-                    if why == Self.tooMany { (o.isCut, o.answer) = (true, "Not finished after \(o.steps) steps. I can go on from here.") }
-                    else if why == Self.unchecked { o.answer = "I couldn’t check that page." }
+            var trouble: String?, goal = goal, sources = 0, next = models[...], other = standIn
+            tasks: while let m = next.popFirst() {
+                if let trouble { o.takeover = trouble; session.note("another model takes over: \(trouble)") }
+                let end = try await work(&goal, m, after: trouble, last: next.isEmpty, hasOther: !next.isEmpty || other != nil && other != m, start, limit, &sources, &o)
+                switch end {
+                case .finished: break tasks
+                case .stuck(let why), .absent(let why): trouble = why
+                }
+                if case .absent = end, next.isEmpty, let o = other, o != m { (next, other) = ([o], nil) }
+                if next.isEmpty {
+                    o.problem = trouble ?? ""
+                    if trouble == Self.tooMany { (o.isCut, o.answer) = (true, "Not finished after \(o.steps) steps. I can go on from here.") }
+                    else if trouble == Self.unchecked { o.answer = "I couldn’t check that page." }
+                    else if trouble == Self.declined { o.answer = "Claude doesn’t want to do that." }
                 }
             }
         }
@@ -268,7 +276,7 @@ package struct Agent {
         switch Session.target(target) { case .page(let u), .account(let u): u.host()?.replacingOccurrences(of: "www.", with: "") ?? "a page"; case .app(let a, _): ((a as NSString).lastPathComponent as NSString).deletingPathExtension.prefix(40).description; default: "a page" }
     }
 
-    private func work(_ goal: inout String, _ model: Model, after trouble: String?, last: Bool, _ start: Double, _ limit: Double, _ sources: inout Int, _ o: inout Outcome) async throws -> End {
+    private func work(_ goal: inout String, _ model: Model, after trouble: String?, last: Bool, hasOther: Bool, _ start: Double, _ limit: Double, _ sources: inout Int, _ o: inout Outcome) async throws -> End {
         session.wish = goal
         let isNew = trouble == nil && session.log.isEmpty && session.isEmpty
         var window: String?, begun = isNew && goal == begun?.goal ? begun : nil, more = ""
@@ -282,7 +290,7 @@ package struct Agent {
         }
         if let trouble {
             session.forgetAside()
-            more += "A faster assistant worked on this first and did not finish: \(Words.unmarked(trouble))\nWhat it did, oldest first:\n<done_before>\n\(Words.unmarked(session.log.suffix(60).joined(separator: "\n")))\n</done_before>\nThat is what it tried, not proof of anything. Check what is already done, and don't repeat steps that must only happen once.\n\n"
+            more += "Another assistant worked on this first and did not finish: \(Words.unmarked(trouble))\nWhat it did, oldest first:\n<done_before>\n\(Words.unmarked(session.log.suffix(60).joined(separator: "\n")))\n</done_before>\nThat is what it tried, not proof of anything. Check what is already done, and don't repeat steps that must only happen once.\n\n"
         }
         // It opens in front of them like a page that the model asks for, with everything that is checked for that.
         func isStillWanted() -> Bool { !isChanged && !ear.hasNews() && !ear.isMoved() }
@@ -302,7 +310,9 @@ package struct Agent {
         }
         if window == nil { window = try await session.overview() }
         if window != Session.nothingOpen { forget() }
-        let opening = begun?.opening ?? Self.opening(goal, earlier: earlier, more: more, window: window!)
+        let place = session.isEmpty ? await session.front?.place() : nil
+        if let b = begun, await b.place.value != place { forget() }
+        let opening = if let b = begun { await b.opening.value } else { Self.opening(goal, earlier: earlier, more: more, place: place, window: window!) }
         var messages: [[String: Any]] = [["role": "user", "content": opening]], fruitless = 0, steps = 0, isListRefused = false, handedOver = 0, isToldToPlay = false, bouncedPage = false, failedLands: Set<String> = []
         let front = session.front, shows = shows && front == nil
         let (system, tools) = front.map { Self.frame(apps: $0.hasApps) } ?? (Self.system(front: false) + (accounts ? Self.signedIn : "") + (shows ? Self.showing : ""), Self.tools(accounts: accounts, shows: shows))
@@ -333,9 +343,12 @@ package struct Agent {
                 early = try? await withTaskCancellationHandler { try await b.reply.value } onCancel: { b.reply.cancel() }
                 try Task.checkCancellation()
             }
-            let r = if let early { early } else { try await claude.send(model, system: system, tools: tools, messages: messages) { [ear] w in
-                ear.doing(w == nil ? "thinking about it" : w == .offline ? "waiting for the internet" : "waiting for Claude, which is busy")
-            } }
+            let r: Reply
+            do {
+                r = if let early { early } else { try await claude.send(model, system: system, tools: tools, messages: messages, isShort: hasOther) { [ear] w in
+                    ear.doing(w == nil ? "thinking about it" : w == .offline ? "waiting for the internet" : "waiting for Claude, which is busy")
+                } }
+            } catch let e as Claude.Refused where e.isBusy && hasOther { o.held += Claude.short; return .absent("it was too busy to answer") }
             o.held += r.held
             steps += 1
             o.steps += 1
@@ -345,6 +358,7 @@ package struct Agent {
             messages.append(["role": "assistant", "content": r.blocks])
             let calls = r.blocks.filter { $0["type"] as? String == "tool_use" }
             guard r.stop == "tool_use", !calls.isEmpty else {
+                guard r.stop != "refusal" else { return .absent(Self.declined) }
                 guard r.stop == "end_turn" else { return .stuck("the model stopped (\(r.stop))") }
                 messages.append(["role": "user", "content": "Go on with the tools, or call done."])
                 fruitless += 1
@@ -448,7 +462,7 @@ package struct Agent {
                 case "look": await say("looking at"); r = try await session.look(window: n, isBrief: true)
                 case "ask_user": r = try await session.askUser(input["question"] as? String ?? "", id: (input["id"] as? NSNumber)?.intValue, action: Self.planned(input), window: n)
                 case "done":
-                    if acted { r.text = "Not finished yet: check the result above first, then call done on its own. The user never saw this call, so don't mention it."; break }
+                    if acted || results.contains(where: { $0["is_error"] as? Bool == true }) { r.text = "Not finished yet: check the result above first, then call done on its own. The user never saw this call, so don't mention it."; break }
                     let ok = input["success"] as? Bool ?? false
                     let answer = input["answer"] as? String ?? ""
                     // A sign-in that we didn't recognize. Theirs to do, and no reason to end.

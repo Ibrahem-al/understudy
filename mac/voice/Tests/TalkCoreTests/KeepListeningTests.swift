@@ -88,6 +88,9 @@ import Testing
         for s in ["Forget it.", "Never mind.", "No thanks, forget it.", "No, forget about it, please.", "Never mind, thank you.", "No, never mind.", "Hmm, no.", "No, sorry."] { #expect(KeepListening.isOnlyANo(s), "\(s)") }
         // Those are answers, or may be.
         for s in ["No, all of them.", "No, just those.", "No, I do.", "Don't remove it.", "No, don't send it.", "Leave it.", "No, that's all.", "Forget it, take the black one.", "The second one, never mind the price.", "Never mind the gap.", "Yes, please.", "Hmm, the second one.", "Not now.", "No, not yet."] { #expect(!KeepListening.isOnlyANo(s), "\(s)") }
+        // "Any airline you prefer?" "No."
+        for s in ["Forget it.", "No, never mind.", "No thanks, forget it."] { #expect(KeepListening.givesUp(s), "\(s)") }
+        for s in ["No.", "No thanks.", "Neither.", "Forget it, take the black one."] { #expect(!KeepListening.givesUp(s), "\(s)") }
     }
 
     @Test func theLimitIsKnown() {

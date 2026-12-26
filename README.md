@@ -29,7 +29,7 @@ By hand it is one command, see [docs/SETUP.md](docs/SETUP.md). For the skills al
 
 ## What it does
 
-- **Your tasks, at once.** Opening a site or an app by name takes no model at all. Everything else is done by Claude Haiku 5.5, and by Claude Sonnet when Haiku is stuck.
+- **Your tasks, at once.** Opening a site or an app by name takes no model at all. Everything else is done by Claude Sonnet 5.6, or by Claude Haiku 5.5 when Sonnet is busy or declines. On Windows Haiku goes first, and Sonnet helps when it is stuck.
 - **Talking.** Hearing and speaking run on your computer. It can tell several people apart, you can cut in while it talks, and one sentence can hold several tasks.
 - **In front of you or out of sight.** "Do that in the background" keeps a task out of your way. "Later" puts it at the end of the line.
 - **A line for agents.** Agents do their work with their own tools. When something needs a window, a hidden browser page or your cursor, they queue it, wait for their turn, and do it themselves.
@@ -37,7 +37,7 @@ By hand it is one command, see [docs/SETUP.md](docs/SETUP.md). For the skills al
 
 ## What it costs and what leaves your computer
 
-The app is free. Tasks use your own Anthropic API key; most cost less than a cent. There is a limit per day and per month, and you can change it.
+The app is free. Tasks use your own Anthropic API key; most cost a cent or two, on Windows less than one. There is a limit per day and per month, and you can change it.
 
 Your voice never leaves your computer. What a task needs to know does go to Anthropic: your words, and the text of the pages and windows it works in. There is no server of ours, no account and no statistics. See [docs/PRIVACY.md](docs/PRIVACY.md).
 

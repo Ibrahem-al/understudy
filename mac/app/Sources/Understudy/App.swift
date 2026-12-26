@@ -223,6 +223,8 @@ final class Engine {
     /// A test copy only writes down what would have been seen or heard.
     private func wouldDo(_ s: String) { try? (((try? String(contentsOf: Home.file("shown.txt"), encoding: .utf8)) ?? "") + s + "\n").write(to: Home.file("shown.txt"), atomically: true, encoding: .utf8) }
 
+    /// Whether Safari tells which windows are private. Pretended pages do.
+    private var knowsPrivate: Bool { settings.tabs || Home.test != nil }
     /// The user's own screen, for this task of theirs.
     private func front(_ j: Job) -> Front {
         let d = desk!, isTest = Home.test != nil
@@ -235,7 +237,7 @@ final class Engine {
             apps = .init(running: { [] }, open: { [weak self] in self?.wouldDo("app \($0)") })
             apps.settings = { [weak self] in self?.wouldDo("settings \($0)"); return true }
         }
-        let f = Front(safari: PatientSafari({ [weak self] in guard let self else { throw CancellationError() }; return try safari() }, turnOn: turnOn), knowsPrivate: settings.tabs || isTest, apps: apps, media: { [weak self] m in
+        let f = Front(safari: PatientSafari({ [weak self] in guard let self else { throw CancellationError() }; return try safari() }, turnOn: turnOn), knowsPrivate: knowsPrivate, apps: apps, media: { [weak self] m in
             if isTest { self?.wouldDo("media \(m.rawValue)"); return m == .pause ? "Paused." : "Playing." }
             while true {
                 do { return try await m.run() } catch let w as Missing { guard try await turnOn(w.what, { Access.isAllowed }) else { throw Failure("“\(w.what.name)” isn’t switched on yet") } }
@@ -283,10 +285,14 @@ final class Engine {
     private func expect(_ goal: String) {
         // Without words, or where no model is needed, there is nothing to think about.
         guard settings.front, !goal.isEmpty, Words.quick(goal) == nil, Named.find(goal, before: desk.jobs) == nil else { return ahead.drop() }
-        let frame = Agent.frame(apps: settings.screen && Home.test == nil)
-        ahead.begin(goal, earlier: earlier(than: Date(), desk.jobs)) { [weak self] opening in
+        let hasApps = settings.screen && Home.test == nil, frame = Agent.frame(apps: hasApps), app = hasApps ? Front.Apps().inFront() : nil
+        ahead.begin(goal, earlier: earlier(than: Date(), desk.jobs), place: { [weak self] in
+            guard let self, let s = try? safari() else { return nil }
+            defer { if Home.test == nil { rest() } } // perhaps no task comes
+            return Front.place(app: app, tab: s.isInFront ? await s.glance() : nil, knowsPrivate: knowsPrivate)
+        }) { [weak self] opening in
             guard let c = try await self?.connect() else { throw CancellationError() }
-            return try await c.send(.haiku, system: frame.system, tools: frame.tools, messages: [["role": "user", "content": opening]], isPatient: false)
+            return try await c.send(Agent.usual, system: frame.system, tools: frame.tools, messages: [["role": "user", "content": opening]], isPatient: false)
         }
     }
     /// Whether this task is done in front of the user.
@@ -622,13 +628,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         engine.voice?.levelChanged = { [weak self] in self?.box.hear($0) }
         engine.voice?.callChanged = { [weak self] in self?.callChanged() }
     }
-    /// The shortcut: the box and the microphone together, or both off again. `isReal`: a finger pressed it, and not a program, which must not be able to
+    /// The shortcut: the box and the microphone together, or both off again. While the voice speaks, it only falls silent and listens. `isReal`: a finger pressed it, and not a program, which must not be able to
     /// switch the microphone on.
     private func summon(_ isReal: Bool) {
         // A finger that comes down twice wants it on, not on and off again: they are talking already. Esc, End and the locked screen still end it at once.
         let v = engine.voice
         guard Awake.now - summoned > 0.4 || v?.call?.isOpen != true && !box.isOpen else { return }
-        if v?.call?.isOpen == true { v?.endCall(); return box.close() }
+        if v?.call?.isOpen == true {
+            if isReal, v?.silence() == true { summoned = Awake.now; return }
+            v?.endCall()
+            return box.close()
+        }
         // Open without the microphone, such as from the menu: the key switches it on. When that has just failed, the key closes the box.
         // With a task given and the microphone off, the key opens it again, in the same conversation.
         if box.isOpen, !isReal || v?.problem.isEmpty != true { return box.close() }
@@ -636,7 +646,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !box.isOpen { box.open() }
         if isReal, engine.canTalk { v?.startCall() }
     }
-    /// When the key last opened the box or switched the microphone on.
+    /// When the key last opened the box, switched the microphone on or cut the voice short.
     private var summoned = -Double.infinity
     @objc private func nobodyLooks() { engine.voice?.endCall() }
     private var wasCalling = false
@@ -772,6 +782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .no(let i): engine.signIns.no(i)
         case .hangUp: engine.voice?.endCall()
         case .tasks: if !box.isOpen { box.open() } // to read and type; the microphone stays as it is
+        case .history: window.open(.home)
         case .copy(let i): copy(engine.desk.job(i)?.answer ?? "")
         case .page(let i): engine.visit(i); read(i)
         case .further(let i): engine.desk.further(i); read(i)

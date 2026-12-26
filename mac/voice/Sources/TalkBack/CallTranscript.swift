@@ -24,7 +24,7 @@ final class CallTranscript: Sendable {
     }
 
     func note(_ e: Conversation.Event) {
-        func reply(_ s: Brain.Source?) -> String { App.name + (s.map { $0 == .haiku ? " (Claude Haiku)" : " (this Mac)" } ?? "") }
+        func reply(_ s: Brain.Source?) -> String { App.name + (s.map { $0 == .haiku ? " (Claude)" : " (this Mac)" } ?? "") }
         let spoke = state.withLock { s in if case .speaking = e { s.spoke = Date() }; return s.spoke }
         switch e {
         case .said(let l, let at): write((l.person == 0 ? "Someone" : "Person \(l.person)") + ": " + l.text, at)

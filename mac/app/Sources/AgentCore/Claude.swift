@@ -1,8 +1,15 @@
 import Foundation
 
-package enum Model: String, Sendable { case haiku = "claude-haiku-5-5", sonnet = "claude-sonnet-5-6"
+/// A model, and how much it thinks before it answers. All of these think a little; none can be told not to.
+package struct Model: Sendable, Equatable {
+    package let id: String, effort: String
     /// Dollars per million tokens: input, cache write, cache read, output (platform.claude.com pricing).
-    package var price: (Double, Double, Double, Double) { self == .haiku ? (0.10, 0.125, 0.01, 0.50) : (2, 2.5, 0.10, 10) }
+    package let price: (Double, Double, Double, Double)
+    package static let haiku = Model(id: "claude-haiku-5-5", effort: "low", price: (0.10, 0.125, 0.01, 0.50))
+    package static let sonnet = Model(id: "claude-sonnet-5-6", effort: "low", price: (2, 2.5, 0.10, 10))
+    package static let opus = Model(id: "claude-opus-5-6", effort: "low", price: (4, 5, 0.20, 20))
+    package func at(_ effort: String) -> Model { Model(id: id, effort: effort, price: price) }
+    package static func == (a: Model, b: Model) -> Bool { a.id == b.id && a.effort == b.effort }
 }
 
 package struct Reply {
@@ -99,7 +106,9 @@ package final class Claude: @unchecked Sendable {
     /// `after`: the seconds the server wants to be left alone.
     private struct Passing: Error { let why: Wait?, after: Double? }
     /// Claude has said no. `description` is for the user, and `said` for the steps of the task.
-    package struct Refused: Error, CustomStringConvertible { package let description: String, said: String }
+    package struct Refused: Error, CustomStringConvertible { package let description: String, said: String; var isBusy = false }
+    /// How many seconds a busy model gets when another one could go on.
+    static let short = 12.0
     /// It has waited long enough. The task can go on later.
     private static func ended(_ why: String) -> Refused { Refused(description: why, said: why) }
 
@@ -111,15 +120,16 @@ package final class Claude: @unchecked Sendable {
     }
 
     /// `isPatient`: otherwise it asks once, and doesn't wait for anything.
-    /// Without internet it waits for 15 minutes, and for 4 when Claude is too busy. `waits` hears what for, and nil once it goes on.
-    package func send(_ model: Model, system: String, tools: [[String: Any]] = [], messages: [[String: Any]], isPatient: Bool = true, waits: (Wait?) -> Void = { _ in }) async throws -> Reply {
-        var body: [String: Any] = ["model": model.rawValue, "max_tokens": 4000, "stream": true, "messages": messages, "output_config": ["effort": "low"],
+    /// Without internet it waits for 15 minutes, and for 4 when Claude is too busy, or only for a moment when another model can go on (`isShort`). `waits` hears what for, and nil once it goes on.
+    package func send(_ model: Model, system: String, tools: [[String: Any]] = [], messages: [[String: Any]], isPatient: Bool = true, isShort: Bool = false, waits: (Wait?) -> Void = { _ in }) async throws -> Reply {
+        var body: [String: Any] = ["model": model.id, "max_tokens": 8000, "stream": true, "messages": messages, "output_config": ["effort": model.effort],
                                    "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]], "cache_control": ["type": "ephemeral"]]
         if !tools.isEmpty { body["tools"] = tools }
         var r = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         r.httpMethod = "POST"
         for (k, v) in ["content-type": "application/json", "x-api-key": key, "anthropic-version": "2026-10-21"] { r.setValue(v, forHTTPHeaderField: k) }
-        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Always in the same order: what is the same as last time is then found again, also after a new start, and costs a tenth.
+        r.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         var since: Double?, began: Double?, last: Wait?, told: Wait?, tries = 0, broken = 0
         while true {
             try Task.checkCancellation()
@@ -137,7 +147,7 @@ package final class Claude: @unchecked Sendable {
                 if p.why != last { (last, since) = (p.why, start) }
                 (began, tries) = (began ?? start, tries + 1)
                 if p.why == nil { broken += 1; if broken > 3 { throw Self.ended("Claude’s answers keep breaking off") } }
-                if p.why != .offline, let s = since, Awake.now - s > 240 / pace { throw Self.ended("Claude has been too busy for some minutes") }
+                if p.why != .offline, let s = since, Awake.now - s > (isShort ? Self.short : 240) / pace || isShort && (p.after ?? 0) > Self.short { throw Refused(description: "Claude has been too busy for some minutes", said: "Claude has been too busy for some minutes", isBusy: true) }
                 if p.why == .offline, let s = since, Awake.now - s > 900 / pace { throw Self.ended("there has been no internet for 15 minutes") }
                 if let b = began, Awake.now - b > 1200 / pace { throw Self.ended("Claude couldn’t be reached for 20 minutes") }
                 // Most of it is over with the next try, and then nobody needs to hear of it.
@@ -177,7 +187,9 @@ package final class Claude: @unchecked Sendable {
         func cost() -> Double {
             let p = model.price
             func n(_ k: String) -> Double { Double(usage[k] ?? 0) }
-            return (n("input_tokens") * p.0 + n("cache_creation_input_tokens") * p.1 + n("cache_read_input_tokens") * p.2 + n("output_tokens") * p.3) / 1e6
+            // With a long prompt Haiku costs five times as much, all of it.
+            let isLong = model.id == Model.haiku.id && n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") > 100_000
+            return (isLong ? 5 : 1) * (n("input_tokens") * p.0 + n("cache_creation_input_tokens") * p.1 + n("cache_read_input_tokens") * p.2 + n("output_tokens") * p.3) / 1e6
         }
         func take(_ u: Any?) { for (k, v) in u as? [String: Any] ?? [:] { if let n = v as? Int { usage[k] = n } } }
         do { try await hear() } catch { await purse.add(cost()); throw error }

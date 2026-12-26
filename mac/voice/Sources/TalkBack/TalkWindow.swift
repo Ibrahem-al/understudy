@@ -76,7 +76,7 @@ import TalkCore
         switch e {
         case .hearing(let t): if look == .listening { words.stringValue = "“\(t)”" }
         case .user(let t): words.stringValue = t.hasPrefix("Person ") || t.hasPrefix("Someone: ") ? t : "“\(t)”"; problem.stringValue = ""
-        case .speaking(let s): source.stringValue = s.map { $0 == .haiku ? "Answer from Claude Haiku (online)" : "On this Mac" } ?? " "
+        case .speaking(let s): source.stringValue = s.map { $0 == .haiku ? "Answer from Claude (online)" : "On this Mac" } ?? " "
         case .agent(let t, _): words.stringValue = t
         case .problem(let p): problem.stringValue = p
         case .listening, .interrupted, .thinking, .carriedOn, .answered, .said, .dropped, .notMeant, .task, .saying, .nobody, .goodbye, .rest, .resting, .awake, .over: break
@@ -151,7 +151,7 @@ import TalkCore
 }
 
 @MainActor final class SettingsPanel: NSPanel {
-    private let ask = NSButton(checkboxWithTitle: "Ask Claude Haiku the harder questions", target: nil, action: nil), key = NSSecureTextField(), voice = NSPopUpButton(), listens = NSPopUpButton(), quiet = NSButton(checkboxWithTitle: "In a group, answer only when spoken to", target: nil, action: nil), closer = NSButton(checkboxWithTitle: "Let Claude Haiku tell who is spoken to", target: nil, action: nil), closerNote = NSTextField(wrappingLabelWithString: "In a group, questions, requests and what is said after its answers then go to Anthropic as text, with the few lines before them, even if they were meant for somebody else."), tasks = NSButton(checkboxWithTitle: "Hand spoken tasks to Understudy", target: nil, action: nil), record = NSButton(checkboxWithTitle: "Save a transcript of each call on this Mac", target: nil, action: nil), recordNote = NSTextField(wrappingLabelWithString: "Text only, no sound. It holds what everyone near the microphone said, so tell them.")
+    private let ask = NSButton(checkboxWithTitle: "Ask Claude the harder questions", target: nil, action: nil), key = NSSecureTextField(), voice = NSPopUpButton(), listens = NSPopUpButton(), quiet = NSButton(checkboxWithTitle: "In a group, answer only when spoken to", target: nil, action: nil), closer = NSButton(checkboxWithTitle: "Let Claude Haiku tell who is spoken to", target: nil, action: nil), closerNote = NSTextField(wrappingLabelWithString: "In a group, questions, requests and what is said after its answers then go to Anthropic as text, with the few lines before them, even if they were meant for somebody else."), tasks = NSButton(checkboxWithTitle: "Hand spoken tasks to Understudy", target: nil, action: nil), record = NSButton(checkboxWithTitle: "Save a transcript of each call on this Mac", target: nil, action: nil), recordNote = NSTextField(wrappingLabelWithString: "Text only, no sound. It holds what everyone near the microphone said, so tell them.")
     private let tape = NSButton(checkboxWithTitle: "Save the sound of each call too", target: nil, action: nil), tapeNote = NSTextField(wrappingLabelWithString: "To find out why something was misheard. Ask everyone in the room first. The sound stays on this Mac, beside the transcripts."), trash = NSButton(title: "", target: nil, action: nil)
     private let note = NSTextField(wrappingLabelWithString: "")
     private let changed: () -> Void
@@ -166,7 +166,7 @@ import TalkCore
         quiet.toolTip = "When people talk with each other, it stays quiet. Say “Talk Back” to be sure it answers. Alone with it, nothing changes."
         closer.state = Settings.closerLook ? .on : .off; closerNote.font = .systemFont(ofSize: 11); closerNote.textColor = .secondaryLabelColor
         tasks.state = Settings.spokenTasks ? .on : .off
-        tasks.toolTip = "Ask for something on the web or in an app, like “find out when the museum opens”, and Understudy does it. For a file of yours, say its name: this Mac looks for it and asks whether it's the right one. Understudy has to be running and allow this, and Claude Haiku has to be on. Steps that need an okay are only answered on the screen."
+        tasks.toolTip = "Ask for something on the web or in an app, like “find out when the museum opens”, and Understudy does it. For a file of yours, say its name: this Mac looks for it and asks whether it's the right one. Understudy has to be running and allow this, and Claude has to be on. Steps that need an okay are only answered on the screen."
         key.placeholderString = KeyStore.load() == nil ? "Anthropic API key" : "Key saved. Paste a new one to replace it."
         note.stringValue = "When it's on, the words of a harder question and the recent conversation go to Anthropic. Your voice never does. Most small talk stays on this Mac. Switch it off and everything runs on this Mac, with weaker answers."
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor

@@ -251,6 +251,14 @@ import Testing
         let chat = Control(role: "field", name: "Message", message: true)
         #expect(judge(["do": "set", "text": "Hi Sam,\nsee you at 5"], chat, "Slack") == .ask(.send) && judge(["do": "set", "text": "Hi Sam,\nsee you at 5"], chat, "Letters") == .fine && judge(["do": "set", "text": "Hi Sam"], chat) == .fine)
         #expect(judge(["do": "set", "text": "one\ntwo"], Control(role: "field", name: "Text")) == .fine)
+        // Return in a field for a message sends it, also where the button beside it only may send something.
+        for b in ["Comment", "Reply", "Share"] {
+            let field = Control(role: "field", name: "Message", message: true, submits: b)
+            #expect(judge(["do": "key", "text": "return", "harmless": true], field) == .ask(.send), "\(b)")
+            #expect(judge(["do": "type", "text": "hi\n", "harmless": true], field) == .ask(.send), "\(b)")
+        }
+        #expect(judge(["do": "key", "text": "return"], Control(role: "field", name: "Message", message: true, submits: "Delete")) == .ask(.delete))
+        #expect(judge(["do": "key", "text": "return"], Control(role: "field", name: "Name", submits: "Reply")) == .unsure(.send))
     }
     @Test func addressesWithNothingInThem() {
         for u in ["?=", "?a=1&==", "#=", "?&", "?=5"] { #expect(!SignedOut.carriesACode(URL(string: "https://other.example/a.zip" + u)!), "\(u)") }

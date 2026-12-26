@@ -16,9 +16,9 @@ func footprint(_ pid: pid_t) -> Double {
     return r == 0 ? Double(info.ri_phys_footprint) / 1e6 : 0
 }
 
-/// Which model works: one alone, or as in the app, where Sonnet takes over when Haiku is stuck. "relay" makes it take over after two steps, to test that.
+/// Which model works: one alone, or as in the app, where another one stands in for it when it is busy. "relay" lets Sonnet take over from Haiku after two steps, to test that.
 enum Setup: String, CaseIterable { case haiku, sonnet, app, relay
-    var models: [Model] { self == .haiku ? [.haiku] : self == .sonnet ? [.sonnet] : [.haiku, .sonnet] }
+    var models: [Model] { self == .haiku ? [.haiku] : self == .sonnet ? [.sonnet] : self == .app ? [Agent.usual] : [.haiku, .sonnet] }
 }
 
 /// Lets only so many attempts of one kind run at once.
@@ -77,7 +77,7 @@ actor Gate {
         let truth = try await job.truth(web)
         page = web
         if let s { session.add(s) }
-        o = await Agent(claude: claude, session: session, models: setup.models, patience: setup == .relay ? 2 : 25, accounts: account != nil).run(job.goal, limit: 150)
+        o = await Agent(claude: claude, session: session, models: setup.models, standIn: setup == .app ? Agent.standIn : nil, patience: setup == .relay ? 2 : 25, accounts: account != nil).run(job.goal, limit: 150)
         let e = Evidence(outcome: o, stateWhenAsked: atAsk, page: await web?.state() ?? [:], address: await session.link() ?? web?.address ?? "", folder: folder, truth: truth, surface: s, logins: logins)
         pass = o.claimed == job.possible ? await job.check(e) : false
         await session.close()

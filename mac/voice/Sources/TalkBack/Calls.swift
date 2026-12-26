@@ -69,6 +69,9 @@ import TalkCore
             // About the press before, while the newer one is still being checked.
             if number != nil, let c = checking, c.number != number { return }
             if let a = asked, number == nil || number == a.number { finish() }
+        case .quiet(let number):
+            key?.forget()
+            if let a = asked, number == nil || number == a.number { call?.quiet() }
         case .typing(let number):
             // They have begun to type: the microphone goes off, also while the call is still loading.
             if let a = asked, number == nil || number == a.number { stopListening() }

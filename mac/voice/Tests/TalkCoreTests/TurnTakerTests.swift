@@ -264,44 +264,15 @@ private struct Room {
     }
 
     @Test func asksOnlyHaiku() throws {
-        let j = try #require(try JSONSerialization.jsonObject(with: Haiku.body(system: "s", messages: [.init(role: "user", content: "q")])) as? [String: Any])
-        #expect(j["model"] as? String == "claude-haiku-5-5"); #expect(j["stream"] as? Bool == true); #expect(j["temperature"] == nil)
+        let j = try #require(try JSONSerialization.jsonObject(with: Haiku.body(.sonnet, system: "s", messages: [.init(role: "user", content: "q")])) as? [String: Any])
+        #expect(j["model"] as? String == "claude-sonnet-5-6"); #expect(j["stream"] as? Bool == true); #expect(j["temperature"] == nil)
         #expect((j["output_config"] as? [String: String]) == ["effort": "low"]); #expect(j["thinking"] == nil)
-        let q = try #require(try JSONSerialization.jsonObject(with: Haiku.body(fixed: "f", system: "s", messages: [], thinks: false)) as? [String: Any]); #expect(q["thinking"] as? [String: String] == ["type": "disabled"])
+        let q = try #require(try JSONSerialization.jsonObject(with: Haiku.body(.haiku, fixed: "f", system: "s", messages: [], thinks: false)) as? [String: Any]); #expect(q["thinking"] as? [String: String] == ["type": "disabled"])
+        #expect(q["model"] as? String == "claude-haiku-5-5")
+        // Sonnet can't be told not to think.
+        let r = try #require(try JSONSerialization.jsonObject(with: Haiku.body(.sonnet, system: "s", messages: [], thinks: false)) as? [String: Any]); #expect(r["thinking"] == nil)
         // What is the same every time comes first, and is kept.
         let blocks = try #require(q["system"] as? [[String: Any]]); #expect(blocks.map { $0["text"] as? String } == ["f", "s"]); #expect(blocks[0]["cache_control"] != nil); #expect(blocks[1]["cache_control"] == nil)
-    }
-
-    private typealias Parts = [(Double, Haiku.Part)]
-    private func answer(_ parts: Parts, ends: Double, _ error: Haiku.Failure? = nil) -> AsyncThrowingStream<Haiku.Part, Error> {
-        AsyncThrowingStream { out in
-            let t = Task { var at = 0.0
-                for (when, p) in parts { try? await Task.sleep(for: .seconds(when - at)); at = when; out.yield(p) }
-                try? await Task.sleep(for: .seconds(ends - at)); if let error { out.finish(throwing: error) } else { out.finish() } }
-            out.onTermination = { _ in t.cancel() }
-        }
-    }
-    private func sooner(_ quick: AsyncThrowingStream<Haiku.Part, Error>, _ careful: AsyncThrowingStream<Haiku.Part, Error>, _ pieces: Int = 1) async throws -> [Haiku.Part] {
-        var all: [Haiku.Part] = []; for try await p in Haiku.sooner(quick, careful, using: "use_mac", pieces: pieces) { all.append(p) }; return all
-    }
-    /// The answer without thinking counts only if it does nothing but hand over a task.
-    @Test func takesTheQuickAnswerOnlyForATask() async throws {
-        let q: Parts = [(0.02, .begins("use_mac")), (0.04, .use("use_mac", input: "q"))], c: Parts = [(0.2, .begins("use_mac")), (0.22, .use("use_mac", input: "c"))]
-        let quick: [Haiku.Part] = q.map(\.1), careful: [Haiku.Part] = c.map(\.1)
-        #expect(try await sooner(answer(q, ends: 0.06), answer(c, ends: 0.24)) == quick)
-        // It asks back, says something first, uses something else, fails, or has left out half of it.
-        #expect(try await sooner(answer([(0.02, .text("Which one?"))], ends: 0.04), answer(c, ends: 0.24)) == careful)
-        #expect(try await sooner(answer([(0.02, .text("I'll do that.")), (0.03, .begins("use_mac")), (0.04, .use("use_mac", input: "q"))], ends: 0.05), answer(c, ends: 0.24)) == careful)
-        #expect(try await sooner(answer([(0.02, .begins("stop_task")), (0.03, .use("stop_task", input: ""))], ends: 0.05), answer(c, ends: 0.24)) == careful)
-        #expect(try await sooner(answer([], ends: 0.02, .tooBusy), answer(c, ends: 0.24)) == careful)
-        #expect(try await sooner(answer(q, ends: 0.06), answer(c, ends: 0.24), 2) == careful)
-        #expect(try await sooner(answer(q + [(0.05, .begins("use_mac")), (0.06, .use("use_mac", input: "2"))], ends: 0.08), answer(c, ends: 0.24), 2) == quick + [.begins("use_mac"), .use("use_mac", input: "2")])
-        // Once it counts, only its tasks do.
-        #expect(try await sooner(answer(q + [(0.05, .text("Done.")), (0.06, .begins("stop_task")), (0.07, .use("stop_task", input: ""))], ends: 0.08), answer(c, ends: 0.24)) == quick)
-        // The careful one is there first, or is the only one.
-        #expect(try await sooner(answer([(0.3, .begins("use_mac")), (0.32, .use("use_mac", input: "q"))], ends: 0.34), answer(c, ends: 0.24)) == careful)
-        #expect(try await sooner(answer(q, ends: 0.06), answer([], ends: 0.01, .tooBusy)) == quick)
-        await #expect(throws: Haiku.Failure.tooBusy) { try await sooner(answer([(0.02, .text("Which one?"))], ends: 0.04), answer([], ends: 0.01, .tooBusy)) }
     }
 }
 

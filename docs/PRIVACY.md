@@ -7,6 +7,8 @@ There is no server of ours, no account and no statistics.
 | Your voice | nowhere. Hearing, telling people apart and speaking run on your computer |
 | What you say or type as a task | to Anthropic, with your own API key |
 | Text of the pages and windows a task works in, sometimes a picture of them | to Anthropic, while that task runs |
+| Words it searches the web for | to the search engine, as if you had searched yourself: Google on the Mac (out of sight DuckDuckGo, when Google wants something done first), DuckDuckGo on Windows |
+| The name of the app in front of you when you give a task. For Safari it is just "a page in Safari"; the name of the site goes along only with `"tabs": true` in `settings.json`, which is off by default. Banks, password managers and sites in private windows are never named | to Anthropic, with that task |
 | Small talk | stays on your Mac (Apple's own model). Harder questions go to Anthropic, unless you switch that off in Settings |
 | Titles and addresses of your other tabs, names and paths of your files | nowhere. They are looked up on your computer. Only the one file that a task is about is named to the model |
 | What agents such as Claude Code do in the line | what they read goes to them, so to whoever runs that agent |

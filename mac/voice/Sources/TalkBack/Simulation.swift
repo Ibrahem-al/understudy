@@ -62,6 +62,7 @@ enum Simulation {
         await c.use(TaskDesk(ask: { try await l.ask($0) }, warm: { Task { @MainActor in l.warm() } })); return l
     }
 
+    static let cost = Mutex(0.0)
     static func run(_ args: [String]) async throws {
         let out = URL(fileURLWithPath: args[0]), audio = URL(fileURLWithPath: args[1]), groups = (args.count > 2 ? args[2] : "latency,interrupt,mmhm,pause").split(separator: ",").map(String.init)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -69,7 +70,7 @@ enum Simulation {
         let t = Date(), phonon = try await Mouth.load(App.models()), ears = Ears(), brain = Brain()
         if args.contains("apple") { await ears.compareWithApple() }
         try await ears.start(); print("listening with", await ears.name)
-        if let key = KeyStore.load(), !args.contains("offline") { let h = Haiku(key: key); try await h.connect(); await brain.use(h, closer: args.contains("closer")) }
+        if let key = KeyStore.load(), !args.contains("offline") { let h = Haiku(key: key, spent: { d in Self.cost.withLock { $0 += d } }); try await h.connect(); await brain.use(h, closer: args.contains("closer")) }
         try await Mouth(phonon, Tape()).use(voice: Settings.voice)
         print(String(format: "ready in %.1f s", Date().timeIntervalSince(t)))
         func wav(_ n: String) throws -> [Float] {
@@ -242,17 +243,19 @@ enum Simulation {
                         }
                     }
                 }
-            case "errands":      // text only, with Haiku: what people want from Understudy. WAY=careful: always thinks first. Nothing is handed over. The files of bench/people/errands*.json, by name
-                struct Case: Codable { let say: String, want: String; var history: [[String]]?, running: String?, tasks: [Understudy.Job]?, result: String?, asks: String?, several: Bool?, can: Set<Understudy.Can>?, missing: String? }
+            case "errands":      // text only, with Claude: what people want from Understudy. "owed" in a group: it was surely said to it. Nothing is handed over. The files of bench/people/errands*.json, by name
+                struct Case: Codable { let say: String, want: String; var history: [[String]]?, running: String?, tasks: [Understudy.Job]?, result: String?, asks: String?, several: Bool?, can: Set<Understudy.Can>?, missing: String?, owed: Bool? }
                 for n in args.dropFirst(3).filter({ $0.hasPrefix("errands") }) + (args.count == 3 ? ["errands"] : []) {
                     var right = 0, slow: [Double] = []; let all = try JSONDecoder().decode([Case].self, from: Data(contentsOf: audio.appendingPathComponent(n + ".json")))
                     for c in all {
                         var e = Errands(); e.full = true; e.opens = true; e.can = c.can ?? []; e.missing = c.missing; e.open = c.tasks ?? c.running.map { [.init(task: 7, goal: $0)] } ?? []; if let r = c.result { e.results = [.init(task: 5, goal: c.history?.first?[0] ?? "", state: c.asks ?? "done", answer: r, told: true, asks: c.asks != nil)] }
-                        struct Got { var kinds: [String] = [], text = "", by = "" }
+                        struct Got { var kinds: [String] = [], text = "", by = "", word: Double?, task: Double? }
                         let got = Mutex(Got()), history = (c.history ?? []).map { Turn(user: $0[0], agent: $0[1], byHaiku: true, fromTask: $0.count > 2 && $0[2] != "note" && !$0[2].hasPrefix("done: "), done: $0.count > 2 && $0[2].hasPrefix("done: ") ? String($0[2].dropFirst(6)) : nil, note: $0.count > 2 && $0[2] == "note" ? $0[1] : nil) }, t = Date()
-                        try await brain.reply(to: c.say, history: history, several: c.several ?? false, errands: e) { x in
+                        try await brain.reply(to: c.say, history: history, several: c.several ?? false, owed: c.owed ?? false, errands: e) { x in
                             got.withLock { v in
                                 func all(_ t: Int?) -> String { t.map { " \($0)" } ?? "" }
+                                let at = Date().timeIntervalSince(t)
+                                switch x { case .text, .acting: v.word = v.word ?? at; case .order: v.task = v.task ?? at; v.word = v.word ?? at; default: break }
                                 switch x {
                                 case .text(let s): v.text += s
                                 case .source(let s): v.by = s == .mac ? "mac" : "haiku"
@@ -277,26 +280,27 @@ enum Simulation {
                             }
                         }
                         let g = got.withLock { $0 }, kind = g.kinds.isEmpty ? "answer" : g.kinds.joined(separator: " + "), ok = c.want.components(separatedBy: " | ").contains(kind); right += ok ? 1 : 0; slow.append(Date().timeIntervalSince(t))
-                        print(ok ? "ok   " : "WRONG", String(format: "%.1f s", slow.last!), g.by, "|", kind, "|", c.say.replacingOccurrences(of: "\n", with: " / "), "=>", g.text)
+                        print(ok ? "ok   " : "WRONG", String(format: "%.1f s", slow.last!), String(format: "word %.2f task %.2f", g.word ?? -1, g.task ?? -1), g.by, "|", kind, "|", c.say.replacingOccurrences(of: "\n", with: " / "), "=>", g.text)
                     }
+                    try? await Task.sleep(for: .seconds(1)); print(String(format: "COST %.5f for %d", Self.cost.withLock { let c = $0; $0 = 0; return c }, all.count))
                     print("\(n) right: \(right) of \(all.count), median", String(format: "%.1f s", slow.sorted()[slow.count / 2]))
                 }
-            case "speed":        // text only, with Haiku: how long each part of a request takes. speed FILE.json TIMES [both] [quick] [careful]: asked in both ways at once, only without thinking, only with it
+            case "speed":        // text only, with Claude: how long each part of a request takes. speed FILE.json TIMES
                 guard let key = KeyStore.load() else { print("no key"); break }
                 struct Case: Codable { let say: String }
                 let e: Errands = { var e = Errands(); e.full = true; e.opens = true; e.can = [.front, .tabs, .media, .apps, .rest]; return e }()
                 let cost = Mutex(0.0), all = try JSONDecoder().decode([Case].self, from: Data(contentsOf: audio.appendingPathComponent(args[3])))
-                for round in 0..<(Int(args[4]) ?? 1) { for c in all { for way in args.dropFirst(5) {
+                for round in 0..<(Int(args[4]) ?? 1) { for c in all {
                     let marks = Mutex<[(String, Double)]>([]); var h = Haiku(key: key) { d in cost.withLock { $0 += d } }; h.trace = { w, s in marks.withLock { $0.append((w, s)) } }
-                    try await h.connect(); await brain.use(h); await brain.use(Brain.Way(rawValue: way) ?? .both); let began = Date(); let first = Mutex<Double?>(nil); let got = Mutex("")
+                    try await h.connect(); await brain.use(h); let began = Date(); let first = Mutex<Double?>(nil); let got = Mutex("")
                     try await brain.reply(to: c.say, history: [], errands: e) { x in got.withLock { switch x { case .order(.start(let g, _, _, _, _, _, _)): $0 += "<\(g)>"; first.withLock { $0 = $0 ?? Date().timeIntervalSince(began) }; case .text(let s): $0 += s; default: break } } }
-                    print("TASK", way, String(format: "%.2f", first.withLock { $0 } ?? .nan), "|", c.say)
+                    print("TASK", String(format: "%.2f", first.withLock { $0 } ?? .nan), "|", c.say)
                     let m = marks.withLock { $0 }; func at(_ w: String) -> Double { m.first { $0.0.contains(w) }?.1 ?? .nan }
                     let u = m.filter { $0.0.contains("\"usage\"") }.map(\.0).joined(); func n(_ k: String) -> String { u.ranges(of: k + "\":").last.map { String(u[$0.upperBound...].prefix { $0.isNumber }) } ?? "?" }
-                    print("SPEED", way, String(format: "headers %.2f start %.2f block %.2f tool %.2f delta %.2f ended %.2f stop %.2f", at("answers"), at("message_start"), at("content_block_start"), at("tool_use"), at("input_json_delta"), at("content_block_stop"), at("message_stop")), m.contains { $0.0.contains("\"thinking\"") } ? "thought" : "-", "in", n("input_tokens"), "read", n("cache_read_input_tokens"), "write", n("cache_creation_input_tokens"), "out", n("output_tokens"), "|", c.say, "=>", got.withLock { $0 })
-                } } }
+                    print("SPEED", String(format: "headers %.2f start %.2f block %.2f tool %.2f delta %.2f ended %.2f stop %.2f", at("answers"), at("message_start"), at("content_block_start"), at("tool_use"), at("input_json_delta"), at("content_block_stop"), at("message_stop")), m.contains { $0.0.contains("\"thinking\"") } ? "thought" : "-", "in", n("input_tokens"), "read", n("cache_read_input_tokens"), "write", n("cache_creation_input_tokens"), "out", n("output_tokens"), "|", c.say, "=>", got.withLock { $0 })
+                } }
                 print(String(format: "cost %.4f", cost.withLock { $0 }))
-            case "switch":       // text only: that the user's switch for Haiku counts in the middle of a call
+            case "switch":       // text only: that the user's switch for Claude counts in the middle of a call
                 guard let key = KeyStore.load() else { print("no key"); break }
                 let on = Mutex(true); await brain.use(Haiku(key: key)) { on.withLock { $0 } }
                 for state in [true, false, true] {
@@ -305,10 +309,10 @@ enum Simulation {
                     try await brain.reply(to: "What came first, the Vienna State Opera or the Eiffel Tower, and by how many years?", history: []) { if case .source(let s) = $0 { got.withLock { $0 = s.rawValue } } }
                     let by = got.withLock { $0 }; print((by == Brain.Source.haiku.rawValue) == state ? "ok   " : "WRONG", state ? "on: " : "off:", by); on.withLock { $0 = !state }; await brain.prepare([])
                 }
-            case "retell":       // text only, with Haiku: how long results are told
+            case "retell":       // text only, with Claude: how long results are told
                 struct Case: Codable { let goal: String, state: String, answer: String }
                 for c in try JSONDecoder().decode([Case].self, from: Data(contentsOf: audio.appendingPathComponent("results.json"))) {
-                    await brain.use(Brain.Way(rawValue: args.last!) ?? .both); let t = Date(), first = Mutex(0.0), said = await brain.retell(c.goal, c.answer) { _ in first.withLock { $0 = Date().timeIntervalSince(t) } } ?? "—"
+                    let t = Date(), first = Mutex(0.0), said = await brain.retell(c.goal, c.answer) { _ in first.withLock { $0 = Date().timeIntervalSince(t) } } ?? "—"
                     print(String(format: "first sentence %.2f, all %.2f s, %d words", first.withLock { $0 }, Date().timeIntervalSince(t), SpokenText.words(said).count), "| \(c.goal.prefix(100)) =>", said)
                 }
             case "routing":      // text only: who answers what

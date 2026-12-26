@@ -21,7 +21,7 @@ import Foundation
         if options["warm"] != nil { claude.warm(); try await Task.sleep(for: .seconds(1.5)) }
         let ahead = Ahead(), frame = Agent.frame(apps: false)
         if let t = options["maybe"].flatMap(Double.init) {
-            ahead.begin(goal, earlier: []) { try await claude.send(.haiku, system: frame.system, tools: frame.tools, messages: [["role": "user", "content": $0]]) }
+            ahead.begin(goal, earlier: []) { try await claude.send(Agent.usual, system: frame.system, tools: frame.tools, messages: [["role": "user", "content": $0]]) }
             try await Task.sleep(for: .seconds(t))
         }
         safari.calls = 0

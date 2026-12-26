@@ -25,7 +25,6 @@ import Testing
         for said in ["Rename this page to Summer plans.", "Could you write a note that says call Anna?", "Open the Carmen store page.", "Please play some jazz."] { #expect(PlainTask.isRequest(said, alone: false), "\(said)") }
         for said in ["What's on my list?", "Where are you doing that?", "Actually, open Reddit.", "No, wait.", "Do everything on my list now.", "Make a note of it.", "And don't open it.", "To Berlin."] { #expect(!PlainTask.isRequest(said, alone: false), "\(said)") }
         for said in ["Pause the hotel search.", "Put the train search on hold.", "Show me what you found.", "Check the status."] { #expect(!PlainTask.isRequest(said, alone: false), "\(said)") }
-        for (said, n) in [("Open the news, and look up the weather.", 2), ("Open the news, add milk to my list and look up the weather.", 3), ("Open the news. Then open YouTube.", 2), ("Go to the library website and log in.", 1), ("Open the Carmen store page.", 1)] { #expect(PlainTask.pieces(said) == n, "\(said)") }
     }
     /// Right after talk about something else, only what names its own thing is clear by itself.
     @Test func standsAlone() {

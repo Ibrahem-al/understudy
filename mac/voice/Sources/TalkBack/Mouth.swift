@@ -19,7 +19,7 @@ actor Mouth {
     private struct Piece { let text: String; var start: Int, count: Int }
     private let phonon: Phonon, out: any Loudspeaker
     private var pieces: [Piece] = [], waiting: [String] = [], samples = 0
-    private var worker: Task<Void, Never>?, held: [[Float]]?, take = 0
+    private var worker: Task<Void, Never>?, held: [[Float]]?, take = 0, muted = false
 
     init(_ phonon: Phonon, _ out: any Loudspeaker) { self.phonon = phonon; self.out = out }
 
@@ -30,14 +30,19 @@ actor Mouth {
     /// Starts a new reply. Held: nothing is heard until `release`.
     func begin(held hold: Bool) { stop(); held = hold ? [] : nil }
 
-    func say(_ text: String) { waiting.append(text); if worker == nil { let t = take; worker = Task { await self.work(t) } } }
+    func say(_ text: String) { if muted { pieces.append(Piece(text: text, start: 0, count: 0)); return }; waiting.append(text); if worker == nil { let t = take; worker = Task { await self.work(t) } } }
 
     /// Not yet, if nothing has been played.
     func hold() { if held == nil, samples == 0 { held = [] } }
     func release() { let h = held; held = nil; for c in h ?? [] { out.play(c) } }
 
     /// Drops the reply, spoken or not.
-    func stop() { take += 1; worker?.cancel(); worker = nil; waiting = []; pieces = []; samples = 0; held = nil; out.silence() }
+    func stop() { take += 1; worker?.cancel(); worker = nil; waiting = []; pieces = []; samples = 0; held = nil; muted = false; out.silence() }
+    /// Nothing more is heard of this reply, but it goes on, and what it says counts as said.
+    func mute() { let all = pieces.map(\.text) + waiting; stop(); muted = true; pieces = all.map { Piece(text: $0, start: 0, count: 0) } }
+
+    /// Only this was to be said so far: it is broken off, and what comes now is held as at the beginning. False: there is more already.
+    func drop(_ filler: String) -> Bool { if said != filler { return false }; begin(held: true); return true }
 
     /// Nothing left to say or play.
     var done: Bool { worker == nil && waiting.isEmpty && held == nil && out.played >= samples }

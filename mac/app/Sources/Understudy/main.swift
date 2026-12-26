@@ -27,7 +27,7 @@ import AppKit
 }
 
 /// What the key, the box and the pill do in the real app, for tests of a copy: lines on its standard input. "listen", "hush", or "type …" for a task of the
-/// user's, which is refused when the copy may use Mac apps. What the box would show of a call is printed.
+/// user's, which is refused when the copy may use Mac apps, or "press" for the key during a call. What the box would show of a call is printed.
 @MainActor func orders(_ engine: Engine) {
     var levels: [Double] = []
     engine.voice?.levelChanged = { levels.append($0) }
@@ -38,7 +38,7 @@ import AppKit
     }
     Thread.detachNewThread {
         while let l = readLine() { DispatchQueue.main.async { MainActor.assumeIsolated {
-            if l == "listen" { engine.voice?.startCall() } else if l == "hush" { engine.voice?.endCall() }
+            if l == "listen" { engine.voice?.startCall() } else if l == "hush" || l == "press" && engine.voice?.silence() != true { engine.voice?.endCall() }
             else if l.hasPrefix("type "), !engine.settings.apps { engine.typed(String(l.dropFirst(5))) }
         } } }
     }

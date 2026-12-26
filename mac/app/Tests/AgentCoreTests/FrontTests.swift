@@ -434,6 +434,30 @@ import WebKit
         s.touchedFront("the user's open tab")
         #expect(s.tabForCommands != nil, "it is this task's own page again")
     }
+    /// The next video has begun, or signing out has led to another site: it is still the tab they mean.
+    @Test func aTabThatOnlyWentOnIsStillTheirs() async throws {
+        for address in ["https://mine.example/next", "https://paper.example/news"] {
+            let safari = safari(), desk = Desk(file: nil) { _, _ in .init(state: .done, answer: "") }
+            safari.add(u("https://third.example/start"))
+            safari.add(u("https://mine.example/start"))
+            safari.shown[7] = 2
+            let f = Front(safari: safari, knowsPrivate: true, turn: { _, _ in false }, sure: { q, _ in Issue.record("\(q)"); return false }, scene: Scene(desk: desk), id: 1)
+            #expect(await f.place() == "a page of mine.example in Safari")
+            safari.pages[1].address = address
+            #expect(try await !f.tabs(.close, goal: "I'm done with this video, close it").failed && safari.pages.count == 1, "\(address)")
+            #expect(safari.pages.first?.address.contains("third.example") == true)
+        }
+    }
+    /// One goes on their word, and for each one after it they are asked about the tab that is in front by then.
+    @Test func twoTabsInOneWish() async throws {
+        let safari = safari(), desk = Desk(file: nil) { _, _ in .init(state: .done, answer: "") }
+        for a in ["https://mine.example/start", "https://paper.example/news", "https://third.example/start"] { safari.add(u(a)) }
+        var asked = 0
+        let f = Front(safari: safari, knowsPrivate: true, turn: { _, _ in false }, sure: { _, _ in asked += 1; return true }, scene: Scene(desk: desk), id: 1)
+        #expect(await f.place() == "a page of mine.example in Safari")
+        for _ in 0..<2 { #expect(try await !f.tabs(.close, goal: "close these two tabs, I'm done").failed) }
+        #expect(safari.pages.count == 1 && asked >= 1, "\(asked)")
+    }
     /// A tab comes in between just as it takes up another one: it never goes on in the tab that has moved to that place.
     @Test func aTabThatMovedIsNotTheOneTheyMean() async throws {
         let safari = safari()
@@ -663,7 +687,7 @@ import WebKit
         #expect(try await f.tabs(.close, "youtube", goal: "close all tabs except youtube").failed && asked.count == 7)
         #expect(try await f.tabs(.close, "the", goal: "close the github tab").failed && safari.pages.count == 5)
         let before = asked.count
-        #expect(try await f.tabs(.closeAll, goal: "close all open apps").text == "I closed nothing." && asked.count == before + 1 && safari.pages.count == 5)
+        #expect(try await f.tabs(.closeAll, goal: "close all open apps").text == "I closed nothing: the user doesn't want that." && asked.count == before + 1 && safari.pages.count == 5)
         #expect(try await f.tabs(.closeAll, goal: "show me all tabs").text.contains("hasn't said") && asked.count == before + 1)
         // Whether a tab is open is told only about words of theirs.
         #expect(try await f.tabs(.show, "chase", goal: "show me the news").text.contains("hasn't said"))
@@ -726,7 +750,7 @@ import WebKit
         // One of the names may have been heard wrong. Then nothing closes.
         let r = try await f.tabs(.closeOthers, "youtube", goal: "close all tabs except youtube and githup")
         #expect(r.failed && r.text.contains("nothing was closed") && safari.pages.count == 6 && asked.isEmpty)
-        #expect(try await f.tabs(.closeOthers, "youtube", goal: "clean up and close what I don't need for YouTube").text == "I closed nothing." && asked == ["Close 4 tabs and keep “youtube”?"], "not said plainly")
+        #expect(try await f.tabs(.closeOthers, "youtube", goal: "clean up and close what I don't need for YouTube").text == "I closed nothing: the user doesn't want that." && asked == ["Close 4 tabs and keep “youtube”?"], "not said plainly")
         #expect(try await f.tabs(.closeOthers, goal: "show me youtube").failed && asked.count == 1)
         // The model gives other words than the user. Theirs count.
         #expect(try await f.tabs(.closeOthers, "paper", goal: "close all tabs except youtube and paper").text.hasPrefix("Closed 3 tabs.") && safari.pages.map(\.address).allSatisfy { $0.contains("youtube") || $0.contains("paper") } && asked.count == 1)
@@ -774,6 +798,22 @@ import WebKit
         #expect(try await front(safari, knowsPrivate: false).tabs(.list, goal: "").failed)
         #expect(!safari.log.contains("run"), "nothing is read in any of them")
     }
+    @Test func closingOnlySomeIsNotSuccess() async throws {
+        let safari = safari(), f = front(safari)
+        try await many(safari)
+        let refused = try await f.tabs(.closeAll, goal: "close everything")
+        #expect(refused.failed && safari.pages.count == 6)
+        safari.stuck = true
+        let all = try await f.quick(.closeAll, goal: "close all tabs") {}
+        #expect(all.done && all.text.hasPrefix("Closed 5 of 6 tabs."), "what they want after it goes on, and they hear that one stayed")
+        let last = try await f.tabs(.closeAll, goal: "close all tabs")
+        #expect(last.failed && last.text.contains("still open") && safari.pages.count == 1)
+        #expect(try await !f.quick(.closeAll, goal: "close all tabs") {}.done)
+        safari.stuck = false
+        safari.add(u("https://paper.example/news"))
+        safari.stuck = true
+        #expect(try await f.tabs(.closeAll, goal: "close all tabs").failed, "the model has to look")
+    }
     /// "Close all my tabs" is all of them, private ones too, and nobody asks again. Without it said like that, it is asked.
     @Test func closingAll() async throws {
         let safari = safari()
@@ -781,13 +821,13 @@ import WebKit
         #expect(try await front(safari).tabs(.closeAll, goal: "find a recipe").failed && safari.pages.count == 6)
         var asked = ""
         let f = front(safari, sure: { q, _ in asked = q; return false })
-        #expect(try await f.tabs(.closeAll, goal: "close everything").text == "I closed nothing." && asked == "Close all 6 tabs in Safari?" && safari.pages.count == 6)
+        #expect(try await f.tabs(.closeAll, goal: "close everything").text == "I closed nothing: the user doesn't want that." && asked == "Close all 6 tabs in Safari?" && safari.pages.count == 6)
         asked = ""
         safari.stuck = true
-        #expect(try await f.closeAll().hasPrefix("Closed 5 of 6 tabs."))
+        #expect(try await f.tabs(.closeAll, goal: "close all tabs").text.hasPrefix("Closed 5 of 6 tabs."))
         safari.stuck = false
         #expect(try await f.tabs(.closeAll, goal: "close all my tabs").text == "Closed 1 tab." && asked.isEmpty && safari.pages.isEmpty)
-        #expect(try await f.closeAll() == "Safari has no open tabs.")
+        #expect(try await f.tabs(.closeAll, goal: "close all tabs").text == "Safari has no open tabs.")
         #expect(!safari.log.contains("run"))
     }
     @Test func privateWindowsByTheirName() {
@@ -827,6 +867,19 @@ import WebKit
         #expect(try await f.show(u("http://localhost:3000")).isThere)
         #expect(b.pages.last?.address.hasPrefix("http://localhost:3000") == true && !b.log.contains("run"), "\(b.log)")
     }
+    @Test func pauseThatDidNotWork() async throws {
+        // Another player starts, or the same one can be heard for a while longer.
+        for (after, works, words) in [([5, 6] as Set<pid_t>, false, "took it back"), ([5], true, "still hear")] {
+            var pressed = 0
+            let f = Front(safari: safari(), knowsPrivate: true, media: { m in
+                pressed = 0
+                return try await Media.run(m, sounding: { pressed == 1 ? after : [5] }, press: { pressed += 1 }, within: 0)
+            }, turn: { _, _ in false }, sure: { _, _ in false })
+            let quick = try await f.quick(.media(.pause), goal: "pause") {}
+            #expect(quick.done == works && quick.text.contains(words), "\(quick)")
+            #expect(try await f.play(.pause).failed == !works)
+        }
+    }
     @Test func soundOnlyAsItReallyIs() async throws {
         var on: Set<pid_t> = [5], pressed = 0
         func run(_ m: Media, _ does: @escaping () -> Void) async throws -> String { try await Media.run(m, sounding: { on }, press: { pressed += 1; does() }, within: 0.4) }
@@ -836,7 +889,8 @@ import WebKit
         #expect(try await run(.play) {} == "It’s playing already." && pressed == 2)
         #expect(try await run(.pause) {}.contains("still hear"))
         pressed = 0
-        #expect(try await run(.pause) { on = pressed == 1 ? [5, 6] : [5] }.contains("took it back") && pressed == 2)
+        await #expect(throws: Media.NotPaused.self) { try await run(.pause) { on = pressed == 1 ? [5, 6] : [5] } }
+        #expect(pressed == 2)
         on = []
         #expect(try await run(.play) {} == Media.nothing)
         // The model hears what it can do then.
@@ -845,6 +899,13 @@ import WebKit
         #expect(r.failed && r.text.contains("press play there"))
         f = front(safari())
         #expect(try await !f.play(.play).failed)
+    }
+    @Test func aSettingsPageThatDoesNotOpen() async throws {
+        var apps = Front.Apps()
+        apps.settings = { _ in false }
+        let f = Front(safari: safari(), knowsPrivate: true, apps: apps, turn: { _, _ in false }, sure: { _, _ in false })
+        let r = try await f.quick(.settings(.wifi), goal: "open the wifi settings") {}
+        #expect(!r.done && r.text.contains("didn't open"))
     }
     @Test func aMissingSwitchIsWaitedFor() async throws {
         let safari = safari()

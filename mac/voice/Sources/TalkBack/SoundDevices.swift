@@ -164,8 +164,11 @@ final class SoundDevices: CallDevices, @unchecked Sendable {
 
     private func close() {
         micQueue.sync { capture?.stop(); capture = nil }
+        // What the loudspeaker drops now hasn't been played: the transcript says how far it got.
+        count.withLock { $0.round += 1 }
         closeRest(); hearing.withLock { converter = nil }; waiting = []
-        count.withLock { $0.round += 1; $0.played = .max / 2 }      // whatever was queued is gone
+        // Whatever was queued is gone, and nothing may wait for it. At the end of the call nothing does.
+        if running { count.withLock { $0.played = .max / 2 } }
     }
 
     private func closeRest() {

@@ -36,7 +36,19 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
         load(u, in: w)
         return .init(window: window, index: index + 1)
     }
-    private func load(_ u: URL, in w: WKWebView) {
+    /// Where a server sends an address on to.
+    package var leads: (URL) -> URL = { $0 }
+    /// How long a server takes to answer a click. As in Safari the tab has the new address by then, and the old page, which knows that it is being left.
+    package var answers = 0.0
+    private func load(_ address: URL, in w: WKWebView) {
+        let u = leads(address)
+        if answers > 0, let i = pages.firstIndex(where: { $0.web === w }), w.url != nil {
+            pages[i].address = written(address.absoluteString)
+            w.evaluateJavaScript("dispatchEvent(new Event('beforeunload'));0")
+            Task { [answers] in try? await Task.sleep(for: .seconds(answers)); if let i = pages.firstIndex(where: { $0.web === w }), pages[i].address == written(address.absoluteString) { show(u, in: w) } }
+        } else { show(u, in: w) }
+    }
+    private func show(_ u: URL, in w: WKWebView) {
         if let i = pages.firstIndex(where: { $0.web === w }) { pages[i].address = written(u.absoluteString) }
         if let page { w.loadHTMLString(page(u) ?? "<h1>Private things of \(u.host() ?? "")</h1>", baseURL: u) } else { w.load(URLRequest(url: u)) }
     }

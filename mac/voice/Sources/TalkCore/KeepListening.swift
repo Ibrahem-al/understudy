@@ -100,7 +100,11 @@ public enum KeepListening {
     public static func isOnlyANo(_ answer: String) -> Bool {
         let no: Set<String> = ["no", "nope", "nah", "neither", "none", "nothing"], fill: Set<String> = ["thanks", "thank", "you", "it's", "fine", "okay", "ok", "oh", "um", "uh", "well", "of", "them", "those", "these", "actually", "please", "not", "now", "i'm", "good", "really", "hmm", "hm", "ah", "er", "mm", "sorry"]
         let words = SpokenText.words(answer); if words.contains(where: no.contains), words.allSatisfy({ no.contains($0) || fill.contains($0) }) { return true }
-        return words.joined(separator: " ").wholeMatch(of: #/((no|thanks|thank you|please) )*(forget it|never mind|forget about it)( (no|thanks|thank you|please))*/#) != nil
+        return givesUp(answer)
+    }
+    /// "Forget it." "No, never mind." A mere "no" can also be the answer to "Any airline you prefer?".
+    public static func givesUp(_ answer: String) -> Bool {
+        SpokenText.words(answer).joined(separator: " ").wholeMatch(of: #/((no|thanks|thank you|please) )*(forget it|never mind|forget about it)( (no|thanks|thank you|please))*/#) != nil
     }
     /// They only say which place it has, or point at it: "the second one", "yes, that one". On its own that doesn't tell what they chose. "Yes" alone is something else.
     public static func isOnlyAPlace(_ answer: String) -> Bool {

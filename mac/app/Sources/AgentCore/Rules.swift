@@ -610,7 +610,8 @@ package enum Rules {
             if c.role == "dialog" { return dialog(c.name) }
             if k != "space", c.secret { return .never("signing in is up to the user") }
             // In an app Return presses the window's own button, whatever else has the keyboard.
-            if app, k != "space", case let v = submits(c), v != .fine { return v }
+            // In a field for a message Return sends it all the same, also where that button only may send something.
+            if app, k != "space", case let v = submits(c), v != .fine { return c.message ? stricter(v, .ask(.send)) : v }
             if ["button", "link", "clickable", "menuitem", "menu item", "tab"].contains(c.role) { return press(c.name, role: c.role, around: c.around, language: c.language) }
             if k == "space" { return ["checkbox", "switch"].contains(c.role) ? press(c.name, role: c.role) : .fine }
             if c.message { return .ask(.send) }

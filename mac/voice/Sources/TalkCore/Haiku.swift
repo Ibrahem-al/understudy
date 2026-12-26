@@ -1,6 +1,6 @@
 import Foundation
 
-/// Claude Haiku over plain HTTPS (Anthropic has no Swift SDK). The only online part of Talk Back.
+/// Claude over plain HTTPS (Anthropic has no Swift SDK). The only online part of Talk Back.
 public struct Haiku: Sendable {
     public struct Message: Codable, Equatable, Sendable {
         public let role: String, content: String
@@ -12,7 +12,10 @@ public struct Haiku: Sendable {
         case other(Int, String)
     }
 
-    public static let model = "claude-haiku-5-5"
+    /// Sonnet talks with them and finds out what they want done, Haiku has the small questions in between. `price`: Anthropic's, in dollars per million tokens: in, out, what is kept for the next request, and what was kept.
+    public enum Model: String, Encodable, Sendable { case haiku = "claude-haiku-5-5", sonnet = "claude-sonnet-5-6"
+        var price: (into: Double, out: Double, kept: Double, known: Double) { self == .haiku ? (0.10, 0.50, 0.125, 0.01) : (2, 10, 2.50, 0.10) }
+    }
     private let key: String, session: URLSession, spent: @Sendable (Double) -> Void
     /// For measuring: what came, and how many seconds after it was asked.
     public var trace: (@Sendable (String, Double) -> Void)?
@@ -35,12 +38,12 @@ public struct Haiku: Sendable {
     /// Opens the connection ahead of the first question and checks the key. Free: it only looks the model up.
     public func connect() async throws {
         do {
-            let (data, response) = try await session.data(for: request("models/\(Self.model)"))
+            let (data, response) = try await session.data(for: request("models/\(Model.sonnet.rawValue)"))
             try Self.check(response, data)
         } catch { throw Self.reason(error) }
     }
 
-    /// Something Haiku can ask for instead of answering. Every field is needed unless it's in `optional`.
+    /// Something Claude can ask for instead of answering. Every field is needed unless it's in `optional`.
     public struct Tool: Encodable, Sendable {
         struct Field: Encodable { let type: String, description: String }
         struct Schema: Encodable { let type = "object"; let properties: [String: Field], required: [String] }
@@ -56,26 +59,26 @@ public struct Haiku: Sendable {
     public enum Part: Equatable, Sendable { case text(String), begins(String), use(String, input: String) }
 
     /// `fixed`: the beginning of the instructions that is the same in every request. Together with the tools it is kept at Anthropic's for five minutes, so it needn't be read again.
-    /// `thinks`: it may think before it answers.
-    public static func body(fixed: String = "", system: String, messages: [Message], tools: [Tool] = [], thinks: Bool = true) -> Data {
+    /// `thinks`: it may think before it answers. Sonnet always may.
+    public static func body(_ model: Model, fixed: String = "", system: String, messages: [Message], tools: [Tool] = [], thinks: Bool = true) -> Data {
         struct Block: Encodable { struct Keep: Encodable { let type = "ephemeral" }; let type = "text", text: String; var cache_control: Keep? }
         struct Body: Encodable {
             struct Output: Encodable { let effort = "low" }     // the fastest setting; it still thinks when a question needs it
             struct Thinking: Encodable { let type = "disabled" }
-            let model = Haiku.model, max_tokens = 4096, stream = true, output_config = Output(), thinking: Thinking?
+            let model: Model, max_tokens = 4096, stream = true, output_config = Output(), thinking: Thinking?
             let system: [Block], messages: [Message], tools: [Tool]?
         }
         let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let blocks = (fixed.isEmpty ? [] : [Block(text: fixed, cache_control: .init())]) + (system.isEmpty ? [] : [Block(text: system)])
-        return try! e.encode(Body( thinking: thinks ? nil : .init(), system: blocks, messages: messages, tools: tools.isEmpty ? nil : tools))
+        return try! e.encode(Body(model: model, thinking: thinks || model == .sonnet ? nil : .init(), system: blocks, messages: messages, tools: tools.isEmpty ? nil : tools))
     }
 
     /// Streams the reply's text, and each tool it wants to use as soon as that part of the answer is complete. Thinking happens before the first word and is not shown.
-    public func stream(fixed: String = "", system: String, messages: [Message], tools: [Tool] = [], thinks: Bool = true) -> AsyncThrowingStream<Part, Error> {
+    public func stream(_ model: Model, fixed: String = "", system: String, messages: [Message], tools: [Tool] = [], thinks: Bool = true) -> AsyncThrowingStream<Part, Error> {
         AsyncThrowingStream { out in
             let task = Task {
                 do {
-                    var r = request("messages"); r.httpMethod = "POST"; r.httpBody = Self.body(fixed: fixed, system: system, messages: messages, tools: tools, thinks: thinks)
+                    var r = request("messages"); r.httpMethod = "POST"; r.httpBody = Self.body(model, fixed: fixed, system: system, messages: messages, tools: tools, thinks: thinks)
                     let sent = Date(); func mark(_ what: String) { trace?(what, Date().timeIntervalSince(sent)) }
                     let (bytes, response) = try await session.bytes(for: r); mark("answers")
                     if (response as? HTTPURLResponse)?.statusCode != 200 {
@@ -83,7 +86,7 @@ public struct Haiku: Sendable {
                         try Self.check(response, data)
                     }
                     var any = false, tool: String?, input = "", used = Usage()
-                    defer { if used.input > 0 { spent(used.dollars) } }
+                    defer { if used.input > 0 { spent(used.dollars(model)) } }
                     for try await line in bytes.lines {
                         used.read(line); let e = Self.read(line); if trace != nil, e != .other || line.contains("_start\"") || line.contains("message_") { mark(String(line.prefix(line.contains("usage") ? 700 : 110))) }
                         switch e {
@@ -104,48 +107,7 @@ public struct Haiku: Sendable {
         }
     }
 
-    /// The same question asked twice at the same time: `quick` answers without thinking first, `careful` thinks. The quick one counts only if it does nothing but use this tool, and at least `pieces` times:
-    /// that is where it is as good as the other one. Whatever else it makes of it (a question back, a remark first, another tool) is left out, and the careful answer is well on its way by then.
-    public static func sooner(_ quick: AsyncThrowingStream<Part, Error>, _ careful: AsyncThrowingStream<Part, Error>, using tool: String, pieces: Int) -> AsyncThrowingStream<Part, Error> {
-        enum News: Sendable { case part(Part), ended, failed(any Error) }
-        @Sendable func uses(_ p: Part) -> Bool { switch p { case .text: false; case .begins(let n), .use(let n, _): n == tool } }
-        return AsyncThrowingStream { out in
-            let (news, tell) = AsyncStream.makeStream(of: (isQuick: Bool, News).self)
-            func follow(_ stream: AsyncThrowingStream<Part, Error>, _ isQuick: Bool) -> Task<Void, Never> {
-                Task { do { for try await p in stream { tell.yield((isQuick, .part(p))) }; tell.yield((isQuick, Task.isCancelled ? .failed(CancellationError()) : .ended)) } catch { tell.yield((isQuick, .failed(error))) } }
-            }
-            let q = follow(quick, true), c = follow(careful, false)
-            let task = Task {
-                var chosen: Bool?, parts: [Bool: [Part]] = [true: [], false: []], useless = false, failed: (any Error)?, over = false
-                func choose(_ isQuick: Bool) { chosen = isQuick; (isQuick ? c : q).cancel(); for p in parts[isQuick]! { out.yield(p) }; parts = [:] }
-                for await (isQuick, n) in news {
-                    if let chosen, chosen != isQuick { continue }
-                    switch n {
-                    case .part(let p):
-                        // Whatever else the quick one adds later doesn't count either.
-                        if let chosen { if !chosen || uses(p) { out.yield(p) }; continue }
-                        parts[isQuick]!.append(p)
-                        if isQuick {
-                            let only = parts[true]!.allSatisfy { if case .text(let t) = $0 { !t.contains { !$0.isWhitespace } } else { uses($0) } }
-                            let begun = parts[true]!.count { if case .begins = $0 { true } else { false } }, whole = parts[true]!.contains { if case .use = $0 { true } else { false } }
-                            if !only { useless = true; q.cancel() } else if !useless, whole, begun >= pieces { choose(true) }
-                        } else if case .begins = p { } else { choose(false); continue }
-                    case .ended where chosen != nil: out.finish(); return
-                    case .ended where isQuick: useless = true
-                    case .ended: choose(false); out.finish(); return
-                    case .failed(let e) where chosen != nil: out.finish(throwing: e); return
-                    case .failed where isQuick: useless = true
-                    case .failed(let e): failed = e; over = true
-                    }
-                    if useless, over { out.finish(throwing: failed ?? Failure.empty); return }
-                    if useless, chosen == nil, !parts[false]!.isEmpty { choose(false) }
-                }
-            }
-            out.onTermination = { _ in q.cancel(); c.cancel(); task.cancel(); tell.finish() }
-        }
-    }
-
-    /// What a request has used so far. The price is Anthropic's for this model, in dollars per million tokens: 0.10 in and 0.50 out, 0.125 for what is kept for the next request and 0.01 for what was kept, and five times that from 100,000 tokens in.
+    /// What a request has used so far.
     public struct Usage: Equatable, Sendable {
         /// `input`: all of it. `kept`: written down for the next request, `known`: what had been.
         public private(set) var input = 0, output = 0, kept = 0, known = 0
@@ -160,7 +122,11 @@ public struct Haiku: Sendable {
             if all > 0 { input = all; kept = new; known = old }; output = max(output, u["output_tokens"] as? Int ?? 0)
         }
         /// The exact number of tokens out comes at the very end. If it was broken off before that, a good guess: four letters each.
-        public var dollars: Double { let far = input > 100_000 ? 5.0 : 1; return (Double(input - kept - known) * 0.10 + Double(kept) * 0.125 + Double(known) * 0.01 + Double(max(output, words / 4)) * 0.50) * far / 1e6 }
+        public func dollars(_ model: Model) -> Double {
+            // Haiku costs five times as much from 100,000 tokens in.
+            let p = model.price, far = model == .haiku && input > 100_000 ? 5.0 : 1
+            return (Double(input - kept - known) * p.into + Double(kept) * p.kept + Double(known) * p.known + Double(max(output, words / 4)) * p.out) * far / 1e6
+        }
     }
 
     public enum Event: Equatable { case text(String), tool(String), input(String), blockEnded, stopped(String), error(String, String), other }

@@ -325,23 +325,23 @@ package final class Front {
                     let isSaid = said.contains(.thisTab) || said.isEmpty && Words.wantsClosed(goal)
                     if !isSaid || hasClosed, try await !sure("Close the tab in front of you?", "closes one tab in Safari") { throw Failure("the user doesn't want that") }
                     hasClosed = true
-                    return .init(text: Self.told(try await close([t]), of: 1))
+                    return try await close([t])
                 }
                 let some = try await matching(words, goal), n = some.count
                 let isNamed = Words.isNamed(words, in: said, tab: true, count: n), isOne = !isNamed && n == 1 && !hasClosed && said.isEmpty && Words.wantsClosed(goal)
                 if isOne { hasClosed = true }
                 if !isNamed, !isOne, try await !sure("Close \(n == 1 ? "the tab" : "the \(n) tabs") with \(Words.quote(words)) in the title or address?", "closes \(n == 1 ? "it" : "them") in Safari") { throw Failure("the user doesn't want that") }
-                return .init(text: Self.told(try await close(some), of: n) + " Those with \(Words.quote(words)) in their title or address.")
+                return try await close(some, note: " Those with \(Words.quote(words)) in their title or address.")
             case .closeOthers:
                 guard Words.mentionsClosing(goal) else { throw Failure("the user hasn't said that tabs should close") }
                 // What they have said plainly counts, whatever the model has made of it.
                 var plain: (keep: [String], everywhere: Bool)?
                 for c in Words.closings(goal) { if case .others(let k, let e) = c { plain = (k, e) } }
                 let names = plain?.keep ?? words.components(separatedBy: CharacterSet(charactersIn: ",;")).flatMap { $0.components(separatedBy: " and ") }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                return try await .init(text: closeOthers(but: names, everywhere: plain?.everywhere ?? !names.isEmpty, isSaid: plain != nil, goal: goal))
+                return try await closeOthers(but: names, everywhere: plain?.everywhere ?? !names.isEmpty, isSaid: plain != nil, goal: goal)
             case .closeAll:
                 guard Words.mentionsClosing(goal) else { throw Failure("the user hasn't said that tabs should close") }
-                return try await .init(text: closeAll(isSaid: Words.closings(goal).contains(.allTabs)))
+                return try await closeAll(isSaid: Words.closings(goal).contains(.allTabs))
             case .next, .previous:
                 let all = try await safari.tabs()
                 guard let t = all.first(where: \.isShown) else { throw Failure("Safari has no open tab") }
@@ -362,7 +362,11 @@ package final class Front {
         return n == 1 ? "The tab is still open: Safari asks something about it, or it changed at that moment." : "Closed \(closed) of \(n) tabs. The others are still open: Safari asks something about them, or they changed at that moment."
     }
     /// Closes them, and counts how many really went.
-    private func close(_ some: [OpenTab]) async throws -> Int {
+    private func close(_ some: [OpenTab], note: String = "") async throws -> Session.Result {
+        let closed = try await count(closing: some)
+        return .init(text: Self.told(closed, of: some.count) + note, failed: closed != some.count)
+    }
+    private func count(closing some: [OpenTab]) async throws -> Int {
         let before = try await safari.tabs().count
         try await safari.close(some)
         // Safari takes a moment for it.
@@ -375,14 +379,14 @@ package final class Front {
         return min(max(before - left, 0), some.count)
     }
     /// Every tab, also those in private windows, without telling anybody which. `isSaid`: the user has said it plainly, so nobody asks them again.
-    package func closeAll(isSaid: Bool = true) async throws -> String {
+    private func closeAll(isSaid: Bool) async throws -> Session.Result {
         let all = try await safari.tabs()
-        guard !all.isEmpty else { return "Safari has no open tabs." }
-        if !isSaid, try await !sure("Close \(all.count == 1 ? "the one tab" : "all \(all.count) tabs") in Safari?", "closes them in every window. Those of private windows can’t be opened again") { return "I closed nothing." }
-        return Self.told(try await close(all), of: all.count)
+        guard !all.isEmpty else { return .init(text: "Safari has no open tabs.") }
+        if !isSaid, try await !sure("Close \(all.count == 1 ? "the one tab" : "all \(all.count) tabs") in Safari?", "closes them in every window. Those of private windows can’t be opened again") { return .init(text: "I closed nothing: the user doesn't want that.", failed: true) }
+        return try await close(all)
     }
     /// All but the tabs with these names, or but the one in front. When one of the names fits no tab, nothing closes: it may have been heard wrong.
-    private func closeOthers(but names: [String], everywhere: Bool, isSaid: Bool, goal: String) async throws -> String {
+    private func closeOthers(but names: [String], everywhere: Bool, isSaid: Bool, goal: String) async throws -> Session.Result {
         let all = try await safari.tabs(), front = names.isEmpty ? try await shown() : nil
         for n in names {
             if !isSaid { try Self.check(n, goal) }
@@ -390,9 +394,9 @@ package final class Front {
         }
         let some = all.filter { t in front.map { t.tab != $0.tab && (everywhere || t.tab.window == $0.tab.window) } ?? !names.contains { Self.matches(t, $0) } }
         let kept = front != nil ? "the one in front of you" : names.map { Words.quote($0) }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-        guard !some.isEmpty else { return "No other tab is open." }
-        if !isSaid, try await !sure("Close \(some.count == 1 ? "1 tab" : "\(some.count) tabs") and keep \(kept)?", front == nil || everywhere ? "closes \(some.count == 1 ? "it" : "them") in every window. Those of private windows can’t be opened again" : "closes \(some.count == 1 ? "it" : "them") in Safari") { return "I closed nothing." }
-        return Self.told(try await close(some), of: some.count) + " I kept \(kept)."
+        guard !some.isEmpty else { return .init(text: "No other tab is open.") }
+        if !isSaid, try await !sure("Close \(some.count == 1 ? "1 tab" : "\(some.count) tabs") and keep \(kept)?", front == nil || everywhere ? "closes \(some.count == 1 ? "it" : "them") in every window. Those of private windows can’t be opened again" : "closes \(some.count == 1 ? "it" : "them") in Safari") { return .init(text: "I closed nothing: the user doesn't want that.", failed: true) }
+        return try await close(some, note: " I kept \(kept).")
     }
     /// Never a bank, a password page or a private window. Of mail and messages only the site, because their titles tell what is in them.
     static func mayBeTold(_ t: OpenTab) -> Bool { !t.isPrivate && URL(string: t.address).map { ["http", "https"].contains($0.scheme) && Rules.site($0, askedByUser: true, signedIn: true) == nil } == true }
@@ -401,11 +405,28 @@ package final class Front {
         return (isPersonal ? "" : Words.quote(Words.unmarked(String(t.title.prefix(90)))) + ", ") + host + (t.isShown ? " (on show in its window)" : "")
     }
 
+    /// What the user has in front of them, for a task that only says “this”: the name of the app, or of the site in Safari. Nothing of what is on it, nothing at all of what is off limits
+    /// (banks, passwords, private windows), and no name that is more than a name. Without `knowsPrivate` any window may be a private one, so not even the site.
+    package static func place(app: String?, tab: OpenTab?, knowsPrivate: Bool) -> String? {
+        if let app, !Rules.isSafari(app) {
+            let name = ((app as NSString).lastPathComponent as NSString).deletingPathExtension
+            return Rules.theirApp(app) == nil && name.range(of: #"^[\p{L}\p{N}][\p{L}\p{N} .+&-]{0,29}$"#, options: .regularExpression) != nil ? "the app \(name)" : nil
+        }
+        guard let tab, mayBeTold(tab), let h = URL(string: tab.address)?.host()?.lowercased(), h.range(of: #"^[a-z0-9.-]{1,60}$"#, options: .regularExpression) != nil else { return nil }
+        return knowsPrivate ? "a page of \(h.hasPrefix("www.") ? String(h.dropFirst(4)) : h) in Safari" : "a page in Safari"
+    }
+    func place() async -> String? {
+        if let startedIn, !Rules.isSafari(startedIn) { return Self.place(app: startedIn, tab: nil, knowsPrivate: knowsPrivate) }
+        var t = await here?.value
+        if t == nil, safari.isInFront { t = await safari.glance() }
+        return Self.place(app: nil, tab: t, knowsPrivate: knowsPrivate)
+    }
+
     /// The answer when a sentence isn't about Safari after all.
     package static let elsewhere = "elsewhere"
     /// Without a model. `started` is called for all but sound, which needs no turn at the screen.
     package func quick(_ q: Words.Quick, goal: String, started: () async throws -> Void) async throws -> (done: Bool, text: String) {
-        if case .media(let m) = q { return (true, try await media(m)) }
+        if case .media(let m) = q { let r = try await play(m, quick: true); return (!r.failed, r.text) }
         if case .knob(let k) = q { let r = knobs.turn(k); return (r.isDone, r.text) }
         if case .safari(let c) = q {
             // "Zoom in" and "print this" may just as well be about the app they have in front of them.
@@ -421,23 +442,30 @@ package final class Front {
         // Tabs move while this waits. Safari closes only those that are still where they are on this list.
         let others = q == .closeOthers ? try await safari.tabs().filter { $0.tab.window == one?.tab.window && $0.tab != one?.tab } : []
         try await started()
-        if case .settings(let p) = q { return (try await open(p), "Here you are.") }
-        if q == .closeAll { return (true, try await closeAll()) }
+        if case .settings(let p) = q { return try await open(p) ? (true, "Here you are.") : (false, "System Settings didn't open.") }
+        if q == .closeAll {
+            let all = try await safari.tabs()
+            guard !all.isEmpty else { return (true, "Safari has no open tabs.") }
+            // Safari may keep one that asks something, and what they want next goes on all the same. The words say how many stayed.
+            let n = try await count(closing: all)
+            return (n > 0, Self.told(n, of: all.count))
+        }
+        let r: Session.Result
         if q == .closeOthers {
             guard !others.isEmpty else { return (true, "No other tab is open here.") }
-            let n = try await close(others)
-            return (n == others.count, Self.told(n, of: others.count))
-        }
-        if let one { let n = try await close([one]); return (n == 1, Self.told(n, of: 1)) }
-        let r = try await tabs(q == .nextTab ? .next : .previous, goal: goal)
+            r = try await close(others)
+        } else if let one { r = try await close([one]) }
+        else { r = try await tabs(q == .nextTab ? .next : .previous, goal: goal) }
         return (!r.failed, r.text)
     }
 
     // MARK: Apps and sound
 
-    package func play(_ m: Media) async throws -> Session.Result {
-        let t = try await media(m)
-        return t == Media.nothing ? .init(text: "The play key started nothing. If they mean something that is in front of them, open that with tab \"\" and press play there. Otherwise open what they want to hear or see.", failed: true) : .init(text: t)
+    package func play(_ m: Media, quick: Bool = false) async throws -> Session.Result {
+        let t: String
+        do { t = try await media(m) }
+        catch let e as Media.NotPaused { return .init(text: e.text, failed: true) }
+        return !quick && t == Media.nothing ? .init(text: "The play key started nothing. If they mean something that is in front of them, open that with tab \"\" and press play there. Otherwise open what they want to hear or see.", failed: true) : .init(text: t)
     }
 
     /// How loud it is, how bright, and dark mode. Only when the user has said something about it.

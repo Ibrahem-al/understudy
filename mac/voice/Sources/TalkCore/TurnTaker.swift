@@ -77,7 +77,7 @@ public struct TurnTaker {
         guard readTo >= max(min(sound, lastVoice), sure) else { return out }
         if agentSpeaking && !over || text.isEmpty {
             // Nothing worth stopping for was said.
-            if silence >= (agentSpeaking ? 0.45 : 0.9) { reset(); out.append(.dismissed) }
+            if silence >= (agentSpeaking ? 0.45 : 0.9) { if text.isEmpty { lastSyllable = spokeAt }; reset(); out.append(.dismissed) }
         } else if silence >= Self.patience(text, crowd: crowd) {
             let said = text, aside = agentSpeaking; reset(); out.append(!aside ? .commit(said) : Backchannel.matches(said) ? .dismissed : .aside(said))
         }

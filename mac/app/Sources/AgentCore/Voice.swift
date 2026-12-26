@@ -95,7 +95,7 @@ package final class VoiceLine {
         /// What this Talk Back understands, and whether it has a call on that was begun in its own window. Only on the main thread.
         var version = 1, isTalking = false
         /// It knows a call without the microphone, and that they have begun to type. `isKnown`: it has said hello.
-        var rests = false, types = false, isKnown = false
+        var rests = false, types = false, quiets = false, isKnown = false
         /// The program at the other end, when it was started from here.
         let helper: Helper?
         private var isClosed = false // only on the queue. After that the number may already belong to another file
@@ -124,6 +124,8 @@ package final class VoiceLine {
     private var sent = 0, quiet = 0
     /// The call during which they have begun to type.
     private var typedIn = 0
+    /// The call whose voice was told to fall silent and hasn't said since that it has.
+    private var silenced = 0
     /// How long a task has to wait for a newer one before the voice hears of it.
     var untilAside = 2.0
     private var soon: Task<Void, Never>?
@@ -244,6 +246,13 @@ package final class VoiceLine {
         hush(c.number)
         over("")
     }
+    /// The key while it is speaking: it falls silent and listens, in the same call. False when it isn't speaking, or doesn't fall silent, and then the key ends the call as always.
+    package func silence() -> Bool {
+        guard let c = call, c.state == .speaking, silenced != c.number, let link, link.quiets else { return false }
+        silenced = c.number
+        link.send(["event": "quiet", "call": c.number])
+        return true
+    }
     /// The first letter of something they type: nobody is speaking to it then, and it must not go on listening to the room.
     /// The call goes on, so that what comes of it is said out loud.
     package func typing() {
@@ -273,6 +282,7 @@ package final class VoiceLine {
         guard let s = (d["state"] as? String).flatMap(Call.State.init) else { throw Failure("state must be starting, listening, thinking, speaking, resting, ending or off") }
         guard let n = (d["call"] as? NSNumber)?.intValue else { l.isTalking = s != .off; return }
         if [.off, .ending, .resting].contains(s) { quiet = max(quiet, n) }
+        if s != .speaking, silenced == n { silenced = 0 }
         guard var c = call, c.number == n else { // one that is over already, and must not have the microphone on
             if s != .off { l.send(["event": "hush", "call": n]) }
             return
@@ -405,7 +415,7 @@ package final class VoiceLine {
             asked = [:] // it may be a new Talk Back, which knows of no question yet
             l.version = (d["version"] as? NSNumber)?.intValue ?? 1
             let its = d["can"] as? [String] ?? []
-            (l.rests, l.types, l.isKnown) = (its.contains("rest"), its.contains("typing"), true)
+            (l.rests, l.types, l.quiets, l.isKnown) = (its.contains("rest"), its.contains("typing"), its.contains("quiet"), true)
             let all = can + (l.rests ? ["rest"] : [])
             var r: [String: Any] = ["version": !all.isEmpty ? 5 : l.helper == nil ? 3 : 4, "name": Home.name, "tasks": mine.filter { !$0.state.over || tasks.contains($0.id) }.map(describe)]
             r["can"] = all + ["spent", "answers"]
@@ -444,7 +454,7 @@ package final class VoiceLine {
                 // Alone, "the second one" means nothing. So it isn't made a task of its own.
                 guard let a = (d["answers"] as? NSNumber).flatMap({ desk.answer($0.intValue, g, spoken: true, after: after, with: same, later: later, background: background) }) else { throw Failure("there is no such task to answer. Send the whole wish instead") }
                 j = a
-            } else { j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: same, later: later, background: background) }
+            } else { j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true, after: after, with: same, later: later, background: background) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: same, later: later, background: background) }
             tasks.append(j.id)
             starts = starts.filter { s in desk.job(s.key)?.state.over == false }
             starts[j.id] = Start(search: d["search"] as? String, page: d["start_url"] as? String)

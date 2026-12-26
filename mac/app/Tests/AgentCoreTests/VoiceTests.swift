@@ -158,6 +158,14 @@ private final class Caller: @unchecked Sendable {
         c.say(["id": 4, "do": "resume", "task": b])
         let n = try #require((await reply()["tasks"] as? [Int])?.first)
         #expect(desk.job(n)?.follows == b)
+        await cut(n)
+        let first = desk.add("check the timetable", from: "You", byUser: true, isPaused: true)
+        c.say(["id": 5, "do": "task", "goal": "go on", "after": first.id, "background": true])
+        let next = try #require(await reply()["task"] as? Int)
+        let j = try #require(desk.job(next))
+        #expect(j.follows == n && j.after == first.id && j.background == true && j.started == nil)
+        desk.stop(first.id)
+        #expect(desk.job(next)?.state == .stopped && desk.lastCut == next, "it can still be gone on with")
         line.close()
     }
 
@@ -301,6 +309,38 @@ private final class Caller: @unchecked Sendable {
         await say("off", n + 2)
         #expect(line.call == nil && line.problem.isEmpty)
         line.close()
+    }
+    /// The key while it speaks: silence, and the call goes on. Everywhere else, and with a voice that doesn't know it, the key ends the call.
+    @Test func theKeyCutsItShort() async throws {
+        let p = path(), (_, line) = try line(p), c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing", "quiet"]])
+        _ = await c.hear()
+        #expect(!line.silence(), "there is no call")
+        line.startCall()
+        let n = try #require(await c.hear()["call"] as? Int)
+        func say(_ s: String, _ n: Int) async { c.say(["id": 5, "do": "call", "call": n, "state": s]); while let h = Optional(await c.hear()), !h.isEmpty, h["id"] as? Int != 5 {} }
+        #expect(!line.silence(), "it is still starting")
+        for s in ["listening", "thinking"] { await say(s, n); #expect(!line.silence(), "\(s)") }
+        for _ in 0..<2 {
+            await say("speaking", n)
+            #expect(line.silence())
+            let quiet = await c.hear()
+            #expect(quiet["event"] as? String == "quiet" && quiet["call"] as? Int == n && line.call?.isOpen == true)
+            #expect(!line.silence(), "it goes on speaking all the same, so the key ends the call")
+            await say("listening", n)
+        }
+        await say("resting", n)
+        #expect(!line.silence())
+        line.close()
+        let q = path(), (_, old) = try self.line(q), d = Caller(q)
+        d.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing"]])
+        _ = await d.hear()
+        old.startCall()
+        let m = try #require(await d.hear()["call"] as? Int)
+        d.say(["id": 5, "do": "call", "call": m, "state": "speaking"])
+        _ = await d.hear()
+        #expect(old.call?.state == .speaking && !old.silence())
+        old.close()
     }
     /// What the voice itself costs counts for the user's limits, and they read why it has no answer while the call goes on.
     @Test func whatItCostsAndWhyItIsSilent() async throws {

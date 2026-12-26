@@ -78,11 +78,6 @@ public struct PlainTask: Equatable, Sendable {
         // "Pause the hotel search", "show me what you found"
         return alone || t.firstMatch(of: #/^(pause|skip) (?!(the )?(music|song|video|track|movie|podcast))|\bon hold\b|\byou\b|\b(search|lookup)$|\b(status|progress)\b/#.wordBoundaryKind(.simple)) == nil && withoutRelative(t).firstMatch(of: #/\b(it|that|them|those|these|there|one|ones|also|too|else|more)\b/#) == nil
     }
-    /// How many things it may be: "open the news, add milk to my list and look up the weather" are three.
-    public static func pieces(_ line: String) -> Int {
-        1 + line.lowercased().replacing(#/,? and (log|sign) in\b|,? and (tell me|let me know|show me|read me|see|play|open|read) (it|that|them|what|where|how|when|which|who|whether|if)\b/#, with: "").matches(of: #/([,;]|[.!?] +(?=\w))( ?(and|then|also|plus)\b)*|\b(and|then|plus|also)( (then|also))?\b/#).count
-    }
-
     /// Sites and apps that nobody has to think about, and what they are called. Nil: that could be anything, also a file of theirs.
     private static func known(_ what: String) -> String? {
         let w = what.replacing(#/^the (?=(app|website|site|browser)\b)/#, with: "").replacing(#/^the /#, with: "").replacing(#/( |^)(web ?site|web ?page|home ?page|site|app)$/#, with: "")

@@ -96,7 +96,8 @@ private final class PretendClaude: URLProtocol {
     @Test func aGoodAnswer() async throws {
         let (r, waits, spent) = try await ask([.says(200, Self.good)])
         #expect(r.stop == "tool_use" && (r.blocks.first?["input"] as? [String: Any])?["target"] as? String == "example.com" && waits.isEmpty && r.held == 0)
-        #expect(abs(spent - 0.6) < 1e-9 && abs(r.dollars - 0.6) < 1e-9 && PretendClaude.asked == 1)
+        // Long ones cost five times as much with Haiku.
+        #expect(abs(spent - 3) < 1e-9 && abs(r.dollars - 3) < 1e-9 && PretendClaude.asked == 1, "\(spent)")
     }
     @Test func withoutInternetItWaits() async throws {
         // One that is over at once is nothing to talk about.
@@ -106,7 +107,7 @@ private final class PretendClaude: URLProtocol {
         #expect(await problem([.fails(.notConnectedToInternet)], pace: 6000) == "there has been no internet for 15 minutes")
         // It breaks off in the middle. What was said until then costs something too.
         let half = try await ask([.breaks(Self.start + Self.tool(#"{"tar"#)), .says(200, Self.good)])
-        #expect(half.reply.blocks.count == 1 && abs(half.spent - 0.7) < 1e-9, "\(half.spent)")
+        #expect(half.reply.blocks.count == 1 && abs(half.spent - 3.5) < 1e-9, "\(half.spent)")
     }
     @Test func aBusyServerIsAskedAgain() async throws {
         let over = #"data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"# + "\n\n"
@@ -143,10 +144,36 @@ private final class PretendClaude: URLProtocol {
         #expect(late.isCut && late.claimed == nil && late.answer == "Not finished after a minute. I can go on from here." && PretendClaude.asked == 0)
         #expect(await run([.says(401, "x")]).isCut)
         let long = await run([.says(200, Self.start + #"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"look","input":{}}}"# + "\n\n" + Self.end)])
-        #expect(long.isCut && long.answer == "Not finished after 42 steps. I can go on from here.", "\(long.problem)")
+        #expect(long.isCut && long.answer == "Not finished after 40 steps. I can go on from here.", "\(long.problem)")
         #expect(PretendClaude.sent.first?.contains("done_before") == false)
         _ = await run([.says(401, "x")], before: ["click \"Search\"", "the last page was https://trains.example/lyon"])
         #expect(PretendClaude.sent.first?.contains("This was worked on already") == true && PretendClaude.sent.first?.contains("trains.example") == true)
+    }
+    /// Where the usual model is overrun or declines, another one goes on with the same rules, once, and is told what was done. Not where it only fails.
+    @MainActor @Test func anotherModelGoesOn() async throws {
+        let no = PretendClaude.Answer.says(200, Self.start + #"data: {"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":1}}"# + "\n\n" + #"data: {"type":"message_stop"}"# + "\n\n"), busy = PretendClaude.Answer.says(529, "{}", ["retry-after": "60"])
+        let done = Self.call("done", #"{"success":true,"answer":"Fine."}"#), look = Self.call("look", "{}")
+        func run(_ a: [PretendClaude.Answer], standIn: Model? = Agent.standIn) async -> (o: Outcome, models: [String]) {
+            PretendClaude.reset(a)
+            let s = Session(askedByUser: true, opener: { _ in throw Failure("no window") }, ask: { _, _ in false })
+            let o = await Agent(claude: Claude(purse: Purse(limit: 1000), answers: PretendClaude.self, pace: 200), session: s, standIn: standIn).run("find a train to Lyon")
+            return (o, PretendClaude.sent.map { $0.contains("claude-haiku") ? "haiku" : $0.contains("claude-sonnet") ? "sonnet" : "?" })
+        }
+        for a in [no, busy] {
+            var r = await run([a, done])
+            #expect(r.o.claimed == true && r.models == ["sonnet", "haiku"] && r.o.takeover != nil, "\(r)")
+            r = await run([look, a, look, done])
+            #expect(r.o.claimed == true && r.models == ["sonnet", "sonnet", "haiku", "haiku"] && PretendClaude.sent.last?.contains("Another assistant worked on this first") == true, "\(r)")
+        }
+        // The same rules, word for word.
+        let rules = try PretendClaude.sent.map { try #require((JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["system"] as? [[String: Any]])[0]["text"] as? String }
+        #expect(Set(rules).count == 1)
+        var r = await run([no])
+        #expect(r.o.claimed == nil && r.models == ["sonnet", "haiku"] && r.o.answer == "Claude doesn’t want to do that.", "\(r)")
+        r = await run([no], standIn: nil)
+        #expect(r.models == ["sonnet"] && r.o.answer == "Claude doesn’t want to do that.")
+        r = await run([Self.call("done", #"{"success":false,"answer":"It isn't there."}"#)])
+        #expect(r.o.claimed == false && r.models == ["sonnet"] && r.o.answer == "It isn't there.")
     }
     /// Without internet, or with Claude too busy, for longer than it waits: that can go on as well.
     @MainActor @Test func whatNeverGotAnAnswerCanGoOn() async throws {

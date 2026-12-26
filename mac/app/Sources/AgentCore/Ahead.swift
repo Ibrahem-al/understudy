@@ -4,20 +4,20 @@ import Foundation
 /// Only our own model thinks about it. Nothing is opened, typed or sent to any site, so it can be forgotten without a trace. What it costs counts like everything else.
 @MainActor package final class Ahead {
     package struct Begun {
-        let goal: String, earlier: [String], opening: String, since: Date, reply: Task<Reply, Error>
+        let goal: String, earlier: [String], since: Date, place: Task<String?, Never>, opening: Task<String, Never>, reply: Task<Reply, Error>
     }
     private var now: Begun?, count = 0, end: Task<Void, Error>?
     package init() {}
 
     /// How long the task may take to come, and how many guesses there are until one does.
     static let lasts = 3.0, most = 3
-    /// Another guess takes the place of the one before.
-    package func begin(_ goal: String, earlier: [String], ask: @escaping @MainActor (String) async throws -> Reply) {
+    /// Another guess takes the place of the one before. `place`: what the user has in front of them (`Front.place`).
+    package func begin(_ goal: String, earlier: [String], place: @escaping @MainActor () async -> String? = { nil }, ask: @escaping @MainActor (String) async throws -> Reply) {
         drop()
         guard !goal.isEmpty, count < Self.most else { return }
         count += 1
-        let opening = Agent.opening(goal, earlier: earlier, window: Session.nothingOpen)
-        now = Begun(goal: goal, earlier: earlier, opening: opening, since: Date(), reply: Task { try await ask(opening) })
+        let place = Task { await place() }, opening = Task { Agent.opening(goal, earlier: earlier, place: await place.value, window: Session.nothingOpen) }
+        now = Begun(goal: goal, earlier: earlier, since: Date(), place: place, opening: opening, reply: Task { try await ask(opening.value) })
         end = Task { [weak self] in try await Task.sleep(for: .seconds(Self.lasts)); self?.drop() }
     }
     /// A task of theirs has come or begun, whichever it is: what they say next is a new sentence.
@@ -40,10 +40,7 @@ package struct Start: Sendable, Equatable {
     /// Words to search for, or the https address of a page. nil when it is neither.
     package init?(search: String?, page: String?) {
         if let s = search?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, s.count <= 300 {
-            var c = URLComponents(string: "https://duckduckgo.com/")!
-            c.queryItems = [.init(name: "q", value: s)]
-            guard let u = c.url else { return nil }
-            address = u.absoluteString.replacingOccurrences(of: "+", with: "%2B").replacingOccurrences(of: "%20", with: "+")
+            address = Search.google(s).absoluteString
         } else if let p = page?.trimmingCharacters(in: .whitespacesAndNewlines), p.count <= 2000, let u = URL(string: p), u.scheme == "https", u.host() != nil { address = u.absoluteString } else { return nil }
     }
 }

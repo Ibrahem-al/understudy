@@ -66,6 +66,8 @@ public enum Understudy {
         case typed(Job)
         /// They pressed the key: start the call with this number, or end it.
         case listen(Int?), hush(Int?)
+        /// They pressed the key while this app was talking: be quiet at once, and go on listening in the same call.
+        case quiet(Int?)
         /// They have begun to type into the box: the microphone of this call has to go off, and the call goes on.
         case typing(Int?)
     }
@@ -123,7 +125,7 @@ public enum Understudy {
         case .level(let n, let v): d = ["do": "level", "call": n, "level": NSDecimalNumber(string: String(v))]
         case .spent(let v): d = ["do": "spent", "dollars": NSDecimalNumber(string: String(format: "%.7f", v))]
         // It can go on with the microphone off, and switches it off when they begin to type.
-        case .hello: d["do"] = "hello"; d["version"] = 5; d["can"] = ["rest", "typing", "maybe"]
+        case .hello: d["do"] = "hello"; d["version"] = 5; d["can"] = ["rest", "typing", "maybe", "quiet"]
         case .warm: d["do"] = "warm"
         case .maybe(let goal): d["do"] = "maybe"; d["goal"] = goal
         case .status: d["do"] = "status"
@@ -159,6 +161,7 @@ public enum Understudy {
         case "typed"?: return d["task"].flatMap(Job.init).map { .news(.typed($0)) } ?? .other
         case "listen"?: return .news(.listen(d["call"] as? Int))
         case "hush"?: return .news(.hush(d["call"] as? Int))
+        case "quiet"?: return .news(.quiet(d["call"] as? Int))
         case "typing"?: return .news(.typing(d["call"] as? Int))
         default: return .other
         }
@@ -246,7 +249,7 @@ public enum Understudy {
     public static func spoken(_ news: News, _ job: Job?, clear: Bool, deaf: Bool = false) -> String? {
         let about = clear ? "" : job.map(Self.about) ?? ""
         switch news {
-        case .here, .answered, .started, .aside, .typed, .listen, .hush, .typing: return nil
+        case .here, .answered, .started, .aside, .typed, .listen, .hush, .quiet, .typing: return nil
         case .doing: return job.flatMap { progress($0, clear: clear) }
         case .question(_, let task, let need, let who, let text):
             // Another program: only who wants what, never its own words.
@@ -383,8 +386,11 @@ public enum Understudy {
             .replacing(#/^in (my |the |this )?\w+ (\w+ )?(?=(add|write|type|make|change|create|open|select|delete|remove|find|click|press|put|set|turn|save|start|show|move|rename|copy|paste|insert|play|go) )/#, with: "")
         // Small talk stays on this Mac: whatever is about the two of them, or about how they are.
         if w.firstMatch(of: #/^(go to sleep|go on|what's (up|new|good|wrong)$|tell me (about yourself|more about you)|see you|look at you)\b|\b(your name|you feel|you doing|are you|do you (like|think|feel|have|know me)|about you|going on|it going|up with you)\b/#) != nil { return false }
-        return w.firstMatch(of: #/^((go|navigate|head|scroll|get me|take me) (to|back|down|up|over|into)|(open|show|find|play|pause|mute|unmute|skip|close|reopen|minimize|maximize|book|order|buy|search|google|look (up|for|at)|look (it|that|this|something) up|check|compare|download|upload|install|rename|move|delete|remove|change|undo|redo|select|quit|highlight|insert|click|press|type|fill|sign (me )?(in|into|up|out)|log (me )?(in|into|out)|turn (it|that|this|the|my|on|off|up|down)|switch|bring|pull up|send|write|create|make|set|start|add|put|run|print|save|copy|paste|remind|translate|calculate|convert|explain) |(what|when|where|who|which)('s| is| are| was| were| did| does| year| time| day) |(why|how) (is|are|do|does|did|many|much|long|far|tall|old|big|high|fast) )/#) != nil
+        return w.firstMatch(of: #/^((go|navigate|head|scroll|get me|take me) (to|back|down|up|over|into)|(open|show|find|play|pause|mute|unmute|skip|close|reopen|minimize|maximize|book|order|buy|search|google|look (up|for|at)|look (it|that|this|something) up|check|compare|download|upload|install|rename|move|delete|remove|change|undo|redo|select|quit|highlight|insert|click|press|type|fill|sign (me )?(in|into|up|out)|log (me )?(in|into|out)|turn (it|that|this|the|my|on|off|up|down)|switch|bring|pull up|send|write|create|make|set|start|add|put|run|print|save|copy|paste|remind|translate|calculate|convert|explain|read) |(what|when|where|who|which)('s| is| are| was| were| did| does| year| time| day) |(why|how) (is|are|do|does|did|many|much|long|far|tall|old|big|high|fast) )/#) != nil
     }
+
+    /// The same, also when it comes after something else: "The soup is nearly done. Read me the next step."
+    public static func endsForHaiku(_ text: String) -> Bool { [text, SpokenText.sentences(text).last ?? ""].contains { isForHaiku($0) || PlainTask.isRequest($0, alone: true) } }
 
     /// A plain yes, to a question where nothing can go wrong.
     public static func agrees(_ text: String) -> Bool {
@@ -451,6 +457,12 @@ public enum Understudy {
         let t = plain(goal)
         return t.firstMatch(of: #/^((ok|okay|hey|please|now|then|can you|could you|would you|will you|i want you to|just),? )*(open|go( back)? to|show|play|watch|pull up|bring up|take me to|put on|switch to)\b/#) != nil
             && t.firstMatch(of: #/\?|\b(tell me|how (many|much|long|old|far|do|does|to)|what|which|when|who|whose|why|whether|summari[sz]e|compare|count|check)\b|\band (?!(then )?(open|play|show|watch|go to|pull up|bring up)\b)/#) == nil
+    }
+    /// The answer says no more than that something, in at most six words, is open or playing. What they are looking at needs no announcement.
+    public static func isOnlyOpen(_ answer: String) -> Bool {
+        let t = plain(answer)
+        return t.isEmpty || t.wholeMatch(of: #/((?:[^\s.,!?;:0-9]|\.(?=\w))+(?: (?:[^\s.,!?;:0-9]|\.(?=\w))+){0,5}?( (is|are)|'s)( now)? (open|opened|up|playing|showing)|(i('ve| have)? )?(opened|showing|playing)(?: (?:[^\s.,!?;:0-9]|\.(?=\w))+){1,6}?)( (now|for you|here|in front( of you)?|on (your|the) screen|in (your |a new |the )?(browser|safari|tab|window|app)))*[.!]*/#) != nil
+            && t.firstMatch(of: #/\b(and|so|which|but|not|no|only|instead|except|until|because|though|however|first|was|were|another|different|similar|error|password|asks?|needs?|sign\w*|log(ged|in)?)\b|n't\b/#) == nil
     }
     /// Only "go on". Understudy then goes on with the last task if it ended before it was finished (its `Words.isGoOn`).
     public static func isGoOn(_ goal: String) -> Bool {

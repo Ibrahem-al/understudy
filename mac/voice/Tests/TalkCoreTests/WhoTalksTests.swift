@@ -73,6 +73,35 @@ private func who(_ judged: Int, _ s: [S]) -> WhoTalks { var w = WhoTalks(); w.up
 
     @Test func goesBackWhenTheMusicStops() { #expect(!run(40, loud: { $0 < 5 }, talk: [S(1_000, 3_000, 0)]).noisy) }
 
+    /// A fan or dishes: when neither the tracker nor the ears have found anybody, it counts as noise from then on, and not only after some seconds. A real pause ends that.
+    @Test func aSoundWithoutAnybodyInIt() {
+        for clatter in [false, true] {
+            var g = VoiceGate(), asked: Double?
+            func loud(_ t: Double) -> Bool { t < 14.4 ? t > 12 : t < 18 && (!clatter || t.truncatingRemainder(dividingBy: 0.4) < 0.15) }
+            for i in 1...1100 {
+                let t = Double(i) * 0.02, judged = max(1, Int(t * 1000) - 300), w = who(judged, [S(12_000, 14_400, 0)].filter { $0.start < judged }.map { S($0.start, min($0.end, judged), $0.voice) })
+                let r = g.judge(loud: loud(t), at: t, w)
+                if t > 12.1, asked == nil, g.isDoubtful(since: 12, w) { asked = t; #expect(!g.noisy); let once = g.isNoise("Look up the ferry times.", at: t, since: 12, w); #expect(!once); let soon = g.isNoise("Look up the ferry times", at: t + 0.1, since: 12, w); #expect(!soon); let twice = g.isNoise("Look up the ferry times", at: t + 0.5, since: 12, w); #expect(twice) }
+                if t > 12.5, t < 14.3 { #expect(r.voice); #expect(asked == nil) }                     // while somebody talks there is nothing to look at
+                if t > 15.7, t < 18 { #expect(!r.voice); #expect(r.since == 14.4) }                     // and afterwards it doesn't count as talking
+                if t > 18.6 { #expect(!g.noisy) }
+            }
+            #expect(asked.map { $0 < 15.6 } == true)
+        }
+        // They go on after a pause. The tracker hasn't got there yet, so there is nothing to look at.
+        var p = VoiceGate(), last = WhoTalks()
+        for i in 1...50 { let t = 20 + Double(i) * 0.02, judged = Int(t * 1000) - 300; last = who(judged, [S(19_000, 20_050, 0)].map { S($0.start, min($0.end, judged), 0) }); _ = p.judge(loud: t < 20.1 || t > 20.8, at: t, last); #expect(!p.isDoubtful(since: 19, last)) }
+        // New words since the last look: somebody is speaking, only so softly that the tracker doesn't notice.
+        let one = p.isNoise("Look up the", at: 21, since: 19, last), more = p.isNoise("Look up the ferry times", at: 21.5, since: 19, last); #expect(!one && !more && !p.noisy)
+        let same = p.isNoise("Look up the ferry times.", at: 22, since: 19, last); #expect(same && p.noisy)
+        // Nobody was noticed at all: it waits longer, because it may be a soft voice.
+        var g = VoiceGate(), first: Double?, w = WhoTalks()
+        for i in 1...1000 { let t = Double(i) * 0.02; w.update(judged: Int(t * 1000) - 300, lastMinute: []); _ = g.judge(loud: t > 16, at: t, w); if first == nil, g.isDoubtful(since: 16, w) { first = t } }
+        #expect(first.map { $0 > 17.3 && $0 < 17.7 } == true, "\(first ?? 0)"); let soft = g.isNoise("Look up", at: 17.5, since: 16, w); #expect(!soft)
+        // Nor when it is looked at a second time and they are only pausing.
+        let still = g.isNoise("Look up", at: 18, since: 16, w); #expect(!still && !g.noisy)
+    }
+
     @Test func withoutATrackerLoudnessDecides() {
         var g = VoiceGate()
         for i in 1...500 { let j = g.judge(loud: true, at: Double(i) * 0.02, WhoTalks()); #expect(j.voice) }

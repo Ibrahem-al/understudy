@@ -111,20 +111,38 @@ public struct WhoTalks: Sendable {
 public struct VoiceGate {
     private var waiting: [(t: Int, loud: Bool)] = [], empty: [(t: Int, loud: Bool)] = []
     public private(set) var noisy = false
+    private var full = false, found = false, quiet = 0, looked: (words: String, at: Double, began: Double)?
     public init() {}
+
+    /// A sound goes on, or comes again and again, and the speaker tracker has noticed nobody in 0.4 s of it, or in a whole second if it hasn't noticed anybody since it began. Then the ears should look.
+    /// What it hasn't judged yet says nothing: they may have gone on speaking after a pause. `began`: when the sound began.
+    public func isDoubtful(since began: Double, _ who: WhoTalks) -> Bool {
+        let from = Int(began * 1000), n = (who.lastVoice ?? 0) > from ? 20 : 50, last = empty.suffix(n)
+        return !noisy && quiet < 25 && last.count == n && last.first!.t >= max(from, who.judged - 300 - n * 20) && last.count { $0.loud } * 5 >= n
+    }
+    /// What the ears have found then. No words, or twice the same, half a second apart, and somebody whom the tracker has noticed: then it is a noise from now on, until it has been quiet for half a second.
+    /// Words of somebody the tracker hasn't noticed at all are a soft voice, and then it says nothing about when they stopped.
+    /// Without this it takes some seconds until the room counts as noisy.
+    public mutating func isNoise(_ words: String, at t: Double, since began: Double, _ who: WhoTalks) -> Bool {
+        if !words.isEmpty {
+            guard let l = looked, l.began == began, TurnTaker.same(words, l.words) else { looked = (words, t, began); return false }
+            guard t - l.at >= 0.45, (who.lastVoice ?? 0) > Int(began * 1000) else { return false }
+        }
+        looked = nil; found = true; noisy = true; return true
+    }
 
     /// One 20 ms reading. `since`: in a noisy room, when the last person stopped talking.
     public mutating func judge(loud: Bool, at t: Double, _ who: WhoTalks) -> (voice: Bool, since: Double?) {
         let ms = Int(t * 1000)
-        waiting.append((ms, loud))
+        waiting.append((ms, loud)); quiet = loud ? 0 : quiet + 1; if quiet >= 25 { found = false }
         // Without a tracker, or when it has fallen behind, loudness has to do.
-        guard who.judged > 0, ms - who.judged < 1_500 else { if waiting.count > 100 { waiting.removeFirst() }; noisy = false; return (loud, nil) }
+        guard who.judged > 0, ms - who.judged < 1_500 else { if waiting.count > 100 { waiting.removeFirst() }; full = false; found = false; noisy = false; return (loud, nil) }
         // How loud is it while nobody talks?
         var n = 0
         while n < waiting.count, waiting[n].t <= who.judged - 200 { if !who.someone(from: waiting[n].t - 200, to: waiting[n].t + 200) { empty.append(waiting[n]) }; n += 1 }
         waiting.removeFirst(n)
         if let old = empty.first, old.t < who.judged - 20_000 { empty.removeFirst() }
-        noisy = empty.count >= 25 && Double(empty.count { $0.loud }) > Double(empty.count) * (noisy ? 0.12 : 0.25)
+        full = empty.count >= 25 && Double(empty.count { $0.loud }) > Double(empty.count) * (full ? 0.12 : 0.25); noisy = full || found
         guard noisy else { return (loud, nil) }
         return (who.talkingSince != nil, who.lastVoice.map { Double($0) / 1000 })
     }

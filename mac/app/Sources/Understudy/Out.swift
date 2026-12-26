@@ -5,20 +5,25 @@ import AppKit
 struct Out {
     /// Results on show, two at most. None waits behind them, so none moves up when they go, and one that has gone never comes back by itself. It stays in the window.
     private(set) var results: [Int] = []
+    private var overflow = false
     /// Stands among them for the one card about what was still going when the app closed. No task has this number.
     static let cutOff = 0
     /// What was there when the user folded it. As soon as something else is there too, all of it is to be seen again.
     private var folded: Set<String>?
     private var there: Set<String> = [], came = Date.distantPast
 
-    mutating func add(_ id: Int, at now: Date = Date()) { (results, came) = ((results + [id]).suffix(2), now) }
-    mutating func drop(_ id: Int) { results.removeAll { $0 == id } }
+    mutating func add(_ id: Int, at now: Date = Date()) {
+        if results.count == 2 { overflow = true }
+        (results, came) = ((results + [id]).suffix(2), now)
+    }
+    mutating func drop(_ id: Int) { results.removeAll { $0 == id }; if results.isEmpty { overflow = false } }
     /// ✕, or the box has closed.
-    mutating func close() { results = [] }
+    mutating func close() { results = []; overflow = false }
     /// A click somewhere else. One that was on its way when something came out isn't about that. False when it did nothing.
     mutating func click(at now: Date = Date()) -> Bool {
         guard now.timeIntervalSince(came) >= 0.7 else { return false }
-        (results, folded) = ([], there)
+        close()
+        folded = there
         return true
     }
     mutating func unfold() { folded = nil }
@@ -27,6 +32,10 @@ struct Out {
     mutating func arrange(_ cards: [Card], _ waiting: Set<String>, at now: Date = Date()) -> [Card] {
         if !waiting.isSubset(of: there) { came = now }
         there = waiting
+        var cards = cards
+        if overflow, let i = cards.lastIndex(where: { $0.kind == .good || $0.kind == .bad }) {
+            cards[i].buttons.append(.init(title: "All tasks", tag: .history))
+        }
         guard let f = folded else { return cards }
         guard waiting.isSubset(of: f) else { folded = nil; return cards }
         let asks = waiting.filter { !$0.hasPrefix("paused") }.count, some = cards.map { c in

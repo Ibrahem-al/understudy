@@ -206,7 +206,12 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// How loud the user is right now.
     func hear(_ level: Double) { if panel.isVisible || flat { wave.hear(level) } }
     private func top() {
-        let all = lines(), running = all.filter { $0.state == .working }.count, rest = all.count - running, counts = [running > 0 ? "\(running) running" : nil, rest > 0 ? "\(rest) waiting" : nil].compactMap { $0 }.joined(separator: ", ")
+        let all = lines(), running = all.filter { $0.state == .working }.count
+        let asking = all.filter { $0.state == .asking }.count, kept = all.filter { $0.state == .paused && $0.status == TaskLine.kept }.count
+        let paused = all.filter { $0.state == .paused }.count - kept, waiting = all.count - running - asking - paused - kept
+        let counts = [running > 0 ? "\(running) running" : nil, asking > 0 ? "\(asking) \(asking == 1 ? "needs" : "need") you" : nil,
+                      waiting > 0 ? "\(waiting) waiting" : nil, paused > 0 ? "\(paused) paused" : nil, kept > 0 ? "\(kept) for later" : nil].compactMap { $0 }.joined(separator: ", ")
+        let summary = asking > 0 ? "\(asking) \(asking == 1 ? "needs" : "need") you" : all.count == 1 ? counts : "\(all.count) tasks"
         state.stringValue = switch call?.state { case nil, .off: all.isEmpty ? "New task" : "Tasks"; case .starting: "Starting…"; case .listening: "Listening"; case .thinking: "Thinking…"; case .speaking: "Speaking"; case .resting: call?.said.isEmpty == false ? "Speaking" : running > 0 ? "Working" : all.isEmpty ? "Done" : "Tasks"; case .ending: "Ending…" }
         // Whatever it does: the microphone is on. Without this sign it is off.
         micro.isHidden = !isTalking
@@ -216,7 +221,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         button.isHidden = hides
         (voice.isHidden, ring.isHidden) = (!isSpeaking, isSpeaking || call?.state != .thinking && (call?.isOpen != false || running == 0))
         let press = talkKey()
-        let words = isTalking ? call?.state == .speaking ? "Talk over it any time" : "ends it" : call == nil && !counts.isEmpty ? counts : press == nil ? "" : call == nil && !problem.isEmpty ? "to close" : "to talk"
+        let words = isTalking ? call?.state == .speaking ? "Talk over it any time" : "ends it" : call == nil && !all.isEmpty ? summary : press == nil ? "" : call == nil && !problem.isEmpty ? "to close" : "to talk"
         hint.stringValue = words
         for v in key.arrangedSubviews { v.removeFromSuperview() }
         if let press, isTalking ? call?.state != .speaking : call != nil || all.isEmpty { key.addArrangedSubview(KeyCap(press)) }

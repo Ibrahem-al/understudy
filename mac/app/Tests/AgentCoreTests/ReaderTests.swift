@@ -289,7 +289,7 @@ private final class CallsThem: URLProtocol {
     }
     private func run(_ s: Session, _ goal: String, ear: Agent.Ear = .init(), _ calls: [(String, [String: Any])]) async -> Outcome {
         (CallsThem.calls, CallsThem.sent) = (calls, [])
-        return await Agent(claude: Claude(purse: Purse(limit: 1), answers: CallsThem.self, pace: 200), session: s, shows: true, ear: ear).run(goal)
+        return await Agent(claude: Claude(purse: Purse(limit: 1), answers: CallsThem.self, pace: 200), session: s, models: [.haiku, .sonnet], shows: true, ear: ear).run(goal)
     }
     private func done(_ answer: String, _ page: String = "") -> (String, [String: Any]) { ("done", ["success": true, "answer": answer, "page": page]) }
     private func note(_ p: PretendSafari) async -> String? { try? await p.pages.last?.web.evaluateJavaScript("document.getElementById('n')?.value") as? String }

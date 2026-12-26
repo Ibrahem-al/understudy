@@ -484,7 +484,7 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
             if arriving { still = 0; continue }
             if !saving.isEmpty || fetching > 0 || !files.isEmpty { still = 0; continue } // a download, for as long as the limit allows
             // A page counts as loaded once it can be read and has its styles (without them, closed menus look open), even if pictures are still coming.
-            let ready = try? await run("window.__agent&&(document.readyState=='complete'||document.readyState!='loading'&&__agent.styled())?__agent.changes:-1") as? Int
+            let ready = try? await run("window.__agent&&(document.readyState=='complete'||document.readyState!='loading'&&__agent.styled())&&!__agent.blank()?__agent.changes:-1") as? Int
             guard var n = ready, n >= 0 else { still = 0; if problem != nil, !loading { return }; continue }
             for f in shown where frames.indices.contains(f) { n += (try? await run("window.__agent?__agent.changes:0", in: frames[f].info) as? Int) ?? 0 }
             still = n == last ? still + 1 : 0
@@ -717,6 +717,9 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
       for(const a of['checked','selected','expanded','pressed','current']){const v=e.getAttribute('aria-'+a);if(v&&v!='false')o+=` (${a}${v=='true'?'':': '+v})`}if(e.disabled||e.getAttribute('aria-disabled')=='true')o+=' (disabled)';
       if(!label&&!/field|select|checkbox|radio|row/.test(r)){const b=e.getBoundingClientRect();o+=` (no label${e.className&&typeof e.className=='string'?', class "'+cut(e.className,40)+'"':''}, at ${Math.round(b.x+b.width/2)},${Math.round(b.y+b.height/2)})`}return o+']'}
     A.rests=()=>seen.disconnect();
+    // Of Google's page of web results only the search and the results: around them stand the name of whoever is signed in, where they are, and in the field what they have looked for before.
+    const results=()=>{if(location.hostname!='www.google.com'||location.pathname!='/search'||new URLSearchParams(location.search).get('udm')!='14')return null;
+      const all=[...document.querySelectorAll('textarea[name=q],input[name=q]:not([type=hidden]),#topstuff,#search,#botstuff')];return all.filter(e=>!all.some(x=>x!==e&&x.contains(e)))};
     // In front of the user, things move by themselves, and not by us.
     A.view=(base,all)=>{A.base=base||0;if(!A.live)for(const a of document.getAnimations?.()||[])try{a.finish()}catch{try{a.cancel()}catch{}}
       const lines=[],items=[];let buf='',above=0,below=0;const flush=()=>{const t=clean(buf).replace(/^\| ?|\|$/g,'').trim();if(t)lines.push(t);buf=''},M=all?Infinity:innerHeight*.6;
@@ -726,7 +729,7 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
         const cell=/^(TD|TH)$/.test(e.tagName),block=!cell&&!/^(inline|contents)/.test(s.display);if(block)flush();if(cell)buf+=' | ';if(/^H[1-6]$/.test(e.tagName))buf+='# ';
         const r=role(e,s),sub=kids(e);if(r){const inner=[...e.children].some(c=>[c,...c.querySelectorAll('*')].some(x=>role(x,getComputedStyle(x))));const label=inner||r=='row'?'':name(e);items.push([idOf(e),b.x,b.y,b.width,b.height,label||inner||r=='row'?1:0]);
           if(inner||r=='row'){buf+=` [${idOf(e)} ${r}] `;for(const c of sub)walk(c)}else buf+=' '+describe(e,r,label)+' '}else for(const c of sub)walk(c);if(block)flush()};
-      if(document.body)walk(document.body);flush();if(above)lines.unshift('(more above: scroll up)');if(below)lines.push('(more below: scroll down)');return{lines:all?lines:lines.map(l=>cut(l,1200)).slice(0,400),items}};
+      if(document.body)for(const e of results()||[document.body])walk(e);flush();if(above)lines.unshift('(more above: scroll up)');if(below)lines.push('(more below: scroll down)');return{lines:all?lines:lines.map(l=>cut(l,1200)).slice(0,400),items}};
     // A list may count its pages in the address. With another address and less in it, it is another page.
     A.end=()=>{const t=A.scroller;if(!t?.isConnected)return null;const h=t.scrollHeight;if(A.at!==location.href&&h<A.tall)return null;A.at=location.href;A.tall=h;t.scrollTo({top:h,behavior:'instant'});return h};
     // Every line with this text, also out of view, with its neighbours while there are few. What we write around a control ourselves doesn't count.
@@ -734,6 +737,8 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
     A.find=(base,text)=>{const q=clean(text).toLowerCase();if(!q)return{count:0,lines:[]};const all=A.view(base,true).lines.filter(l=>!l.startsWith('⟦frame ')),hits=[];let count=0;all.forEach((l,i)=>{const n=l.replace(OURS,' ').toLowerCase().split(q).length-1;if(n){hits.push(i);count+=n}});
       const out=[],near=hits.length<=12?1:0;let last=-1;for(const h of hits.slice(0,60))for(let i=Math.max(last+1,h-near);i<=Math.min(all.length-1,h+near);i++){if(last>=0&&i>last+1&&near)out.push('…');const l=all[i],f=l.replace(OURS,m=>' '.repeat(m.length)).toLowerCase().indexOf(q),k=Math.max(0,(f<0?l.toLowerCase().indexOf(q):f)-200);out.push(l.length<=500?l:(k?'…':'')+l.slice(k,k+500)+(k+500<l.length?'…':''));last=i}
       if(hits.length>60)out.push(`(${hits.length-60} more lines with it)`);return{count,lines:out}};
+    // Google sends a page with nothing on it first, which finds out what browser this is and then loads the real one.
+    A.blank=()=>!!results()&&!document.querySelector('#search,#topstuff,#botstuff')&&performance.now()<5000;
     A.styled=()=>[...document.querySelectorAll('link[rel~=stylesheet]')].every(l=>l.sheet||l.disabled||!matchMedia(l.media||'all').matches);
     A.inside=a=>{const e=a.x!=null?at(a.x,a.y):active(),t=frameOf(e);if(!t)return null;const b=e.getBoundingClientRect();return`${t} ${Math.round(b.x+e.clientLeft)} ${Math.round(b.y+e.clientTop)}`};
     A.same=a=>{const e=els.get(a.id-A.base),h=at(a.x,a.y);return!!e&&!!h&&within(e,h)};
