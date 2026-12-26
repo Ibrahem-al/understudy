@@ -23,6 +23,8 @@ package struct Action {
         (toX, toY, right, seconds) = (number("to_x"), number("to_y"), d["button"] as? String == "right", number("seconds"))
         harmless = d["harmless"] as? Bool ?? false
     }
+    /// What a click tells a page that has asked for a text. With any other one a text means nothing.
+    var reply: String { kind == "click" && id == 90_001 ? text ?? "" : "" }
     package var described: String { ([kind] + [id.map { "[\($0)]" }, text.map { "\"\($0.prefix(60))\"" }, x.map { "\(Int($0)),\(Int(y ?? 0))" }].compactMap { $0 }).joined(separator: " ") }
 }
 

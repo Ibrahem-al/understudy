@@ -52,6 +52,8 @@ import Testing
         for s in ["find me the last video by ada the cook", "Go to my Gmail", "open youtube.com", "Open one more tab in Safari", "show me that in euros", "is it open that day", "I can't find it, open youtube", "I don't know the address. Open the library's page", "in pounds please", "click the second link and open it to check the weight", "what year did the metro open in Lisbon?", "just tell me the title instead", "just give me the name of the song", "find out why the file doesn't open", "why does this page not open", "Why won't the door open?", "it did not show the price, look again", "how come it never opens", "turn down the music in the background", "blur the person in the background", "What is the song in the background?", "remove the people in the background", "who is the man in the background", "is the video in the background still loading", "find a restaurant that's not open on Mondays", "is the library not open today", "are they not open on Sundays", "did the page not show it", "why don't you open it", "why didn't it open", "who's the guy in the background", "find a flight and tell me why does the first page not open", "it doesn't open", "Open the email I never opened", "Find restaurants not open on Mondays", "What did it not show?", "Check why this link never opens", "Play some jazz in the background", "can you put on some rain sounds in the background", "Um, turn down the music in the background", "Would you blur the person in the background?", "Remove the car in the background", "play some jazz and blues in the background", "turn down the music in the background and open youtube", "if it doesn't open tell me why", "Find restaurants not open today", "which pharmacies are not open right now", "Play this jazz playlist in the background", "Turn down the volume in the background", "Mute the tab in the background", "Why did it just not open?", "Why is this page stuck and not opening?", "I didn't mean to open Settings, close it", "Is there a person in the background?"] { #expect(Words.background(s) == nil, "\(s)") }
         for s in ["open it", "Okay, open it.", "bring it up", "now show me the page please", "Could you open it?"] { #expect(Words.isOpenIt(s), "\(s)") }
         for s in ["find me a song in the background", "find a video about cats in the background", "play the video in the background", "play it in the background", "do not open it now", "make a list of flights in the background", "I'd rather you did not open it", "not open it, please", "is it possible to do that without opening it", "Is the library open today? Don't open the page.", "Why is my internet slow, look it up without opening anything", "I didn't want you to open it", "Let's not open it", "Make a list of the best songs in the background", "delete the duplicate photos in the background", "what is the newest song in the background", "turn down the music in the background and find me a flight in the background", "is it raining tomorrow but don't open anything", "why is it so slow without opening it", "you didn't have to open it", "I did not ask you to open that", "find the name of the song in the background, don't open it", "I don't want anything opened", "look it up without anything being opened", "I don't want the page shown", "Find it but don't open until I say so", "is the library open today i don't want to see the page", "is the library open today i'll open it myself", "why is my internet slow i didn't ask you to open anything", "play some music and find me a flight in the background", "put on some jazz and look up recipes in the background", "Make sure it doesn't open", "I'd prefer if you didn't open it", "it's not necessary to open it", "Is the store open I don't need to see it", "play this in the background", "play that video in the background", "is it raining tomorrow and don't open anything", "why is it slow and look it up without opening a page"] { #expect(Words.background(s) == true, "\(s)") }
+        for s in ["open it", "no, open it", "actually open it for me", "not in the background", "no not in the background open it", "No, not in the background please."] { #expect(Words.onlyShows(s), "\(s)") }
+        for s in ["no", "scratch that, open Notes instead", "never mind, open it", "not in the background, and keep the mail", "open it in Notes", "don't open it", "stop"] { #expect(!Words.onlyShows(s), "\(s)") }
         for s in ["play it", "play the video", "open item 5", "open it in Notes and add a line", "open youtube.com", "show me cats"] { #expect(!Words.isOpenIt(s), "\(s)") }
     }
     @Test func outOfSightInOtherWords() {
@@ -102,6 +104,16 @@ import Testing
         #expect(d.job(a)?.background == false && d.hasOtherNews(a), "it hasn't read that yet")
         d.stopAll()
     }
+    /// What a task has begun on the side may still ask something when the task is over.
+    @Test func aQuestionGoesWithItsTask() async {
+        let d = Desk(file: nil) { _, ask in
+            Task { _ = try? await ask(.approve, "Go on?", "") }
+            try? await Task.sleep(for: .milliseconds(100))
+            return .init(state: .done, answer: "Done.")
+        }
+        let a = d.add("pause the music", from: "You", byUser: true).id
+        #expect(await d.wait(a, seconds: 5)?.state == .done && d.questions.isEmpty)
+    }
     /// A model may open the same page twice, side by side.
     @Test func theSamePageIsNotOpenedTwice() async throws {
         var opened = 0
@@ -117,6 +129,23 @@ import Testing
 }
 
 @MainActor @Suite struct ApprovalTests {
+    @Test func refusedEntryDoesNotCountButAPossibleWriteDoes() async throws {
+        let page = Fake([1: Control(role: "field", name: "Card number", card: true), 2: Control(role: "button", name: "Comment"), 3: Control(role: "field", name: "Your thoughts")])
+        let s = Session(askedByUser: true, opener: { _ in page }, ask: { _, _ in false })
+        _ = try await s.open("shop.example")
+        let comment = Action(["do": "click", "id": 2, "harmless": true])
+        let refused = Action(["do": "set", "id": 1, "text": "123"])
+        #expect(try await s.act([refused]).failed && page.pressed.isEmpty)
+        #expect(try await !s.act([comment]).failed)
+        page.wrong = "the connection broke after typing"
+        let partial = try await s.act([Action(["do": "type", "id": 3, "text": "Lovely"])])
+        #expect(partial.failed && partial.text.contains("connection broke"))
+        page.wrong = nil
+        #expect(try await s.act([refused]).failed)
+        #expect(try await s.act([comment]).text.contains("the user has to agree first"))
+        #expect(page.pressed == [2])
+    }
+
     private let shop = Fake([1: Control(role: "button", name: "Send"), 2: Control(role: "button", name: "Pay"), 3: Control(role: "button", name: "Remove"), 4: Control(role: "button", name: "Next"), 5: Control(role: "field", name: "Password", secret: true), 6: Control(role: "button", name: "Send copy"), 7: Control(role: "button", name: "Reply"), 8: Control(role: "field", name: "Comment"), 9: Control(role: "field", name: "Search messages")])
     private func click(_ i: Int, harmless: Bool = false) -> [Action] { [Action(["do": "click", "id": i, "harmless": harmless])] }
     private func session(_ yes: Bool, _ heard: @escaping (String, String) -> Void = { _, _ in }) -> Session {
@@ -1306,5 +1335,246 @@ import Testing
         var still = Watch.Judge()
         for i in 0..<20 { #expect(still.hear(.move(2), at: Double(i)) == .nothing, "a hand that only rests there") }
         #expect(still.hear(.press, at: 30) == .touched && still.hear(.escape, at: 31) == .touched && still.hear(.escape, at: 31.6) == .ended && still.hear(.escape, at: 40) == .touched)
+    }
+
+    /// The last task ended while they were typing. Only their own most recent result counts.
+    @Test(arguments: [Job.State.done, .failed, .stopped]) func typedJustAfterTheTaskEnded(state: Job.State) throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ended-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        func job(_ id: Int, _ state: Job.State, ago: Double, byUser: Bool = true) -> Job {
+            var j = Job(id: id, goal: "Find a train", from: byUser ? "You" : "Helper", byUser: byUser)
+            j.state = state; j.ended = Date(timeIntervalSinceNow: -ago)
+            return j
+        }
+        try JSONEncoder().encode([job(1, state, ago: 5), job(2, .done, ago: 30), job(3, .done, ago: 1, byUser: false)]).write(to: file)
+        let d = Desk(file: file) { _, _ in .init(state: .done, answer: "Done.") }
+        defer { d.stopAll() }
+        let next = d.typed("When that's finished, close this tab")
+        #expect(next.goal == "Close this tab" && next.firsts == [1] && next.later == nil)
+        if state == .done { #expect(next.state == .working) }
+        else { #expect(next.state == .stopped && next.started == nil && next.answer == "The task before it didn't work.") }
+    }
+
+    @Test func typedWithoutARecentTaskKeepsTheWholeWish() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("old-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var old = Job(id: 1, goal: "Find a train", from: "You", byUser: true)
+        old.state = .failed; old.ended = Date(timeIntervalSinceNow: -90)
+        try JSONEncoder().encode([old]).write(to: file)
+        let d = Desk(file: file) { _, _ in .init(state: .done, answer: "Done.") }
+        defer { d.stopAll() }
+        let kept = d.typed("Open Notes later")
+        #expect(kept.state == .paused && d.isKept(kept.id))
+        let words = "Look up how to peel eggs after they're done"
+        let now = d.typed(words)
+        #expect(now.goal == words && now.state == .working && now.firsts.isEmpty && now.later == nil)
+    }
+
+    @Test func typedWhenDoneStopsIfFirstStops() async {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") }
+        defer { d.stopAll() }
+        let a = d.add("Find and open the museum site", from: "You", byUser: true)
+        let b = d.typed("When that's finished, close this tab")
+        let c = d.typed("Open Notes later")
+        #expect(b.goal == "Close this tab" && b.after == a.id && b.later == nil)
+        #expect(c.goal == "Open Notes" && c.after == nil && c.later == true)
+        d.stop(a.id)
+        _ = await d.wait(a.id, seconds: 5)
+        #expect(d.job(b.id)?.started == nil && d.job(b.id)?.state == .stopped)
+        #expect(d.active.map(\.id) == [c.id], "plain later still runs")
+    }
+
+    @Test func typedWhenBothAreFinishedWaitsForAllOpenTasks() async {
+        for s in ["When both are finished, close all tabs", "When they're done, close all tabs", "Once all of them are finished, close all tabs", "When everything is finished, close all tabs", "After both are done close this tab"] {
+            let d = Words.deferred(s)
+            #expect(d?.after == true && d?.goal.lowercased().hasPrefix("close ") == true, "\(s) -> \(String(describing: d))")
+        }
+        var ends: [Int: Job.State] = [:]
+        let d = Desk(file: nil) { j, _ in
+            while ends[j.id] == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            return .init(state: ends[j.id] ?? .stopped, answer: "Done.")
+        }
+        defer { d.stopAll() }
+        let a = d.add("Find a train", from: "You", byUser: true)
+        let b = d.add("Find a hotel", from: "You", byUser: true)
+        let c = d.typed("When both are finished, close all tabs")
+        let extra = d.typed("Open Notes later")
+        #expect(c.goal == "Close all tabs" && c.after == a.id && c.also == [b.id] && c.later == nil && c.state == .waiting)
+        let third = d.add("Check the weather", from: "You", byUser: true)
+        #expect(third.state == .working && !c.firsts.contains(third.id))
+        ends[a.id] = .done
+        _ = await d.wait(a.id, seconds: 1)
+        #expect(d.job(c.id)?.state == .waiting && d.job(c.id)?.started == nil, "still waits for the second task")
+        d.stop(b.id)
+        _ = await d.wait(b.id, seconds: 1)
+        #expect(d.job(c.id)?.state == .stopped && d.job(c.id)?.started == nil, "cancelled when one prerequisite stops")
+        ends[third.id] = .done
+        _ = await d.wait(third.id, seconds: 1)
+        #expect(d.active.map(\.id) == [extra.id], "plain later still runs independently")
+        // Also when phrasing uses "when you're done with everything" with two open tasks.
+        d.stop(extra.id)
+        let e1 = d.add("First search", from: "You", byUser: true), e2 = d.add("Second search", from: "You", byUser: true)
+        let all = d.typed("When you're done with everything, close all tabs")
+        #expect(all.after == e1.id && all.also == [e2.id] && all.later == nil)
+        d.stop(e1.id); ends[e2.id] = .done
+        _ = await d.wait(e2.id, seconds: 1)
+        #expect(d.job(all.id)?.state == .stopped && d.job(all.id)?.started == nil)
+    }
+
+    @Test func typedDeferredQuickCommandsWaitForBoth() async {
+        for (line, goal) in [
+            ("When both are finished, pause the music", "Pause the music"),
+            ("When both are finished, save this as a PDF", "Save this as a PDF"),
+            ("When both are finished, switch to the next tab", "Switch to the next tab"),
+            ("Pause the music when you're done", "Pause the music"),
+        ] {
+            let d = Words.deferred(line)
+            #expect(d?.goal == goal && d?.after == true && Words.quick(goal) != nil, "\(line): \(String(describing: d))")
+        }
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") }
+        defer { d.stopAll() }
+        let a = d.add("Find a train", from: "You", byUser: true)
+        let b = d.add("Find a hotel", from: "You", byUser: true)
+        let c = d.typed("When both are finished, pause the music")
+        #expect(c.goal == "Pause the music" && c.after == a.id && c.also == [b.id] && c.later == nil && c.state == .waiting)
+    }
+
+    @Test func typedGoOnAfterRelaunchKeepsChainOrder() async throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("desk-goon-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        func make() -> Desk { Desk(file: f) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") } }
+        let d = make()
+        let a = d.add("Find and open the museum site", from: "You", byUser: true)
+        _ = d.typed("When that's finished, close this tab")
+        d.shutDown()
+        let e = make()
+        defer { e.stopAll() }
+        let first = e.typed("Go on")
+        #expect(first.goal == a.goal && e.cutOff.isEmpty)
+        #expect(e.active.map(\.goal) == [a.goal])
+        #expect(e.waiting.map(\.goal) == ["Close this tab"] && e.waiting.first?.after == first.id)
+        let second = try #require(e.waiting.first?.id)
+        e.stop(first.id)
+        _ = await e.wait(first.id, seconds: 5)
+        #expect(e.job(second)?.state == .stopped && e.job(second)?.started == nil)
+    }
+
+    @Test func twoDeferredTasksAndAFollowUpDontStall() async {
+        var order: [String] = []
+        let d = Desk(file: nil) { j, _ in
+            if j.goal == "Find the trains" { try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") }
+            order.append(j.goal)
+            return .init(state: .done, answer: "Done.")
+        }
+        defer { d.stopAll() }
+        let a = d.add("Find the trains", from: "You", byUser: true)
+        _ = d.add("Open Notes", from: "You", byUser: true, later: true)
+        let news = d.add("Open the news", from: "You", byUser: true, later: true)
+        let music = d.add("Play music", from: "You", byUser: true, after: news.id)
+        d.stop(a.id)
+        _ = await d.wait(music.id, seconds: 2)
+        #expect(order == ["Open Notes", "Open the news", "Play music"])
+    }
+
+    @Test func relaunchGoOnKeepsTaskOrder() async {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("desk-chain-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        func make() -> Desk { Desk(file: f) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") } }
+        let d = make()
+        let a = d.add("Find and open the museum site", from: "You", byUser: true)
+        _ = d.add("Bookmark it", from: "You", byUser: true, after: a.id)
+        d.shutDown()
+        let e = make()
+        defer { e.stopAll() }
+        e.furtherCutOff()
+        #expect(e.active.map(\.goal) == [a.goal])
+        #expect(e.waiting.map(\.goal) == ["Bookmark it"] && e.waiting.first?.after == e.active.first?.id)
+        let resumedFirst = e.active[0].id, resumedSecond = e.waiting[0].id
+        e.stop(resumedFirst)
+        _ = await e.wait(resumedFirst, seconds: 5)
+        #expect(e.job(resumedSecond)?.state == .stopped && e.job(resumedSecond)?.started == nil)
+    }
+
+    /// The first step fails for want of a connection, and again after "Go on". Each time the whole chain goes on, in its order, and never only its last step.
+    @Test(arguments: [false, true]) func goingOnTwiceKeepsTheChain(closed: Bool) async throws {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("desk-twice-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        var isDown = true, began: [String] = []
+        func make(_ waits: Bool = false) -> Desk { Desk(file: f) { j, _ in
+            if waits { try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") }
+            began.append(j.goal)
+            return isDown ? .init(state: .failed, answer: "No connection.", isCut: true) : .init(state: .done, answer: "Done.")
+        } }
+        func over(_ d: Desk) async throws { for _ in 0..<500 where !d.jobs.allSatisfy(\.state.over) { try await Task.sleep(for: .milliseconds(10)) } }
+        var d = make(closed)
+        defer { d.stopAll() }
+        let all = ["Find and open the museum site", "Close this tab", "Play some jazz"]
+        let a = d.add(all[0], from: "You", byUser: true), b = d.add(all[1], from: "You", byUser: true, after: a.id)
+        d.add(all[2], from: "You", byUser: true, after: b.id)
+        if closed { d.shutDown(); d = make() } else { try await over(d); #expect(began == [all[0]]) }
+        for _ in 0..<2 {
+            began = []
+            let first = d.typed("Go on")
+            #expect(first.goal == all[0] && d.waiting.map(\.goal) == Array(all[1...]) && d.waiting.first?.after == first.id)
+            try await over(d)
+            #expect(began == [all[0]], "the rest waits for that one")
+        }
+        (isDown, began) = (false, [])
+        // The button at the last one, too.
+        let last = try #require(d.jobs.last)
+        #expect(last.cut == true && last.answer == "The task before it didn't work.")
+        d.further(last.id)
+        try await over(d)
+        #expect(began == all && d.jobs.suffix(3).allSatisfy { $0.state == .done } && d.lastCut == nil)
+    }
+    /// What they have stopped, or what can't go on, takes what comes after it along for good.
+    @Test(arguments: [false, true]) func nothingGoesOnWithoutTheOneBefore(isStopped: Bool) async throws {
+        var isEnded = false
+        let d = Desk(file: nil) { _, _ in while !isEnded, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }; return .init(state: .failed, answer: "There is no such site.") }
+        defer { d.stopAll() }
+        let a = d.add("Find and open the museum site", from: "You", byUser: true), b = d.add("Close this tab", from: "You", byUser: true, after: a.id)
+        if isStopped { d.stop(a.id) } else { isEnded = true }
+        for _ in 0..<500 where d.job(b.id)?.state.over != true { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(d.job(b.id)?.state == .stopped && d.job(b.id)?.cut == nil && d.lastCut == nil && d.further(b.id) == nil)
+    }
+
+    @Test func reorderedListSurvivesRestart() {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("desk-order-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: f) }
+        func make() -> Desk { Desk(file: f) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") } }
+        let d = make()
+        _ = d.add("Open Notes", from: "You", byUser: true, later: true)
+        let b = d.add("Open Maps", from: "You", byUser: true, later: true)
+        d.move(b.id, to: 1)
+        d.shutDown()
+        let e = make()
+        defer { e.stopAll() }
+        #expect(e.waiting.map(\.goal) == ["Open Maps", "Open Notes"])
+    }
+
+    @Test func pausingAnAgentsTaskPausesItsScreenTurn() async throws {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") }
+        var moved: [Bool] = []
+        d.turnMoved = { moved.append($0) }
+        let c = Commands(desk: d, allowed: { true }) { _ in { _ in throw CancellationError() } }
+        defer { d.stopAll(); c.stopAll() }
+        let r = try await c.run("screen", ["reason": "Demo", "session": "a", "wait": 0], "Demo")
+        let id = try #require(r["id"] as? Int)
+        d.answer(id, true)
+        let job = try #require(d.turn?.job)
+        d.pause(job)
+        #expect(moved == [true])
+        let s = try await c.run("screen_status", ["id": id, "session": "a", "wait": 0], "Demo")
+        #expect(s["state"] as? String == "paused")
+        d.resume(job)
+        #expect(moved == [true, false])
+        let s2 = try await c.run("screen_status", ["id": id, "session": "a", "wait": 0], "Demo")
+        #expect(s2["state"] as? String == "granted")
+        // Resuming the job preserves a separate user-touch pause.
+        d.pause(job)
+        d.pauseTurn()
+        d.resume(job)
+        let s3 = try await c.run("screen_status", ["id": id, "session": "a", "wait": 0], "Demo")
+        #expect(s3["state"] as? String == "paused")
     }
 }

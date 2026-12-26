@@ -636,6 +636,21 @@ import WebKit
         #expect(s["p"] as? String == "" && s["n"] as? String == "x")
         await w.close()
     }
+    /// A page can show dots without calling the field one for a password.
+    @Test func aFieldThatShowsDotsIsForAPassword() async throws {
+        let w = try await page("<form onsubmit='window.sent=1;return false'><input id=p aria-label=PIN style='-webkit-text-security:disc' value=1><input aria-label=Name></form><input id=t aria-label=Town><div style='-webkit-text-security:disc'><input type=checkbox id=b aria-label=Remember></div>")
+        let s = Session(askedByUser: true, opener: { _ in w }, ask: { _, _ in false })
+        s.add(w)
+        for (kind, name, text) in [("set", "PIN", "9999"), ("type", "PIN", "9"), ("key", "PIN", "return"), ("key", "Name", "return")] {
+            let r = try await s.act([Action(["do": kind, "id": try await id(w, name), "text": text])])
+            #expect(r.failed && (r.text.contains("off limits") || r.text.contains("signing in is up to the user")), "\(kind) \(name): \(r.text)")
+        }
+        for (name, text) in [("Name", "Ada"), ("Town", "Lisbon"), ("Remember", "on")] { #expect(try await !s.act([Action(["do": "set", "id": try await id(w, name), "text": text])]).failed, "\(name)") }
+        let now = await w.state("{p:p.value,t:t.value,b:b.checked,sent:!!window.sent}")
+        #expect(now["p"] as? String == "1" && now["t"] as? String == "Lisbon" && now["b"] as? Bool == true && now["sent"] as? Bool == false, "\(now)")
+        #expect(try await text(w).contains("(password)"))
+        await s.close()
+    }
     @Test func linksThatMustNotOpen() async throws {
         let w = try await open("links.html")
         _ = try await click(w, "Your bank")

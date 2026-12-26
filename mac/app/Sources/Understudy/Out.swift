@@ -18,7 +18,7 @@ struct Out {
     }
     mutating func drop(_ id: Int) { results.removeAll { $0 == id }; if results.isEmpty { overflow = false } }
     /// ✕, or the box has closed.
-    mutating func close() { results = []; overflow = false }
+    mutating func close(keepProblem: Bool = false) { results = []; overflow = false; if !keepProblem { problemAt = .distantPast } }
     /// A click somewhere else. One that was on its way when something came out isn't about that. False when it did nothing.
     mutating func click(at now: Date = Date()) -> Bool {
         guard now.timeIntervalSince(came) >= 0.7 else { return false }
@@ -28,13 +28,27 @@ struct Out {
     }
     mutating func unfold() { folded = nil }
 
+    static let noticeSeconds = 8.0
+    private var problem = "", problemAt = Date.distantPast
+    /// Calls send the same problem with every change of state. Only a new one starts the clock.
+    mutating func voiceProblem(_ message: String, ended: Bool = false, at now: Date = Date()) -> Bool {
+        guard problem != message || ended && now.timeIntervalSince(problemAt) >= Self.noticeSeconds else { return false }
+        problem = message
+        guard !message.isEmpty else { return false }
+        problemAt = now; came = now
+        return true
+    }
+
     /// `waiting` names what waits for the user, each thing by a name of its own.
-    mutating func arrange(_ cards: [Card], _ waiting: Set<String>, at now: Date = Date()) -> [Card] {
+    mutating func arrange(_ cards: [Card], _ waiting: Set<String>, boxOpen: Bool = false, at now: Date = Date()) -> [Card] {
         if !waiting.isSubset(of: there) { came = now }
         there = waiting
         var cards = cards
         if overflow, let i = cards.lastIndex(where: { $0.kind == .good || $0.kind == .bad }) {
             cards[i].buttons.append(.init(title: "All tasks", tag: .history))
+        }
+        if !boxOpen, !problem.isEmpty, now.timeIntervalSince(problemAt) < Self.noticeSeconds {
+            cards.append(Card(kind: .bad, title: "", text: problem, buttons: [.init(title: "", tag: .dismiss(-1))]))
         }
         guard let f = folded else { return cards }
         guard waiting.isSubset(of: f) else { folded = nil; return cards }

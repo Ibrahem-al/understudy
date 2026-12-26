@@ -91,6 +91,7 @@ final class PracticeServer: @unchecked Sendable {
             <form method=post action="\(other)/post"><button>Post away</button></form><form method=post action="/leave"><button>Post and redirect</button></form>
             <iframe src="\(other)/inner" width=300 height=80></iframe>
             """)
+        case "/note": return page("Note", "<input aria-label=Note> <a href='https://www.other.example/moves?n=77'>More</a>")
         case "/inner": return page("Inner", "<a href='\(other)/' target=_top>Break out</a>")
         default: return page(host.contains("other.example") ? "Another site" : "Front page", "")
         }
@@ -146,7 +147,7 @@ final class PracticeServer: @unchecked Sendable {
         return Session(askedByUser: byUser, opener: { [self] t in
             guard case .account(let u) = t else { throw Failure("only logins here") }
             return WebSurface(URL(string: u.absoluteString.replacingOccurrences(of: "https:", with: "http:"))!, askedByUser: byUser, login: try await accounts.pass(for: Logins.site(u.host()!), grant))
-        }, ask: { _, _ in false }, login: accounts.login(byUser: byUser, spoken: spoken, grant: grant, asking))
+        }, ask: { _, _ in false }, login: accounts.login(byUser: byUser, spoken: spoken, grant: grant, asking), asks: { grant.asks })
     }
 }
 

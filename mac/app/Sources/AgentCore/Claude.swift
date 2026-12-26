@@ -41,7 +41,12 @@ package actor Purse {
     package var thisMonth: Double { book[String(Self.today().prefix(7))] ?? 0 }
     package var today: Double { book[Self.today()] ?? 0 }
     /// The user has set other limits. They count from the next request on.
-    package func limit(month: Double, day: Double) { (self.month, self.day) = (month, day) }
+    package func limit(month: Double, day: Double) { (self.month, self.day) = (month, day); tell() }
+    /// Which limit is used up: "month", "day" or none.
+    package var reached: String? { thisMonth >= month ? "month" : today >= day ? "day" : nil }
+    private var tells: @Sendable (String?) -> Void = { _ in }
+    /// The voice asks Claude itself, so it has to know: after every request, and whenever it may be another day.
+    package func tell(_ f: (@Sendable (String?) -> Void)? = nil) { if let f { tells = f }; tells(reached) }
     package static func dollars(_ d: Double) -> String { String(format: d == d.rounded() ? "$%.0f" : "$%.2f", d) }
 
     package func check() throws {
@@ -57,6 +62,7 @@ package actor Purse {
         for k in [t, String(t.prefix(7))] { book[k, default: 0] += d }
         book = book.filter { $0.key.count == 7 || $0.key == t }
         try? JSONEncoder().encode(book).write(to: file, options: .atomic)
+        tell()
     }
 }
 

@@ -86,6 +86,7 @@ final class Engine {
         began = Date()
         commands.pause(false)
         desk.resumeTurn()
+        if let j = desk.turn?.job, desk.isPaused(j) { desk.resume(j) }
     }
     /// Listens only while somebody has the screen. Called when anything at the desk changes.
     func watchScreen() {
@@ -97,11 +98,13 @@ final class Engine {
     /// Opens the way in for spoken tasks. Only for the copy that also serves the agents.
     func listen() {
         guard settings.voice, voice == nil else { return }
-        voice = VoiceLine(desk: desk) { [weak self] in self?.getReady() }
+        voice = VoiceLine(desk: desk) { [weak self, purse] in self?.getReady(); Task { await purse.tell() } }
+        Task { [purse] in await purse.tell { [weak self] l in DispatchQueue.main.async { MainActor.assumeIsolated { self?.voice?.limit = l } } } }
         voice?.wake = { Home.test != nil } // a test starts its own
         voice?.start = { [weak self] in try self?.startVoice() }
-        voice?.show = { [weak self] in self?.visit($0) }
+        voice?.show = { [weak self] in await self?.visit($0) == true }
         voice?.spent = { [purse] n in Task { await purse.add(n) } }
+        voice?.takesTasks = { Self.talksWithClaude }
         voice?.maybe = { [weak self] in self?.expect($0) }
         voice?.taskCame = { [weak self] in self?.ahead.taskBegan() }
         voice?.can = settings.front ? ["front", "tabs", "media", "maybe", "start"] + Knobs.real.names + (settings.screen ? ["apps"] : []) : []
@@ -123,6 +126,8 @@ final class Engine {
     var canTalk: Bool { settings.voice && voice != nil && Self.voiceApp != nil }
     /// What the voice reads at the start of each call. It has settings of its own, from the time when it was an app of its own.
     static let voiceSettings = UserDefaults(suiteName: Home.test == nil ? Ids.voice : Home.file("voice").path)
+    /// "Use Claude when you talk". Off, only this Mac answers, and nothing they say becomes a task.
+    static var talksWithClaude: Bool { voiceSettings?.object(forKey: "askHaiku") as? Bool ?? true }
 
     /// Agents: asks for each site's login once, and remembers a yes until the user takes it back. The user's own tasks go by what the user said (`isMeant`).
     private func login(_ byUser: Bool, grant: Accounts.Grant? = nil, isMeant: (@MainActor (String, String) -> Bool)? = nil, _ asking: @escaping Desk.Asking) -> Session.Login {
@@ -272,9 +277,15 @@ final class Engine {
     /// What the user has typed begins at once, unless they have put it off themselves.
     func typed(_ text: String) {
         sentAt = Date()
-        if Words.isGoOn(text), let j = desk.lastCut.flatMap({ desk.further($0) }) { voice?.typed(j.id); return }
-        let later = Words.later(text)
-        let j = desk.add(later ?? text, from: "You", byUser: true, later: later != nil) // also without a voice
+        let last = desk.jobs.last?.id ?? 0
+        desk.typed(text) // also without a voice
+        voice?.typed(since: last)
+    }
+    /// Sends a typed edit to its task, going on with that same task if it just ended, or starting a new one.
+    func typed(_ text: String, for task: Int) {
+        sentAt = Date()
+        if desk.tell(task, text) { voice?.typed(task); return }
+        let j = desk.answer(task, text) ?? desk.add(text, from: "You", byUser: true)
         voice?.typed(j.id)
     }
     /// What else they have asked for lately, so that a name which was heard wrong is still understood.
@@ -289,7 +300,7 @@ final class Engine {
         ahead.begin(goal, earlier: earlier(than: Date(), desk.jobs), place: { [weak self] in
             guard let self, let s = try? safari() else { return nil }
             defer { if Home.test == nil { rest() } } // perhaps no task comes
-            return Front.place(app: app, tab: s.isInFront ? await s.glance() : nil, knowsPrivate: knowsPrivate)
+            return Front.place(app: app, tab: s.isInFront ? await s.glance()?.tab : nil, knowsPrivate: knowsPrivate)
         }) { [weak self] opening in
             guard let c = try await self?.connect() else { throw CancellationError() }
             return try await c.send(Agent.usual, system: frame.system, tools: frame.tools, messages: [["role": "user", "content": opening]], isPatient: false)
@@ -307,7 +318,7 @@ final class Engine {
     /// What needs no model: "pause", "close all tabs". nil when that did nothing and more is needed: "play this video" on a page where nothing has played yet.
     private func quick(_ q: Words.Quick, _ j: Job) async -> Desk.Finish? {
         let f = front(j)
-        defer { rest(); scene.left(j.id) }
+        defer { desk.giveHands(j.id); rest(); scene.left(j.id) }
         do {
             let r = try await f.quick(q, goal: j.goal) {
                 self.desk.inFront(j.id)
@@ -398,7 +409,7 @@ final class Engine {
                 default: break
                 }
                 return try await surface(t, j.byUser, grant)
-            }, ask: { try await ask(.approve, $0, $1) }, login: isFront ? Front.login(grant: mine, isMeant: isMeant, ask) : login(j.byUser, grant: grant, isMeant: isMeant, ask), asks: { mine.asks }, known: known)
+            }, ask: { try await ask(.approve, $0, $1) }, login: isFront ? Front.login(grant: mine, isMeant: isMeant, ask) : login(j.byUser, grant: grant, isMeant: isMeant, ask), asks: { mine.asks + grant.asks }, known: known)
             made = s
             s.goesOn(from: before)
             // It had to leave its app or its tab to a newer task and has it back. It looks before it does anything.
@@ -448,16 +459,23 @@ final class Engine {
     }
     /// Whether something of this task waits to be seen: behind the button on its card, or a page that they haven't seen yet. Later "open it" is about something else.
     func hasWaiting(_ j: Job) -> Bool { behind[j.id] != nil || j.page != nil && j.opened != true && (j.ended ?? j.created).timeIntervalSinceNow > -600 }
-    /// The page of a task that is over, when the user presses the button or says "open it".
-    func visit(_ id: Int) {
-        guard let j = desk.job(id) else { return }
-        let way = behind.removeValue(forKey: id), page = Named.page(of: j)
-        Task {
+    /// The page of a task that is over, when the user presses the button or says "open it". False: it didn't come up, and they can try it again.
+    func visit(_ id: Int) async -> Bool {
+        if let same = visits[id] { return await same.value }
+        guard let j = desk.job(id) else { return false }
+        let way = behind[id], page = Named.page(of: j), t = Task {
             // It is still open where the task has left it. If not, it is opened anew.
-            if let way { let isThere = await way.bring(); rest(); if isThere { scene.visits(id, way); return desk.wasOpened(id) } }
-            if let page, await anew(page, id) { desk.wasOpened(id) }
+            if let way { let isThere = await way.bring(); rest(); if isThere { scene.visits(id, way); return true } }
+            return if let page { await anew(page, id) } else { false }
         }
+        visits[id] = t
+        let isThere = await t.value
+        visits[id] = nil
+        if isThere { behind[id] = nil; opened(id); desk.wasOpened(id) }
+        return isThere
     }
+    var opened: (Int) -> Void = { _ in }
+    private var visits: [Int: Task<Bool, Never>] = [:]
     /// In their Safari, like all that is done in front of them, and it is looked at whether it came. Where that can't be, their browser has to do.
     private func anew(_ page: URL, _ id: Int) async -> Bool {
         guard settings.front else { return await inBrowser(page) }
@@ -536,7 +554,7 @@ final class Engine {
         }
         if let blocked { out.append(blocked) }
         if let t = desk.turn {
-            if !desk.isTurnAside { out.append(t.isPaused
+            if !desk.isTurnAside { out.append(desk.isTurnPaused(t)
                 ? Card(kind: .screen, title: "Paused, the Mac is yours", text: "\(t.who) waits", buttons: [.init(title: "Go on", tag: .goOn), .init(title: "Stop", tag: .takeBack)])
                 : Card(kind: .screen, title: "\(t.who) is using your screen", text: t.reason, buttons: [.init(title: "Stop", tag: .takeBack)])) }
         } else if let u = desk.openUntil, u > Date() {
@@ -587,12 +605,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey = Hotkey(1) { [weak self] isReal in self?.summon(isReal) }
         takeBack = Hotkey(2) { [engine] _ in engine.takeBack() }
         shortcutWorks = hotkey.set(engine.settings.shortcut)
-        box.entered = { [engine, weak self] text, task in if task == nil, Words.isOpenIt(text), let j = engine.desk.jobs.filter({ $0.byUser && $0.state.over && $0.state != .stopped }).max(by: { $0.ended ?? $0.created < $1.ended ?? $1.created }), engine.hasWaiting(j) { engine.visit(j.id); self?.read(j.id) } else if task.map({ engine.desk.tell($0, text) }) != true { engine.typed(text) } }
+        box.entered = { [engine, weak self] text, task in
+            if let task { engine.typed(text, for: task); return }
+            if Words.isOpenIt(text), let j = engine.desk.jobs.filter({ $0.byUser && $0.state.over && $0.state != .stopped }).max(by: { $0.ended ?? $0.created < $1.ended ?? $1.created }), engine.hasWaiting(j) { self?.visit(j.id) } else { engine.typed(text) }
+        }
         box.lines = { [engine] in engine.desk.lines }
+        box.canContinue = { [engine] in engine.desk.canAnswer($0) }
         box.move = { [engine] id, by in if let i = engine.desk.waiting.firstIndex(where: { $0.id == id }) { engine.desk.move(id, to: i + 1 + by) } }
         box.pause = { [engine] id, isPaused in isPaused ? engine.desk.pause(id) : engine.desk.resume(id) }
         box.stop = { [engine] in engine.desk.stop($0) }
         box.stopAll = { [engine] in engine.stopWork() }
+        engine.opened = { [weak self] in self?.out.drop($0) }
         box.typing = { [engine] in engine.voice?.typing() }
         box.opened = { [weak self, engine] in self?.out.unfold(); engine.getReady() }
         box.earlier = { [engine] in engine.desk.jobs.filter(\.byUser).reversed().map(\.goal) }
@@ -602,7 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         box.canTalk = { [engine] in engine.canTalk }
         box.asks = { Home.test == nil && Access.microphone == .ask }
         box.talk = { [engine] in engine.voice?.startCall() }
-        box.left = { [weak self] in self?.out.close(); self?.update() }
+        box.left = { [weak self] in self?.out.close(keepProblem: true); self?.update() }
         box.moved = { [weak self] in self?.hang() }
         outside.isInside = { [box, pill] in box.owns($0) || pill.owns($0) }
         outside.clicked = { [weak self] in
@@ -652,6 +675,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var wasCalling = false
     private func callChanged() {
         let v = engine.voice, isOn = v?.call != nil
+        if out.voiceProblem(v?.call?.problem ?? v?.problem ?? "", ended: wasCalling && !isOn) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Out.noticeSeconds) { [weak self] in self?.hang() }
+        }
         box.show(v?.call, v?.problem ?? "")
         // Ended by a word or by Talk Back: the box goes too, unless something is typed in it or it has to say why.
         if wasCalling, !isOn, v?.problem.isEmpty != false, box.isOpen, box.isEmpty { box.close() }
@@ -676,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// What comes by itself hangs under the open box, or at the notch when there is none.
     private func hang() {
-        let cards = out.arrange(engine.cards(unread: out.results, isBoxOpen: box.isOpen), engine.waiting)
+        let cards = out.arrange(engine.cards(unread: out.results, isBoxOpen: box.isOpen), engine.waiting, boxOpen: box.isOpen)
         // Whose press it was can't be told in the island. So while an agent has the screen, the pill asks.
         if engine.desk.turn != nil { island?.toPill() }
         pill.show(engine.desk.turn == nil || !cards.contains { $0.kind == .ask } ? island?.takes(cards) ?? cards : cards, under: box.frame)
@@ -761,6 +787,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     private func read(_ id: Int) { out.drop(id); update() }
+    /// The result stays where it is until its page is there.
+    private func visit(_ id: Int) { Task { _ = await engine.visit(id) } }
 
     private func pressed(_ t: Card.Tag) {
         switch t {
@@ -784,7 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .tasks: if !box.isOpen { box.open() } // to read and type; the microphone stays as it is
         case .history: window.open(.home)
         case .copy(let i): copy(engine.desk.job(i)?.answer ?? "")
-        case .page(let i): engine.visit(i); read(i)
+        case .page(let i): visit(i)
         case .further(let i): engine.desk.further(i); read(i)
         case .furtherCutOff: engine.desk.furtherCutOff(); read(Out.cutOff)
         case .show(let i): engine.bringUp(i)

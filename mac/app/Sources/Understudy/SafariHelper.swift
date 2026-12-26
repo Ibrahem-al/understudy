@@ -124,9 +124,14 @@ final class SafariHelper: SafariBridge {
     func show(_ tab: SafariTab, from: String) async throws { try await still(ask(["do": "show", "window": tab.window, "index": tab.index, "from": from])) }
     private func still(_ d: [String: Any]) throws { guard d["ok"] as? Bool == true else { throw Failure("the tab changed just now") } }
     func run(_ script: String, in tab: SafariTab) async throws -> String? { try await ask(["do": "run", "window": tab.window, "index": tab.index, "script": script])["result"] as? String }
-    func close(_ tabs: [OpenTab]) async throws {
+    func close(_ tabs: [OpenTab]) async throws { _ = try await closing(tabs) }
+    func closing(_ tabs: [OpenTab]) async throws -> [OpenTab] {
         // From the end, so that the others keep their places.
-        for t in tabs.sorted(by: { $0.tab.index > $1.tab.index }) { _ = try await ask(["do": "close", "window": t.tab.window, "index": t.tab.index, "from": t.address]) }
+        var accepted: [OpenTab] = []
+        for t in tabs.sorted(by: { $0.tab.index > $1.tab.index }) {
+            if try await ask(["do": "close", "window": t.tab.window, "index": t.tab.index, "from": t.address])["ok"] as? Bool == true { accepted.append(t) }
+        }
+        return accepted
     }
     var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Safari" }
     /// Safari's own number for a window is the one macOS has for it. Its places and numbers can be read without a permission.

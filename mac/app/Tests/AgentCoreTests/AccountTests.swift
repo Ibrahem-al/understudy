@@ -295,6 +295,59 @@ import WebKit
         #expect(try await agent.open("web.snapchat.com/account", account: true).text.contains("only the user can ask"))
         await s.close()
     }
+    /// A page could ask for it, and out of sight nobody would see where it goes. A task that has read nothing of theirs is asked nothing.
+    @Test func whatIsTheirsGoesNowhereOutOfSight() async throws {
+        let p = try await Practice()
+        for h in ["www.shop.example", "www.other.example"] { try await p.signIn(h); p.logins.allow(Logins.site(h)) }
+        var asked: [String] = [], logins: [String] = [], says = false
+        // Every page is opened with a login here, because only those stores lead to the practice server.
+        func session(_ wish: String = "what is new in my orders", _ known: Session.Known? = nil) -> Session {
+            let grant = Accounts.Grant(), s = Session(askedByUser: true, opener: { t in
+                let u: URL
+                switch t { case .page(let a), .account(let a): u = a; default: throw Failure("only pages here") }
+                return WebSurface(URL(string: u.absoluteString.replacingOccurrences(of: "https:", with: "http:"))!, askedByUser: true, login: try await p.accounts.pass(for: Logins.site(u.host()!), grant))
+            }, ask: { q, how in asked.append(q + " " + how); return says }, login: p.accounts.login(byUser: true, grant: grant) { _, why, _ in logins.append(why); return true }, asks: { grant.asks }, known: known)
+            s.wish = wish
+            return s
+        }
+        let s = session(), note = try await s.open("https://www.other.example/note")
+        #expect(!note.failed && asked.isEmpty, "\(note.text)")
+        #expect(try await s.open("https://www.shop.example/account", keep: true, account: true).text.contains("Account of Ada") && asked.isEmpty)
+        // By its address, and by what is typed there.
+        let r = try await s.open("https://www.other.example/links?n=Ada", keep: true)
+        #expect(r.failed && asked == ["May I go on to other.example, after reading shop.example? opens https://www.other.example/links?n=Ada"], "\(r.text) \(asked)")
+        let at = try #require(note.text.range(of: #"\[\d+ field "Note"#, options: .regularExpression)), field = Int(note.text[at].dropFirst().prefix { $0.isNumber })!
+        func write(_ t: String) async throws -> Session.Result { try await s.act([Action(["do": "set", "id": field, "text": t])], window: 1) }
+        #expect(try await write("Ada 482913").failed && asked.count == 2 && asked[1].hasPrefix("May I go on to other.example, after reading shop.example? enters"), "\(asked)")
+        #expect(try await !write("new orders").failed && asked.count == 2, "their own words")
+        #expect(try await s.open("https://www.other.example/", keep: true).text.contains("Look for other.example with a search") && asked.count == 2)
+        #expect(!p.server.seen.contains { $0.contains("n=Ada") || $0.contains("other.example/ ") })
+        says = true
+        #expect(try await !write("Ada 482913").failed && asked.count == 3)
+        #expect(try await !s.open("https://www.other.example/links?n=Ada", keep: true).failed && asked.count == 3, "once in a task")
+        await s.close()
+        // What was read in front of them, before it went on out of sight.
+        says = false
+        let on = session("go on", .init(read: ["shop.example"], seen: ["shop.example"]))
+        #expect(try await on.open("https://www.other.example/links?n=Ada").failed && asked.count == 4)
+        await on.close()
+        // Where a page leads, and what they have named, needs no question.
+        let t = session()
+        #expect(try await !t.open("https://www.shop.example/note", account: true).failed)
+        #expect(try await !t.open("https://www.other.example/moves?n=77", keep: true).failed && asked.count == 4)
+        await t.close()
+        let named = session("compare my orders with those on other.example")
+        for u in ["https://www.shop.example/account", "https://www.other.example/account"] { #expect(try await !named.open(u, keep: true, account: true).failed && asked.count == 4) }
+        await named.close()
+        // The question for a login is for both.
+        try p.logins.forget("other.example")
+        try await p.signIn("www.other.example")
+        let both = session()
+        logins = []
+        for u in ["https://www.shop.example/account", "https://www.other.example/account"] { let r = try await both.open(u, keep: true, account: true, why: "Compares them"); #expect(!r.failed && asked.count == 4, "\(r.text)") }
+        #expect(logins == ["Compares them · after reading shop.example"])
+        await both.close()
+    }
     /// Messages that lie on a page of an ordinary site.
     @Test func spokenMessagesOnAnyPageAreAskedAbout() async throws {
         let p = try await Practice()
@@ -456,6 +509,7 @@ import WebKit
         for answer in [true, false] {
             var isSpoken = false, asked: [String] = []
             let s = p.session(byUser: true, spoken: { isSpoken }) { k, _, site in asked.append("\(k) \(site)"); return answer }
+            s.wish = "Look at shop.example and snapchat.com"
             for u in ["www.shop.example/account", "web.snapchat.com/account"] { #expect(try await !s.open(u, keep: true, account: true).failed) }
             s.wishChanged()
             #expect(try await s.recheck() == nil && asked.isEmpty, "typed")

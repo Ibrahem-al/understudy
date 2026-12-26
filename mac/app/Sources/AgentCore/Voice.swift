@@ -95,7 +95,7 @@ package final class VoiceLine {
         /// What this Talk Back understands, and whether it has a call on that was begun in its own window. Only on the main thread.
         var version = 1, isTalking = false
         /// It knows a call without the microphone, and that they have begun to type. `isKnown`: it has said hello.
-        var rests = false, types = false, quiets = false, isKnown = false
+        var rests = false, types = false, micOff = false, quiets = false, isKnown = false
         /// The program at the other end, when it was started from here.
         let helper: Helper?
         private var isClosed = false // only on the queue. After that the number may already belong to another file
@@ -134,18 +134,26 @@ package final class VoiceLine {
     private let checks: @Sendable (Helper) -> String?
     /// Not from 1, or Talk Back could take a call for one from before Understudy was started again.
     private var calls = Int(Date().timeIntervalSince1970), patience: Double
-    /// Opens the page of a task that is over, for the user.
-    package var show: (Int) -> Void = { _ in }
+    /// Opens the page of a task that is over, for the user. False: it didn't come up.
+    package var show: (Int) async -> Bool = { _ in false }
+    /// So long the voice hears nothing while a page comes up. It gives up on an answer after five seconds.
+    var untilOpen = 3.0
     /// What the voice's own requests have cost, in dollars, for the limits that the user has set.
     package var spent: (Double) -> Void = { _ in }
+    /// The limit that is used up, "day" or "month". Then the voice asks Claude nothing more either.
+    package var limit: String? { didSet { if limit != oldValue, let link, link.isKnown { link.send(told(limit)) } } }
+    private func told(_ limit: String?) -> [String: Any] { ["event": "limit", "reached": limit ?? NSNull()] }
     /// The user has probably said this, and it isn't certain yet that they have finished. Empty when it was nothing.
     package var maybe: (String) -> Void = { _ in }
+    /// Whether anything they say may become a task. The voice looks at the same switch, and could be a moment behind.
+    package var takesTasks: () -> Bool = { true }
     /// They have finished a sentence, and it was a task, whenever that one will begin.
     package var taskCame: () -> Void = {}
     /// The page that a task begins with, for those that came with one.
     package private(set) var starts: [Int: Start] = [:]
     /// What works here, for `hello`: "front", "tabs", "media".
     package var can: [String] = []
+    var isSilent: () async -> Bool = { await Media.isSilent() }
     /// Opens the page where the user can switch on what a task waits for. Not a yes to anything.
     package var openSwitch: (Int) -> Bool = { _ in false }
     /// A television that is on all evening must not fill the queue.
@@ -246,8 +254,12 @@ package final class VoiceLine {
         hush(c.number)
         over("")
     }
-    /// The key while it is speaking: it falls silent and listens, in the same call. False when it isn't speaking, or doesn't fall silent, and then the key ends the call as always.
+    /// The key cuts speech short. While thinking it switches off the microphone but keeps the wish, as typing does.
     package func silence() -> Bool {
+        if let c = call, c.state == .thinking, typedIn != c.number, link?.types == true, link?.rests == true {
+            if link?.micOff == true { quieten(c.number, "micOff") } else { typing() }
+            return true
+        }
         guard let c = call, c.state == .speaking, silenced != c.number, let link, link.quiets else { return false }
         silenced = c.number
         link.send(["event": "quiet", "call": c.number])
@@ -297,12 +309,18 @@ package final class VoiceLine {
     }
     /// Something the user typed during a call, so that Talk Back knows of it and says how it ends.
     package func typed(_ id: Int) {
-        guard let link, link.version >= 3, call != nil || link.isTalking, let j = desk.job(id), j.byUser, !tasks.contains(id) else { return }
-        tasks.append(id)
-        told[id] = (j.started != nil, "", Date())
+        guard let link, link.version >= 3, call != nil || link.isTalking, let j = desk.job(id), j.byUser else { return }
+        let isNew = !tasks.contains(id)
+        if isNew {
+            tasks.append(id)
+            told[id] = (j.started != nil, "", Date())
+        }
         link.send(["event": "typed", "task": describe(j)])
-        update()
+        if isNew { update() }
     }
+
+    /// All that came with what they have typed last: "go on" can begin a whole chain.
+    package func typed(since last: Int) { for j in desk.jobs where j.byUser && j.id > last { typed(j.id) } }
 
     package func open() throws {
         guard listener < 0 else { return }
@@ -377,11 +395,26 @@ package final class VoiceLine {
             if let c = call, c.state == .listening, (d["call"] as? NSNumber)?.intValue == c.number, let v = (d["level"] as? NSNumber)?.doubleValue, v.isFinite { levelChanged(min(max(v, 0), 1)) }
             return
         }
+        if d["do"] as? String == "playing", can.contains("media") {
+            Task {
+                let silent = await isSilent()
+                guard l === link else { return }
+                l.send(["id": d["id"] ?? NSNull(), "playing": !silent && mine.allSatisfy { $0.state.over }])
+            }
+            return
+        }
         var r: [String: Any]
         do { r = try answer(d, l) } catch { r = ["error": "\(error)"] }
         r["id"] = d["id"] ?? NSNull()
-        l.send(r)
+        if let t = r.removeValue(forKey: "opens") as? Int { Task { await open(t, r, l) } } else { l.send(r) }
         update()
+    }
+    /// Says whether the page is really there. When that takes long, that it is on its way, and later only if it didn't come.
+    private func open(_ task: Int, _ r: [String: Any], _ l: Link) async {
+        let late = Task { try await Task.sleep(for: .seconds(untilOpen)); try Task.checkCancellation(); l.send(r.merging(["ok": true, "pending": true]) { a, _ in a }); return true }
+        let isThere = await show(task)
+        late.cancel()
+        if (try? await late.value) != true { l.send(r.merging(isThere ? ["ok": true] : ["error": "the page didn’t come up"]) { a, _ in a }) } else if !isThere { l.send(["event": "unopened", "task": task]) }
     }
 
     /// The user's own tasks, also typed ones. Those of agents are none of Talk Back's business.
@@ -410,15 +443,26 @@ package final class VoiceLine {
             guard let s = (d[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, s.count <= 2000 else { throw Failure("\(k) is missing or longer than 2000 characters") }
             return s
         }
+        /// Subscribes a task to this call once so its end is told aloud.
+        func follow(_ id: Int) {
+            guard !tasks.contains(id), let j = desk.job(id) else { return }
+            tasks.append(id)
+            told[id] = (j.started != nil, j.doing, Date())
+        }
+        /// A chain that goes on belongs to this call as well. It hears of each one when that has begun.
+        func begun(_ made: [Job]) { for j in made where !tasks.contains(j.id) { tasks.append(j.id); told[j.id] = (false, "", Date()) } }
+        if ["task", "tell", "resume"].contains(d["do"] as? String), !takesTasks() { throw Failure("spoken tasks are switched off") }
         switch d["do"] as? String {
         case "hello":
             asked = [:] // it may be a new Talk Back, which knows of no question yet
             l.version = (d["version"] as? NSNumber)?.intValue ?? 1
             let its = d["can"] as? [String] ?? []
+            l.micOff = its.contains("micOff")
             (l.rests, l.types, l.quiets, l.isKnown) = (its.contains("rest"), its.contains("typing"), its.contains("quiet"), true)
             let all = can + (l.rests ? ["rest"] : [])
             var r: [String: Any] = ["version": !all.isEmpty ? 5 : l.helper == nil ? 3 : 4, "name": Home.name, "tasks": mine.filter { !$0.state.over || tasks.contains($0.id) }.map(describe)]
             r["can"] = all + ["spent", "answers"]
+            r["limit"] = limit
             // Names it may hear again: the user's own words of the last tasks, and nothing that an agent, a page or an answer has said.
             if l.version >= 5 { r["recent"] = mine.suffix(10).reversed().map { j in String(([j.goal] + (j.added ?? [])).joined(separator: ". ").prefix(300)) } }
             // It was started for this, or was just coming back.
@@ -431,11 +475,11 @@ package final class VoiceLine {
             }
             return r
         case "call": try heard(d, l); return ["ok": true]
-        case "warm": warm(); return ["ok": true]
+        case "warm": if takesTasks() { warm() }; return ["ok": true]
         case "maybe":
             // No task: it isn't in the list, nobody sees it, and it opens nothing.
             let g = (d["goal"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            maybe(g.count <= 2000 ? g : "")
+            maybe(g.count <= 2000 && takesTasks() ? g : "")
             return ["ok": true]
         case "spent":
             // One request costs a small part of a cent. What is far from that is a mistake, and mustn't use up a whole day's limit.
@@ -445,16 +489,21 @@ package final class VoiceLine {
         case "task":
             taskCame()
             // At once, unless their own words put it off: `after` a task, or `later`. `with`: said in the same breath as that one.
-            let g = try words("goal"), after = (d["after"] as? NSNumber)?.intValue, with = (d["with"] as? NSNumber)?.intValue
+            let g = try words("goal"), after = (d["after"] as? NSNumber).map { [$0.intValue] } ?? (d["after"] as? [NSNumber])?.map(\.intValue) ?? [], with = (d["with"] as? NSNumber)?.intValue
             guard mine.filter({ !$0.state.over }).count < Self.most else { throw Failure("\(Self.most) tasks are in line already") }
-            guard d["after"] == nil || mine.contains(where: { $0.id == after }) else { throw Failure("there is no such task to wait for") }
+            guard d["after"] == nil || !after.isEmpty && after.allSatisfy({ a in mine.contains { $0.id == a } }) else { throw Failure("there is no such task to wait for") }
             let same = with.flatMap { w in mine.contains { $0.id == w } ? w : nil }, later = d["later"] as? Bool ?? false, background = d["background"] as? Bool
             let j: Job
             if d["answers"] != nil {
                 // Alone, "the second one" means nothing. So it isn't made a task of its own.
-                guard let a = (d["answers"] as? NSNumber).flatMap({ desk.answer($0.intValue, g, spoken: true, after: after, with: same, later: later, background: background) }) else { throw Failure("there is no such task to answer. Send the whole wish instead") }
+                guard let a = (d["answers"] as? NSNumber).flatMap({ desk.answer($0.intValue, g, spoken: true, after: after.first, also: Array(after.dropFirst()), with: same, later: later, background: background) }) else { throw Failure("there is no such task to answer. Send the whole wish instead") }
                 j = a
-            } else { j = (Words.isGoOn(g) ? desk.lastCut.flatMap { desk.further($0, spoken: true, after: after, with: same, later: later, background: background) } : nil) ?? desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after, with: same, later: later, background: background) }
+            } else if Words.isGoOn(g), let id = desk.lastCut, case let isAll = after.isEmpty && same == nil && !later && background == nil && desk.cutOff.contains(id),
+                      case let made = isAll ? desk.furtherCutOff(spoken: true) : desk.further(desk.chain(id), spoken: true, after: after.first, also: Array(after.dropFirst()), with: same, later: later, background: background), let first = made.first {
+                begun(made)
+                told[first.id]?.hasBegun = first.started != nil // this one it hears of right now
+                return describe(first).filter { ["task", "state", "line", "why", "background", "later"].contains($0.key) }
+            } else { j = desk.add(g, from: "You, by voice", byUser: true, spoken: true, after: after.first, also: Array(after.dropFirst()), with: same, later: later, background: background) }
             tasks.append(j.id)
             starts = starts.filter { s in desk.job(s.key)?.state.over == false }
             starts[j.id] = Start(search: d["search"] as? String, page: d["start_url"] as? String)
@@ -466,28 +515,37 @@ package final class VoiceLine {
         case "tell":
             guard let id, try !meant().isEmpty else { throw Failure("task is missing") }
             guard desk.tell(id, try words("text"), spoken: true) else { throw Failure("that task is over") }
+            // One that they had typed before the call belongs to it from now on, and how it ends is told.
+            follow(id)
             return ["ok": true]
         case "open":
             guard let j = try meant().first, id != nil else { throw Failure("task is missing") }
             guard j.state.over, Named.page(of: j) != nil else { throw Failure(j.state.over ? "that task has no page to open" : "that task isn't over yet; use tell") }
             guard desk.turn == nil else { throw Failure("an agent is using the screen right now. The page waits behind the button on the pill") }
-            show(j.id)
-            return ["ok": true]
+            return ["opens": j.id]
         case "settings":
             guard let q = (d["q"] as? NSNumber)?.intValue, let own = desk.questions.first(where: { $0.id == q && $0.kind == .turnOn }), own.job.flatMap(desk.job)?.byUser == true else { throw Failure("that question is gone, or is about something else") }
             guard openSwitch(q) else { throw Failure("the page didn’t come up") }
             return ["ok": true]
         case "pause", "resume":
-            if d["do"] as? String == "resume", d["task"] == nil, d["later"] as? Bool == true { return ["tasks": desk.beginKept()] }
-            if d["do"] as? String == "resume", let id, let j = desk.further(id, spoken: true) { tasks.append(j.id); told[j.id] = (j.started != nil, "", Date()); return ["tasks": [j.id]] }
+            if d["do"] as? String == "resume", d["task"] == nil, d["later"] as? Bool == true {
+                let started = desk.beginKept()
+                started.forEach(follow)
+                return ["tasks": started]
+            }
+            if d["do"] as? String == "resume", let id, case let made = desk.further(desk.chain(id), spoken: true), !made.isEmpty { begun(made); return ["tasks": made.map(\.id)] }
             // What they keep for later begins only when they mean that.
             let some = try meant().filter { !$0.state.over && (d["task"] != nil || !desk.isKept($0.id)) }.map(\.id)
-            d["do"] as? String == "pause" ? desk.pause(some) : desk.resume(some)
+            if d["do"] as? String == "pause" { desk.pause(some) } else {
+                let started = some.filter(desk.isPaused)
+                desk.resume(some)
+                started.forEach(follow)
+            }
             return ["tasks": some]
         case "move":
             guard let id, try !meant().isEmpty, let line = (d["line"] as? NSNumber)?.intValue, desk.waiting.contains(where: { $0.id == id }) else { throw Failure("that task isn't waiting in line") }
             // First is now.
-            if line <= 1 { desk.now(id); return ["line": 1] }
+            if line <= 1 { let wasPaused = desk.isPaused(id); desk.now(id); if wasPaused { follow(id) }; return ["line": 1] }
             return ["line": desk.move(id, to: line) ?? 1]
         case "stop":
             let all = try meant().filter { !$0.state.over }.map(\.id)

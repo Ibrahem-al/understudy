@@ -55,7 +55,7 @@ final class Island {
         guard let link, link.isAllowed, let plan = Island.plan(cards), case var next = plan.state,
               next.kind == .ask ? !pillOnly.contains(Island.mark(next)) : !dismissed else { clear(); return false }
         let same = shown == Island.mark(next)
-        next.key = same && state != nil ? state!.key : UUID().uuidString
+        next.key = same && state != nil && stopTag == plan.stop ? state!.key : UUID().uuidString
         if next == state, tags == plan.tags, stopTag == plan.stop { return true }
         if link.isShowing {
             link.update(next, alert: next.kind == .ask && !same)

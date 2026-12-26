@@ -57,7 +57,11 @@ package final class Accounts {
     private var stores: [String: Store] = [:], opening: [String: Task<Store, Error>] = [:], ended: Set<String> = [], hosts: [String: String] = [:]
     /// What the user allowed one task only, such as their mail for a spoken one.
     /// `messages`: where that is also for the site's mail and messages.
-    @MainActor package final class Grant { fileprivate var sites: [String: Date] = [:], messages: Set<String> = [], mail: Set<String> = [], isSpoken: @MainActor () -> Bool = { false }; package init() {} }
+    @MainActor package final class Grant { fileprivate var sites: [String: Date] = [:], messages: Set<String> = [], mail: Set<String> = [], isSpoken: @MainActor () -> Bool = { false }
+        /// How often they were really asked.
+        package fileprivate(set) var asks = 0
+        package init() {}
+    }
     /// When the user signed out here. Nothing from before that counts any more.
     private var forgotten: [String: Date] = [:]
     private func isGiven(_ g: Grant?, _ site: String) -> Bool { g?.sites[site].map { $0 > forgotten[site] ?? .distantPast } ?? false }
@@ -97,6 +101,7 @@ package final class Accounts {
                 if !isIn, !host.isEmpty, byUser { hosts[site] = host }
                 do {
                     // When nobody is signed in, the yes comes from the sign-in window, once it has saved a login. One question covers both.
+                    grant.asks += 1
                     guard try await asking(isIn ? each ? .loginOnce : .login : each ? .signInOnce : .signIn, why, site), isIn || state(site) == .ready else { logins.refuse(site); return false }
                 } catch is SignedIn { continue } // for something else
                 if each { grant.sites[site] = Date(); if isMail || isMeant == nil { grant.messages.insert(site) } } else { logins.allow(site) }

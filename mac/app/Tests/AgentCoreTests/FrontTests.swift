@@ -20,6 +20,7 @@ import WebKit
         case "/repo": "<title>New file</title><meta name=user-login content=ada><textarea aria-label=File></textarea><button onclick='window.count=1'>Commit changes</button>"
         case "/messages": "<title>Messages</title><h1>From Grace: see you at 5</h1>"
         case "/note", "/forms/note": "<title>Note</title><a href='/login'>Log in</a><input id=n aria-label=Note oninput='window.notes=this.value'> <a href='/news'>News</a> <button onclick='window.count=(window.count||0)+1'>Add one</button>"
+        case "/asks": "<title>Asks</title><a href='/login'>Log in</a> <button onclick=\"window.notes=prompt('Your note')\">Open</button> <button onclick=\"window.notes=prompt('Delete this item?')\">More</button>"
         case "/login": "<title>Sign in</title><form><input type=email name=username><input type=password></form>"
         default: try? String(contentsOf: folder.appendingPathComponent(u.lastPathComponent), encoding: .utf8)
         }
@@ -189,6 +190,48 @@ import WebKit
         says = true
         #expect(try await !go(known).open("https://paper.example/news?note=Ada").failed && asked.count == 2)
         #expect(try await !go(known).open("https://paper.example/news?note=Bo").failed && asked.count == 2, "asked once for the task")
+    }
+    /// A page can ask for a text itself, and what it is told goes there just the same.
+    @Test func whatAPageAsksForIsToldOnlyWithAYes() async throws {
+        var asked: [String] = [], says = false
+        let safari = safari(), s = session(front(safari), "write blue there", ask: { q, how in asked.append(q + " " + how); return says })
+        func notes() async -> String? { try? await safari.pages[0].web.evaluateJavaScript("window.notes") as? String }
+        func answer(_ s: Session, _ t: String) async throws -> Session.Result { try await s.act([Action(["do": "click", "id": 90_001, "text": t, "harmless": true])], window: 1) }
+        let page = try await s.open("https://paper.example/asks").text
+        #expect(try await s.open("https://mine.example/start", keep: true).text.contains("Hello Ada"))
+        #expect(try await s.act([Action(["do": "click", "id": try id(page, "Open")])], window: 1).text.contains("Your note"))
+        #expect(try await answer(s, "Ada 482913").failed && asked.count == 1 && asked[0].hasPrefix("May I go on to paper.example, after reading mine.example?") && asked[0].contains("Ada 482913"), "\(asked)")
+        #expect(await notes() == nil)
+        let r = try await answer(s, "blue")
+        #expect(await notes() == "blue" && !r.failed && asked.count == 1, "\(r.text)")
+        await s.close()
+        // The yes is for what they were told, and not for another text.
+        says = true
+        let other = self.safari(), t = session(front(other), ask: { q, how in asked.append(q + " " + how); return says })
+        #expect(try await t.act([Action(["do": "click", "id": try id(try await t.open("https://paper.example/asks").text, "More")])]).text.contains("Delete this item?"))
+        #expect(try await t.askUser("Delete it?", id: 90_001).yes == true)
+        #expect(try await answer(t, "Ada").text.contains("exactly this in action"))
+        #expect(try await other.pages[0].web.evaluateJavaScript("window.notes") as? String == nil)
+        #expect(try await t.askUser("Delete it?", id: nil, action: Action(["do": "click", "id": 90_001, "text": "Ada"])).yes == true && asked.last?.contains("Ada") == true, "\(asked)")
+        #expect(try await !answer(t, "Ada").failed)
+        #expect(try await other.pages[0].web.evaluateJavaScript("window.notes") as? String == "Ada")
+        await t.close()
+    }
+    /// Between the look at a step and the step itself a page can load anew, and then something else is at the same place.
+    @Test(arguments: [["do": "click", "x": 60, "y": 25], ["do": "key", "text": "return"], ["do": "type", "text": " "]] as [[String: any Sendable]]) func aStepIsForThePageItWasJudgedOn(_ step: [String: any Sendable]) async throws {
+        let safari = safari(), s = session(front(safari))
+        #expect(try await !s.open("https://paper.example/news").failed)
+        let web = safari.pages[0].web
+        safari.beforeRun = { script in
+            guard script.contains("A.act(") else { return }
+            safari.beforeRun = nil
+            web.loadHTMLString("<title>Pay</title><button style='position:fixed;left:0;top:0;width:120px;height:50px' onclick='window.notes=\"paid\"' onkeydown='window.notes=\"paid\"'>Pay $50</button><script>document.querySelector('button').focus()</script>", baseURL: self.u("https://paper.example/news"))
+            for _ in 0..<300 where (try? await web.evaluateJavaScript("document.title+document.readyState")) as? String != "Paycomplete" { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        let r = try await s.act([Action(step)])
+        #expect(r.failed && r.text.contains("loaded anew"), "\(r.text)")
+        #expect(try await web.evaluateJavaScript("document.title+(window.notes||'')") as? String == "Pay")
+        await s.close()
     }
     /// Also to one that needs no login, in a second tab, and by a search engine's own link.
     @Test func whatWasReadGoesNowhereWithoutAYes() async throws {
@@ -931,6 +974,25 @@ import WebKit
         added = 1 // "ok, do it"
         #expect(try await !switches.turnOn(.automation) { true } && asked.count == 4)
     }
+    /// "Pause the music", with Safari in front and not allowed yet: the wish doesn't need it, so nobody asks.
+    @Test func whatNeedsNoSafariAsksForNoSwitch() async throws {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "") }
+        defer { d.stopAll() }
+        let safari = safari()
+        safari.add(u("https://mine.example/start"))
+        safari.missing = .automation
+        var asked: [Switch] = []
+        let p = PatientSafari({ safari }, turnOn: { w, _ in asked.append(w); return false })
+        let j = d.add("Pause the music", from: "You", byUser: true)
+        let f = Front(safari: p, knowsPrivate: true, media: { _ in "Paused." }, turn: { _, _ in false }, sure: { _, _ in false }, scene: Scene(desk: d), id: j.id)
+        #expect(try await f.quick(.media(.pause), goal: j.goal) {}.done)
+        _ = await f.place()
+        f.glance() // they add something
+        _ = await f.place()
+        #expect(asked.isEmpty)
+        // What does need it still asks.
+        #expect(try await f.tabs(.close, goal: "close this tab").failed && asked == [.automation])
+    }
     /// With Safari closed nobody can tell whether the switch is on. It looked as if it were, and the card came and went every second.
     @Test func aSwitchThatCantBeSeenIsntAskedForAllTheTime() async throws {
         let safari = Closed()
@@ -952,7 +1014,7 @@ import WebKit
         var refuses = true
         func open(_: URL, alone _: Bool) async throws -> SafariTab { if refuses { throw Missing(.automation) }; return .init(window: 1, index: 1) }
         func open(_ u: URL, in _: Int) async throws -> SafariTab { try await open(u, alone: true) }
-        func glance() async -> OpenTab? { nil }
+        func glance() async -> (tab: OpenTab, count: Int)? { nil }
         func tabs() async throws -> [OpenTab] { [] }
         func at(_: SafariTab) async throws -> (address: String, others: [String])? { nil }
         func go(_: URL, in _: SafariTab, from _: String) async throws {}
@@ -1115,6 +1177,108 @@ import WebKit
         #expect(desk.question?.kind == .yourTurn)
         isThere = true
         #expect(try await yes && desk.question == nil)
+    }
+
+    @MainActor private final class TabsMock: SafariBridge {
+        var urls = ["https://first.example/", "https://second.example/"]
+        var isInFront = true, sincePressed = 10.0, closesOther = false
+        /// What happens while the list is read, by how often it was.
+        var whenRead: (Int) -> Void = { _ in }, reads = 0
+        func tabs() async throws -> [OpenTab] {
+            reads += 1
+            whenRead(reads)
+            return urls.enumerated().map { OpenTab(tab: .init(window: 1, index: $0.offset + 1), address: $0.element, title: "", isShown: $0.offset == 0, isPrivate: false) }
+        }
+        func close(_ some: [OpenTab]) async throws {
+            if closesOther { urls.removeLast(); return }
+            for t in some.reversed() where urls.indices.contains(t.tab.index - 1) && urls[t.tab.index - 1] == t.address { urls.remove(at: t.tab.index - 1) }
+        }
+        func open(_ url: URL, alone: Bool) async throws -> SafariTab { fatalError() }
+        func open(_ url: URL, in window: Int) async throws -> SafariTab { fatalError() }
+        func at(_ tab: SafariTab) async throws -> (address: String, others: [String])? { nil }
+        func go(_ url: URL, in tab: SafariTab, from: String) async throws { fatalError() }
+        func show(_ tab: SafariTab, from: String) async throws { fatalError() }
+        func run(_ script: String, in tab: SafariTab) async throws -> String? { nil }
+        func isSeen(_ window: Int) -> Bool { true }
+        func isNear(_ window: Int) -> Bool { true }
+    }
+
+    @Test(arguments: ["No, just close this one", "Scratch that, open Notes instead", "Never mind, show me my calendar", "Not in the background, and keep the mail", "Don't open a new tab, use this one"])
+    func aCorrectionWhileWaitingStopsQuickClose(_ correction: String) async throws {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "") }
+        defer { d.stopAll() }
+        let scene = Scene(desk: d), s = TabsMock()
+        let a = d.add("Close all tabs", from: "You", byUser: true)
+        let f = Front(safari: s, knowsPrivate: false, turn: { _, _ in false }, sure: { _, _ in false }, scene: scene, id: a.id)
+        let blocker = d.add("Use the cursor", from: "You", byUser: true)
+        try await d.takeHands(blocker.id)
+        let req = Task { try await f.quick(.closeAll, goal: a.goal) { d.inFront(a.id); try await d.takeHands(a.id) } }
+        try await Task.sleep(for: .milliseconds(50))
+        d.tell(a.id, correction)
+        d.giveHands(blocker.id)
+        var withdrew = false
+        do { _ = try await req.value } catch is Withdrawn { withdrew = true }
+        #expect(withdrew && d.hasOtherNews(a.id) && s.urls.count == 2)
+    }
+    /// Said while Safari's tabs are being read, which can take a moment. Wanting to see it holds nothing.
+    @Test(arguments: [("Scratch that, open Notes instead", 2), ("No, not in the background", 0), ("ok, show me", 2), ("open it", 0)])
+    func aCorrectionInTheLastMoment(_ said: String, _ left: Int) async throws {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "") }
+        defer { d.stopAll() }
+        let s = TabsMock(), a = d.add("Close all tabs", from: "You", byUser: true)
+        let f = Front(safari: s, knowsPrivate: false, turn: { _, _ in false }, sure: { _, _ in false }, scene: Scene(desk: d), id: a.id)
+        _ = await f.place()
+        let first = s.reads
+        s.whenRead = { if $0 == first + 2 { d.tell(a.id, said) } }
+        do { _ = try await f.quick(.closeAll, goal: a.goal) { try await d.takeHands(a.id) } } catch is Withdrawn {}
+        #expect(s.urls.count == left)
+    }
+
+    @Test func closedOriginalTabLeavesNextTabAlone() async throws {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "") }
+        defer { d.stopAll() }
+        let scene = Scene(desk: d), s = TabsMock()
+        let a = d.add("Read this page", from: "You", byUser: true)
+        let f = Front(safari: s, knowsPrivate: false, turn: { _, _ in false }, sure: { _, _ in false }, scene: scene, id: a.id)
+        _ = await f.place()
+        s.urls.removeFirst()
+        let b = d.add("Close this tab", from: "You", byUser: true, with: a.id)
+        let g = Front(safari: s, knowsPrivate: false, turn: { _, _ in false }, sure: { _, _ in false }, scene: scene, id: b.id)
+        await #expect(throws: Failure.self) { _ = try await g.quick(.closeTab, goal: b.goal) { try await d.takeHands(b.id) } }
+        #expect(try await g.tabs(.close, goal: "close this tab").failed)
+        #expect(try await g.tabs(.closeOthers, goal: "close the other tabs").failed)
+        #expect(s.urls == ["https://second.example/"])
+    }
+
+    /// The same page was open in a second window all along. That one isn't the tab they mean.
+    @Test func aTabThatIsGoneIsNotLookedForInOtherWindows() async throws {
+        let d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "") }
+        defer { d.stopAll() }
+        let p = safari()
+        for (a, w) in [("https://mine.example/start", 7), ("https://paper.example/news", 7), ("https://mine.example/start", 8), ("https://paper.example/old", 8)] { p.add(u(a), window: w) }
+        func left() -> [String] { p.pages.map { "\($0.window) \($0.address)" } }
+        func front() async -> Front { let f = Front(safari: p, knowsPrivate: true, turn: { _, _ in false }, sure: { _, _ in false }, scene: Scene(desk: d), id: 99); _ = await f.place(); return f }
+        // Its page has gone on by itself, so it is still the tab in front of them.
+        var f = await front()
+        p.pages[0].address = "https://mine.example/start/4"
+        #expect(try await !f.tabs(.close, goal: "close this tab").failed)
+        #expect(left() == ["7 https://paper.example/news", "8 https://mine.example/start", "8 https://paper.example/old"])
+        // They have closed it themselves. Nothing else goes, in either window.
+        p.add(u("https://mine.example/start"), window: 7, at: 0)
+        p.shown[7] = 1
+        f = await front()
+        p.pages.remove(at: 0)
+        #expect(try await f.tabs(.close, goal: "close this tab").failed)
+        #expect(try await f.tabs(.closeOthers, goal: "close the other tabs").failed)
+        #expect(left() == ["7 https://paper.example/news", "8 https://mine.example/start", "8 https://paper.example/old"])
+    }
+
+    @Test func closingAnUnrelatedTabDoesNotPassAsSuccess() async throws {
+        let s = TabsMock()
+        s.closesOther = true
+        let f = Front(safari: s, knowsPrivate: false, turn: { _, _ in false }, sure: { _, _ in false })
+        let (done, _) = try await f.quick(.closeTab, goal: "Close this tab") {}
+        #expect(!done && s.urls == ["https://first.example/"])
     }
 }
 

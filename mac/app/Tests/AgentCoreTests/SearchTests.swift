@@ -119,22 +119,34 @@ import Testing
         #expect(!r.failed && r.text.contains("What it says about One") && n == 2, "\(n) \(r.text)")
         await s.close()
     }
-    /// A result can be a page of Google's own. Where nobody is signed in, it is read like any other.
-    @Test(arguments: ["https://support.google.com/accounts/answer/1", "https://workspace.google.com/pricing", "https://www.google.com/travel/flights", "https://www.google.com/search?q=x&udm=2"])
-    func aResultAtGoogleItself(_ link: String) async throws {
-        let filler = String(repeating: "Words about it. ", count: 60)
+    /// A result can be a page of Google's own. Where nobody is signed in, it is read like any other, and nobody is asked before the task goes on to another site.
+    /// `isLate`: its button to sign in comes a moment after the rest.
+    @Test(arguments: ["https://support.google.com/accounts/answer/1", "https://workspace.google.com/pricing", "https://www.google.com/travel/flights", "https://www.google.com/search?q=x&udm=2"], [false, true])
+    func aResultAtGoogleItself(_ link: String, _ isLate: Bool) async throws {
+        let filler = String(repeating: "Words about it. ", count: 60), button = "<a href='https://accounts.google.com/'>Sign in</a>"
         let safari = PretendSafari { u in
             Search.isWeb(u) ? "<title>s</title><textarea name=q>x</textarea><div id=search><a href=\"\(link)\"><h3>Otters</h3></a><p>\(filler)</p></div>"
-                : "<title>Help</title><a href=\"https://accounts.google.com/\">Sign in</a><h1>The page itself</h1><button>Show more</button><p>\(filler)</p>"
+                : "<title>Help</title><div id=corner>\(isLate ? "" : button)</div><h1>The page itself</h1><button>Show more</button><p>\(filler)</p>"
+        }
+        var looks = 0
+        safari.beforeRun = { [unowned safari] script in
+            guard isLate, script.contains("input[type=password]"), let p = safari.pages.last, p.address == link else { return }
+            looks += 1
+            if looks == 2 { _ = try? await p.web.evaluateJavaScript("document.getElementById('corner').innerHTML=\"\(button)\";0") }
         }
         let f = Front(safari: safari, knowsPrivate: true, apps: .init(running: { [] }, open: { _ in }), media: { _ in "" }, turn: { _, _ in false }, sure: { _, _ in false }, knobs: .pretend { _ in })
-        let s = Session(askedByUser: true, front: f, opener: { t in guard let w = try await f.surface(t) else { throw Failure("only Safari here") }; return w }, ask: { _, _ in Issue.record("asked"); return false }, login: { _, _, _ in Issue.record("asked for the login"); return false })
+        weak var me: Session?
+        let s = Session(askedByUser: true, front: f, opener: { t in guard let w = try await f.surface(t) else { throw Failure("only Safari here") }; return w }, ask: { q, _ in Issue.record("asked \(q)"); return false },
+                        login: Front.login(isMeant: { me?.isMeant($0, $1) ?? false }) { _, why, at in Issue.record("asked \(why) \(at)"); return false })
+        me = s
+        s.wish = "find something about otters"
         let r = try await s.open("https://www.google.com/search?q=x")
         let i = Int(try #require(Words.matches(#"\[(\d+) link "Otters"#, r.text).first)[1])!
         let there = try await s.act([Action(["do": "click", "id": i])])
         #expect(there.text.contains("The page itself") && !there.failed, "\(there.text)")
         let more = Int(try #require(Words.matches(#"\[(\d+) button "Show more"#, there.text).first)[1])!
         #expect(try await !s.act([Action(["do": "click", "id": more])]).failed)
+        #expect(try await !s.open("https://paper.example/fares").failed)
         await s.close()
     }
     /// Only the search of the web is nobody's. What else Google has at the same path can be the user's, also when the page doesn't show who is signed in.

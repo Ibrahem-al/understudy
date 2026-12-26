@@ -36,8 +36,10 @@ package protocol SafariBridge: AnyObject {
     func run(_ script: String, in tab: SafariTab) async throws -> String?
     /// Closes those that are still where they were.
     func close(_ tabs: [OpenTab]) async throws
-    /// The tab in front of the user, without asking them for a switch that is missing.
-    func glance() async -> OpenTab?
+    /// Closes those that are still where they were, returning the ones Safari accepted.
+    func closing(_ tabs: [OpenTab]) async throws -> [OpenTab]
+    /// The tab in front of the user and how many its window has, without asking them for a switch that is missing.
+    func glance() async -> (tab: OpenTab, count: Int)?
     /// Whether Safari is the app in front.
     var isInFront: Bool { get }
     /// Whether this window is what the user sees: Safari's first one on the Space they are on, with Safari in front.
@@ -48,7 +50,11 @@ package protocol SafariBridge: AnyObject {
     var sincePressed: Double { get }
 }
 extension SafariBridge {
-    package func glance() async -> OpenTab? { (try? await tabs())?.first(where: \.isShown) }
+    package func closing(_ tabs: [OpenTab]) async throws -> [OpenTab] { try await close(tabs); return tabs }
+    package func glance() async -> (tab: OpenTab, count: Int)? {
+        guard let all = try? await tabs(), let t = all.first(where: \.isShown) else { return nil }
+        return (t, all.filter { $0.tab.window == t.tab.window }.count)
+    }
     /// Puts a tab before the user, and looks whether it came. macOS goes to one Space at a time, and may first go to another window of Safari's, so it is asked again
     /// until it is there. `place` tells each time where the tab is, or nil when it is gone. A click or key of the user's ends it: then they are where they want to be.
     @discardableResult func bring(for limit: Double = 4, _ place: () async throws -> (tab: SafariTab, address: String)?) async throws -> Bool {
@@ -91,7 +97,7 @@ package final class SafariSurface: Surface {
     private var isSure = true
     /// While the user signs in, a site may throw away what lies there.
     package var isTheirTurn = false
-    private var asked: (kind: String, text: String)?, last: Action?, isOver = false, isGone = false, page: String?, shown = 0
+    private var asked: (kind: String, text: String)?, last: (step: Action, page: String?)?, isOver = false, isGone = false, page: String?, shown = 0
 
     /// `window`: one of ours that gets it as a new tab. `isBehind`: something else is before the user, so it doesn't come to the front yet.
     package init(_ url: URL, bridge: SafariBridge, alone: Bool = false, in window: Int? = nil, isBehind: Bool = false, scene: Scene? = nil, task: Int = 0) async throws {
@@ -327,7 +333,7 @@ package final class SafariSurface: Surface {
         return v
     }
     /// Where this page leads to on other sites. Only for the rules: a click on one of these tells nobody more than opening it does.
-    func leads() async -> [String] { (try? await run("const s=new Set();for(const a of document.links){if(a.protocol=='https:'&&a.hostname!==location.hostname&&a.href.length<2000)s.add(a.href);if(s.size>=600)break}return[...s]")) as? [String] ?? [] }
+    func leads() async -> [String] { (try? await run(WebSurface.leading)) as? [String] ?? [] }
     /// Where a goto leads that is the same as opening a page: to another site, or away from a tab of theirs, which stays on its page.
     func leaves(_ a: Action) -> URL? {
         guard a.kind == "goto", let t = a.text, t.lowercased() != "back", let site, case .page(let u)? = Session.target(t), let h = u.host() else { return nil }
@@ -404,14 +410,19 @@ package final class SafariSurface: Surface {
         return try await run("return performance.now()<4000&&document.scripts.length>3&&(document.readyState!='complete'||\(letters < 200)&&Date.now()-A.last<700)") as? Bool ?? false
     }
 
-    private func json(_ a: Action) -> String {
-        let d: [String: Any] = ["kind": a.kind, "id": a.id ?? NSNull(), "text": a.text ?? NSNull(), "x": a.x ?? NSNull(), "y": a.y ?? NSNull(), "guarded": a.guarded, "page": a.id == nil ? NSNull() : page ?? NSNull()]
+    /// The page, as it calls itself, that a step without a number was last judged on. A number is for the page it was read on.
+    private var judged: String?
+    private func json(_ a: Action, on judged: String? = nil) -> String {
+        let d: [String: Any] = ["kind": a.kind, "id": a.id ?? NSNull(), "text": a.text ?? NSNull(), "x": a.x ?? NSNull(), "y": a.y ?? NSNull(), "guarded": a.guarded, "page": (a.id == nil ? judged : page) ?? NSNull()]
         return String(decoding: (try? JSONSerialization.data(withJSONObject: d)) ?? Data("{}".utf8), as: UTF8.self).replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
     package func about(_ a: Action) async throws -> Control? {
         if a.id == 90_001, let q = asked { return Control(role: "dialog", name: q.text) }
-        return Control(try await run("return A.page==(\(json(a))).page||\(a.id == nil)?A.about(\(json(a))):null") as? [String: Any])
+        judged = "" // no page is another page too
+        guard let d = try await run("return{c:A.page==(\(json(a))).page||\(a.id == nil)?A.about(\(json(a))):null}") as? [String: Any] else { return nil }
+        judged = current
+        return Control(d["c"] as? [String: Any])
     }
     package func row(_ a: Action) async throws -> String { try await run("return A.row(\(json(a)))") as? String ?? "" }
     package func mark() async throws -> View {
@@ -453,10 +464,11 @@ package final class SafariSurface: Surface {
             guard let q = asked, let l = last else { return "nothing is asked there any more. Look first" }
             asked = nil
             // In one script, so that a yes is never left lying there for something later.
-            return try await finish(try await run("A.reply={text:\(Self.quoted(q.text)),value:\(Self.quoted(a.text ?? "")),until:Date.now()+3000};A.acted=Date.now();return A.act(\(json(l)))", acts: true))
+            return try await finish(try await run("const a=\(json(l.step, on: l.page));if(a.page!=null&&a.page!=A.page)return A.act(a);A.reply={text:\(Self.quoted(q.text)),value:\(Self.quoted(a.text ?? "")),until:Date.now()+3000};A.acted=Date.now();return A.act(a)", acts: true))
         }
-        (asked, last) = (nil, a)
-        return try await finish(try await run("A.reply=null;A.acted=Date.now();return A.act(\(json(a)))", acts: true))
+        let on = a.kind == "scroll" ? nil : judged // that one isn't judged
+        (asked, last, judged) = (nil, (a, on), nil)
+        return try await finish(try await run("A.reply=null;A.acted=Date.now();return A.act(\(json(a, on: on)))", acts: true))
     }
     private func finish(_ first: Any?) async throws -> String? {
         var r = first as? String
@@ -503,18 +515,27 @@ package final class SafariSurface: Surface {
     /// The user had this very page before them when they spoke of it, so it isn't brought to them again when they have gone on.
     func wasBefore() { wasShown = true }
     /// The user has it in front of them.
-    func isBefore() { wasShown = true; scene?.shows(task, isSeen: sight(), bring: again()) }
-    /// Brings it to the front again, also after this task is over, as long as it is still open.
-    package func again() -> @MainActor () async -> Bool {
-        { [bridge, tab, address] in
+    func isBefore() { wasShown = true; scene?.shows(task, isSeen: sight(), bring: again(orItsPlace: true)) }
+    /// Brings it to the front again, also after this task is over, as long as it is still open. When they have closed it, another page may lie at its place.
+    /// `orItsPlace`: whatever is there now, for what only comes back from behind something and isn't called open.
+    package func again(orItsPlace: Bool = false) -> @MainActor () async -> Bool {
+        { [bridge, tab, address, others] in
             var at = tab
             return (try? await bridge.bring {
                 let row = try await bridge.tabs().filter { $0.tab.window == tab.window }
-                guard let t = row.first(where: { $0.tab == at && $0.address == address }) ?? row.first(where: { $0.address == address }) ?? row.first(where: { $0.tab == tab }) else { return nil }
+                guard let t = row.first(where: { $0.tab == at && $0.address == address }) ?? row.first(where: { $0.address == address }) ?? row.first(where: {
+                    $0.tab == tab && (orItsPlace || row.count > others.count && !others.contains($0.address) && Self.leads(address, to: $0.address))
+                }) else { return nil }
                 at = t.tab
                 return (t.tab, t.address)
             }) == true
         }
+    }
+    /// Opened as "youtube.com", it is at "www.youtube.com/feed" a moment later, and that is still the same page.
+    private static func leads(_ from: String, to: String) -> Bool {
+        func bare(_ a: String) -> Substring { var a = a.trimmingPrefix(#/https?:\/\/(www\.)?/#); while a.last == "/" { a.removeLast() }; return a }
+        let a = bare(from), b = bare(to)
+        return !a.isEmpty && b.hasPrefix(a) && b.dropFirst(a.count).first.map { "/?#".contains($0) } != false
     }
     package func halt() { isOver = true }
     /// The page stays with the user; only our traces go.

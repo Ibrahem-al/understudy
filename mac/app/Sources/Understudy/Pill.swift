@@ -191,17 +191,17 @@ final class Pill: NSObject {
         let picture = c.picture.flatMap(NSImage.init(data:)).map(Self.shown)
         // Who asks, and for what, is never cut off.
         let mark = isAsk ? Look.icon("exclamationmark.circle", 14, Look.amber) : c.kind == .good ? Look.icon("checkmark", 13, Look.green) : Look.icon("xmark", 13, Look.grey)
-        let hint = Look.label(isAsk && c.title.count < 45 ? "Waits for your answer" : "", 13, .medium, Look.grey), title = Look.label(isAsk ? c.title : c.kind == .good ? "Done" : "It didn’t work", 13, .semibold, isAsk ? Look.amber : .white, lines: isAsk ? 0 : 1)
+        let hint = Look.label(isAsk && c.title.count < 45 ? "Waits for your answer" : "", 13, .medium, Look.grey), title = Look.label(isAsk ? c.title : c.kind == .good ? "Done" : c.title.isEmpty ? "Voice" : "It didn’t work", 13, .semibold, isAsk ? Look.amber : .white, lines: isAsk ? 0 : 1)
         hint.setContentCompressionResistancePriority(.required, for: .horizontal)
         if isAsk { title.preferredMaxLayoutWidth = hint.stringValue.isEmpty ? Self.text - 50 : 320 }
         let head = NSStackView(views: [mark, title, Look.gap(), hint] + c.buttons.filter { if case .dismiss = $0.tag { true } else { false } }.map { button($0) })
         (head.spacing, head.alignment) = (8, .centerY)
         let w = Self.text - (picture == nil ? 0 : Self.shot.width + 24), body = NSStackView()
         (body.orientation, body.alignment, body.spacing) = (.vertical, .leading, 8)
-        if !isAsk { body.addArrangedSubview(Look.label("You: \(c.title)", 14, .regular, Look.grey, lines: 2, width: w)) }
+        if !isAsk, !c.title.isEmpty { body.addArrangedSubview(Look.label("You: \(c.title)", 14, .regular, Look.grey, lines: 2, width: w)) }
         body.addArrangedSubview(Look.label(c.text, Look.size(of: c.text), c.text.count > 320 ? .regular : .semibold, lines: isAsk ? 0 : lines, width: w)) // a question is never cut off
         // The voice says "the rest is on the screen", so a result that doesn't fit has to say where the rest is.
-        let detail = c.detail.isEmpty && !isAsk && Self.isTooLong(c.text, lines) ? "Shortened here. Copy gives you all of it." : c.detail
+        let detail = c.detail.isEmpty && !isAsk && !c.title.isEmpty && Self.isTooLong(c.text, lines) ? "Shortened here. Copy gives you all of it." : c.detail
         if !detail.isEmpty { body.addArrangedSubview(Look.label(detail, 14, .regular, Look.grey, lines: isAsk ? 0 : 2, width: w)) }
         let buttons = c.buttons.filter { if case .dismiss = $0.tag { false } else { true } }
         if !buttons.isEmpty {

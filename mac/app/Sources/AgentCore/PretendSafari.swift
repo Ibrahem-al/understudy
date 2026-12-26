@@ -20,6 +20,8 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
     /// Windows on another Space.
     package var far: Set<Int> = []
     package func isNear(_ window: Int) -> Bool { isSeen(window) || !far.contains(window) }
+    /// For tests: what happens to a page right before a script gets to it.
+    package var beforeRun: ((String) async -> Void)?
     /// How long it is busy before it gets to a script.
     package var delay = 0.0
     package init(page: ((URL) -> String?)? = nil) { self.page = page }
@@ -108,6 +110,7 @@ package final class PretendSafari: NSObject, SafariBridge, WKNavigationDelegate 
         guard let i = place(t) else { throw Failure("there is no such tab") }
         ran.append(pages[i].address)
         if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+        await beforeRun?(script)
         do { return try await pages[i].web.evaluateJavaScript(script) as? String }
         // The page was replaced in this very moment. Safari gives nothing back then, and that is what the real one makes of it.
         catch let e as NSError where e.domain == WKErrorDomain && e.code == WKError.javaScriptResultTypeIsUnsupported.rawValue { return "" }

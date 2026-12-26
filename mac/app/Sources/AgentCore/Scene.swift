@@ -64,9 +64,9 @@ package final class Scene {
     /// It works in front of them no more, however that came.
     package func left(_ id: Int) { inApps.remove(id); covered[id] = nil }
 
-    /// What they had in front of them when they asked for something. What they said in the same breath means the same page by "this", whatever the first task has opened since.
-    private var glance: (request: Int, tab: Task<OpenTab?, Never>)?
-    func glance(_ id: Int, _ look: () -> Task<OpenTab?, Never>?) -> Task<OpenTab?, Never>? {
+    /// What they had in front of them when they asked for something, with how many tabs its window had. What they said in the same breath means the same page by "this", whatever the first task has opened since.
+    private var glance: (request: Int, tab: Task<(tab: OpenTab, count: Int)?, Never>)?
+    func glance(_ id: Int, _ look: () -> Task<(tab: OpenTab, count: Int)?, Never>?) -> Task<(tab: OpenTab, count: Int)?, Never>? {
         let r = desk.request(id)
         if let glance, glance.request == r { return glance.tab }
         guard let t = look() else { return nil }

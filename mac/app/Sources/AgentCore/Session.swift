@@ -43,7 +43,7 @@ package final class Session {
             switch step.kind {
             case "click" where ["field", "textbox"].contains(control?.role): // the field, and then Return in it
                 return same && (a.kind == "key" && Rules.keys(a.text ?? "").key == "return" || a.kind == "type" && a.text?.allSatisfy(\.isNewline) == true) && (a.id == nil || a.id == step.id)
-            case "click": return same && a.kind == "click" && a.id == step.id && a.x == step.x && a.y == step.y
+            case "click": return same && a.kind == "click" && a.id == step.id && a.x == step.x && a.y == step.y && a.reply == step.reply
             case "key": return a.kind == "key" && Rules.keys(a.text ?? "") == Rules.keys(step.text ?? "") && same && (a.id == step.id || step.id == nil)
             default: return same && a.kind == step.kind && a.text == step.text && a.id == step.id && a.x == step.x && a.y == step.y && a.toX == step.toX && a.toY == step.toY && a.right == step.right
             }
@@ -98,6 +98,7 @@ package final class Session {
     /// What was read here that is the user's alone. From then on another site that they haven't named is told nothing without their yes, because an address, or what is
     /// typed there, can carry it away. `mayHear`: those they have agreed to, for this task alone. `hasSeen`: every site and app that was read, of whatever kind.
     /// It belongs to the task: when that is moved out of sight, or goes on after it was cut off, the model is told what was done before, and so this goes with it.
+    /// Only for the user's own tasks: an agent has other ways to tell what it knows.
     @MainActor package final class Known {
         fileprivate(set) package var read: Set<String>, seen: Set<String>
         fileprivate var mayHear: Set<String> = []
@@ -110,7 +111,7 @@ package final class Session {
     private var mayHear: Set<String> { get { known.mayHear } set { known.mayHear = newValue } }
     private var hasSeen: Set<String> { get { known.seen } set { known.seen = newValue } }
     /// Where something was entered, by window. From then on it isn't for the model to say that a button there sends nothing.
-    private var entered: [Int: String] = [:], isSending = false
+    private var entered: [Int: String] = [:], enters: String?, isSending = false
     /// The same for a message, or where it can't be told what the field is for, once it really was entered. `writes`: where the step at hand does that.
     private var wrote: [Int: String] = [:], writes: String?
     /// They asked for a message, and nothing was written, sent or asked: to have found the person isn't it. Said only once, since the model may be right.
@@ -169,14 +170,15 @@ package final class Session {
         return front != nil || hasSeen.subtracting([site]).isEmpty || Meant.names(site, in: wish)
     }
     /// Before another site can be told something that is the user's alone. nil when it may. `isSaid`: what it gets to know are the user's own words.
-    private func mayCarry(to u: URL, _ how: String, isSaid: Bool) async throws -> Result? {
+    /// `account`: with their login there. Out of sight a page has none otherwise, so there is none to ask about.
+    private func mayCarry(to u: URL, _ how: String, isSaid: Bool, account: Bool = false) async throws -> Result? {
         let own = Logins.site(u.host() ?? ""), site = Meant.published(u) ?? own, from = hasRead.subtracting([site])
-        guard front != nil, !from.isEmpty, !mayHear.contains(site), !isSaid, !Meant.names(site, in: wish, closely: true) else { return nil }
+        guard !from.isEmpty, !mayHear.contains(site), !isSaid, !Meant.names(site, in: wish, closely: true) else { return nil }
         // Where their messages there have to be asked about too, that question is for both.
         let was = why, before = asks()
         why = String((why.isEmpty ? "" : why + " · ").prefix(240)) + Self.after + from.sorted().joined(separator: " and ")
         defer { why = was }
-        if !Self.hasNoAccounts(own), let no = try await permission(own, Self.place(u)) { return no }
+        if front != nil || account, !Self.hasNoAccounts(own), let no = try await permission(own, Self.place(u)) { return no }
         if asks() == before { return try await mayGoOn(to: site, from, how) }
         mayHear.insert(site)
         return nil
@@ -205,7 +207,7 @@ package final class Session {
         }
     }
     /// The same for an address, also when it leads on to other sites, such as google.com/url?q=https://example.org/…
-    func mayOpen(_ u: URL) async throws -> Result? {
+    func mayOpen(_ u: URL, account: Bool = false) async throws -> Result? {
         await seeWhose()
         guard !hasRead.isEmpty, Search.words(u) == nil else { return nil }
         guard Self.isPlain(u) else { return Result(text: "Not opened: the name of the site in this address can't be made out.", failed: true) }
@@ -214,8 +216,8 @@ package final class Session {
         // The front page alone tells a site next to nothing. But a page or a letter can have named it, so it has to be one that the user has named, or where this task was already.
         if Self.isFrontPage(u) {
             let site = Meant.published(u) ?? Logins.site(u.host() ?? ""), from = hasRead.subtracting([site])
-            guard front == nil || from.isEmpty || mayHear.contains(site) || hasSeen.contains(site) || Meant.names(site, in: wish) else { return Result(text: "Not opened: after reading \(from.sorted().joined(separator: ", ")), only sites that the user has named are opened by their address. Look for \(site) with a search, and open it from there.", failed: true) }
-        } else if let no = try await mayCarry(to: u, how, isSaid: isSaid) { return no }
+            guard from.isEmpty || mayHear.contains(site) || hasSeen.contains(site) || Meant.names(site, in: wish) else { return Result(text: "Not opened: after reading \(from.sorted().joined(separator: ", ")), only sites that the user has named are opened by their address. Look for \(site) with a search, and open it from there.", failed: true) }
+        } else if let no = try await mayCarry(to: u, how, isSaid: isSaid, account: account) { return no }
         guard let on = Self.behind(u) else { return Result(text: "Not opened: this address leads on to another one that can't be made out. Open that page itself.", failed: true) }
         for v in on where Logins.site(v.host() ?? "") != Logins.site(u.host() ?? "") { if let no = try await mayCarry(to: v, how, isSaid: isSaid) { return no } }
         return nil
@@ -441,6 +443,10 @@ package final class Session {
         }
         if let page = await first.signedOut, let no = try await again(n, first, page) { return (nil, no) }
         guard let w = windows[n] else { return (nil, gone) }
+        if let page = w as? WebSurface {
+            await page.leads().forEach { leadsTo.insert(URL(string: $0).map(Self.same) ?? $0) }
+            if askedByUser, accounts[n] != nil, let site = URL(string: page.address).flatMap({ Self.counts($0, isSignedIn: true) }) { hasRead.insert(site) }
+        }
         if w.isTheirApp { try await front?.redrawn() }
         front?.arrived()
         let hand = front?.touches, turn = front?.returns, isFresh = front?.isFresh == true
@@ -496,7 +502,7 @@ package final class Session {
             if !stays { Task { await w.close() }; (windows[n], seen[n], accounts[n], yes, typed[n], openedAs[n], pendingAlias[n], current) = (nil, nil, nil, nil, nil, nil, nil, windows.keys.filter { $0 != n }.max() ?? 0); isAdrift = true }
             return Result(text: s, failed: true)
         }
-        var turns = 0
+        var turns = 0, unclearSince: Double?
         while true {
             try await pass()
             guard windows[n] === w else { return Result(text: "Window \(n) has gone meanwhile.", failed: true) }
@@ -514,6 +520,12 @@ package final class Session {
                 guard u.scheme == "https" else { return over("The tab shows a page without encryption (http) now, and nothing is read there. It stays open for the user.") }
             }
             let kind = isApple || isOnTheWay ? .signIn : try await w.kind()
+            // The button to sign in may come a moment after the rest. Nobody waits for it where the page doesn't count as theirs anyway, or its site counts already.
+            if kind == .unclear, let s = Self.counts(u, isSignedIn: false), !hasRead.contains(s), Awake.now - (unclearSince ?? Awake.now) < 0.5 {
+                unclearSince = unclearSince ?? Awake.now
+                try await Task.sleep(for: .milliseconds(75))
+                continue
+            }
             if kind == .check, !isIn.contains(page) {
                 // Most of them let one through by themselves after a moment.
                 var isStill = true
@@ -906,8 +918,9 @@ package final class Session {
             (t, site) = (.app(a, files: files.map { Rules.real($0) ?? $0 }), askedByUser ? nil : Rules.account(app: a))
         default: break
         }
+        if site != nil { self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)) }
+        if case .page(let u) = t, let no = try await mayOpen(u, account: account) { return no }
         if let site {
-            self.why = String(why.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
             var place = ""
             if case .page(let u) = t { (t, place) = (.account(u), Self.place(u)) }
             if let no = try await permission(site, place) { return no }
@@ -935,7 +948,11 @@ package final class Session {
         do { w = try await start(t) } catch let e as Failure { log.append("-> \(e)"); return Result(text: "Not opened: \(e).", failed: true) }
         do { try await check(); if isClosed { throw CancellationError() } } catch { await w.close(); throw error } // stopped meanwhile
         let n = add(w)
-        if case .app(let name, let files) = t { opened[n] = (name, files); hasSeen.insert((name as NSString).lastPathComponent) }
+        if case .app(let name, let files) = t {
+            opened[n] = (name, files)
+            hasSeen.insert((name as NSString).lastPathComponent)
+            if askedByUser, !files.isEmpty || Rules.account(app: name) != nil { hasRead.insert(((name as NSString).lastPathComponent as NSString).deletingPathExtension) }
+        }
         if case .page(let u) = t { untouched[n] = u }
         accounts[n] = login
         let r = try await ready(n)
@@ -1164,8 +1181,8 @@ package final class Session {
             }
             else {
                 // It goes on when they let go of the mouse and the keyboard. Before it is judged, because they may have changed something.
+                if !w.isApp, let no = try await carries(a, w) { failed = "Action \(i + 1) (\(a.described)) was NOT DONE: \(no.text)"; break }
                 if let s = w as? SafariSurface {
-                    if let no = try await carries(a, s) { failed = "Action \(i + 1) (\(a.described)) was NOT DONE: \(no.text)"; break }
                     try await front?.handsOff(s)
                     if isAnothers(a, i) { break }
                 } else if theirs != nil {
@@ -1204,7 +1221,12 @@ package final class Session {
                     let y = yes
                     use(a)
                     // Judged anew when it is its turn, because the app may show something else by then.
-                    do { wrong = try await w.act(a) } catch is NeedsHands where !isReal { (isReal, yes) = (true, y); continue } catch let e as Failure { wrong = "\(e)" }
+                    // A failed action may already have written part of the text. NeedsHands is raised before any of it.
+                    let previous = entered[n]
+                    if let enters { entered[n] = enters }
+                    do { wrong = try await w.act(a) } catch is NeedsHands where !isReal {
+                        entered[n] = previous; (isReal, yes) = (true, y); continue
+                    } catch let e as Failure { wrong = "\(e)" }
                     if isEntry, wrong == nil { typed[n] = entryLoads }
                     if let writes, wrong == nil { (wrote[n], known.hasWritten) = (writes, true) }
                     if isSending, wrong == nil { (entered[n], wrote[n]) = (nil, nil) }
@@ -1230,21 +1252,22 @@ package final class Session {
         return Result(text: ([failed].compactMap { $0 } + found + [view].compactMap { $0 }).joined(separator: "\n"), failed: failed != nil)
     }
 
-    /// What an action in the user's Safari could tell another site. nil when that is nothing, or they agree.
-    private func carries(_ a: Action, _ s: SafariSurface) async throws -> Result? {
+    /// What an action on a page could tell another site. nil when that is nothing, or they agree.
+    private func carries(_ a: Action, _ w: Surface) async throws -> Result? {
+        let s = w as? SafariSurface
         switch a.kind {
         case "goto":
             guard let t = a.text, t.lowercased() != "back" else {
                 // Their own tab stays where they left it, unless that is what they want.
-                return s.isTheirs && !Front.has(wish, "back") ? Result(text: "this tab was open before, so it stays on its page; use open", failed: true) : nil
+                return s?.isTheirs == true && !Front.has(wish, "back") ? Result(text: "this tab was open before, so it stays on its page; use open", failed: true) : nil
             }
             guard let u = URL(string: t), u.host() != nil else { return nil }
             return try await mayOpen(u)
-        case "set", "type", "key", "drag":
+        case "set", "type", "key", "drag", "click" where a.reply != "":
             if a.kind == "key", Rules.onlyMoves(a.text ?? "") { return nil }
-            guard let u = try await s.here() else { return nil }
+            guard let u = try await s?.here() ?? (w as? WebSurface).flatMap({ URL(string: $0.address) }) else { return nil }
             // It stays unnamed.
-            guard s.isLetIn(u) else { return Result(text: "another page has come up in the tab. Look first", failed: true) }
+            guard s?.isLetIn(u) != false else { return Result(text: "another page has come up in the tab. Look first", failed: true) }
             // What is typed on a page of results is searched for, and a search needs no question.
             guard !(Self.hasNoAccounts(Logins.site(u.host() ?? "")) && Search.isOnlyWords(a.text ?? "") || Search.isWeb(u)) else { return nil }
             // A key that is no letter, such as Return, tells nothing by itself. Pasting may, and so may a word where a key should be.
@@ -1256,7 +1279,7 @@ package final class Session {
 
     /// Why an action must not be done now, or nil.
     private func stop(_ a: Action, _ n: Int, _ w: Surface) async throws -> String? {
-        (covered, fillsIn, isOther, isSending, isEntry, writes) = (nil, false, false, false, false, nil)
+        (covered, fillsIn, isOther, isSending, isEntry, writes, enters) = (nil, false, false, false, false, nil, nil)
         guard ["click", "double_click", "right_click", "drag", "set", "type", "key", "menu"].contains(a.kind) else { return nil }
         let c = try await w.about(a)
         isEntry = ["set", "type"].contains(a.kind)
@@ -1274,7 +1297,7 @@ package final class Session {
         let on = w.isTheirApp ? try await w.under(a) : nil
         if let on { verdict = Rules.stricter(verdict, on.isDrop ? Rules.drop(on: on.text) : Rules.start(on.text)) }
         if case .unsure(.send) = verdict, entered[n] == place { verdict = .ask(.send) }
-        if Rules.enters(a, c) { entered[n] = place; if c?.message != false { writes = place } }
+        if Rules.enters(a, c) { enters = place; if c?.message != false { writes = place } }
         let loads = await w.loads
         if let y = yes, y.window == n, y.place == place { fillsIn = ["set", "type"].contains(a.kind) && y.isFollowUp(a, c) }
         func allowed(_ k: Rules.Kind) async throws -> Bool {
@@ -1293,7 +1316,7 @@ package final class Session {
             if try await allowed(k) { return nil }
             if isOther { return Self.changed }
             if w.isTheirApp, a.kind == "double_click" { return "NOT DONE: \(what) \(k.words), so the user has to agree first. Click it once, call ask_user with key cmd+o, and press exactly that right after a yes" }
-            return "NOT DONE: \(what) \(k.words)\(also), so the user has to agree first. Set everything else, then call ask_user with \(a.kind == "click" && a.id != nil ? "the id of this control" : front == nil ? "this action" : ["menu", "key"].contains(a.kind) ? "this in \(a.kind)" : "exactly this in action"), and do exactly that right after a yes: a yes is for one step, and ends when anything else is done first"
+            return "NOT DONE: \(what) \(k.words)\(also), so the user has to agree first. Set everything else, then call ask_user with \(a.kind == "click" && a.id != nil && a.reply == "" ? "the id of this control" : front == nil ? "this action" : ["menu", "key"].contains(a.kind) ? "this in \(a.kind)" : "exactly this in action"), and do exactly that right after a yes: a yes is for one step, and ends when anything else is done first"
         case .unsure(let k):
             if a.harmless { return nil }
             if try await allowed(k) { return nil }
@@ -1445,6 +1468,7 @@ package final class Session {
             detail = "drags \(thing.isEmpty ? "something " : thing)in \(place) \(there.isEmpty ? "to another place" : "onto \(Words.quote(there))")"
         }
         else if action != nil, press.kind == "set" || press.kind == "type" { detail = "enters \(step) \(thing.isEmpty ? "" : "into \(thing)")in \(place)" }
+        else if press.reply != "" { detail = "enters \(step) for \(Words.quote(c.name)) on \(place)" }
         else if !c.name.isEmpty { detail = c.role == "field" || c.role == "textbox" ? (c.isGuess ? "" : c.submits.map { "presses \(Words.quote($0)) with Return, " } ?? "") + "in \(Words.quote(c.name)) on \(place)" : "presses \(Words.quote(c.name)) on \(place)" }
         // Nobody knows it for sure, and it is said like that.
         if c.isGuess, let s = c.submits { detail += (press.kind == "key" ? ", and that may press " : ", where Return may press ") + (s.isEmpty ? "a button that isn't known" : Words.quote(s)) }

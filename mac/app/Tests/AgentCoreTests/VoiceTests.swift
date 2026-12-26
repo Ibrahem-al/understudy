@@ -34,6 +34,22 @@ private final class Caller: @unchecked Sendable {
 @MainActor @Suite(.serialized) struct VoiceTests {
     private func path() -> String { "/tmp/us-v\(UInt32.random(in: 0...(.max))).sock" }
 
+    @Test func playingOnlyReportsSoundWhenMediaIsAvailable() async throws {
+        let p = path(), (_, line) = try line(p), c = Caller(p)
+        defer { line.close() }
+        line.can = ["front", "media"]
+        line.isSilent = { false }
+        c.say(["id": 1, "do": "playing"])
+        #expect(await c.hear()["playing"] as? Bool == true)
+        line.isSilent = { true }
+        c.say(["id": 2, "do": "playing"])
+        #expect(await c.hear()["playing"] as? Bool == false)
+        line.can = []
+        line.isSilent = { Issue.record("media is off"); return false }
+        c.say(["id": 3, "do": "playing"])
+        #expect(await c.hear()["playing"] as? Bool != true)
+    }
+
     /// What the user has only probably said is no task, and nobody sees it.
     @Test func whatIsOnlyExpectedIsNoTask() async throws {
         let p = path(), desk = Desk(file: nil) { _, _ in .init(state: .done, answer: "Done.") }, line = VoiceLine(desk: desk, path: p) { _ in nil }
@@ -54,6 +70,22 @@ private final class Caller: @unchecked Sendable {
         c.say(["id": 4, "do": "task", "goal": "Look up the ferry times.", "later": true])
         #expect(await c.hear()["task"] as? Int != nil && came == 2)
         line.close()
+    }
+
+    /// "Use Claude when you talk" is off: nothing they say becomes a task, whatever the voice sends, and nothing is thought about ahead of time either.
+    @Test func withClaudeOffNothingSaidIsDone() async throws {
+        let p = path(), desk = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(30)); return .init(state: .done, answer: "") }
+        var warmed = 0, expected: [String] = []
+        let line = VoiceLine(desk: desk, path: p, warm: { warmed += 1 }) { _ in nil }
+        line.maybe = { expected.append($0) }
+        line.takesTasks = { false }
+        try line.open()
+        let c = Caller(p), typed = desk.add("find a hotel", from: "You", byUser: true).id
+        for d in [["do": "warm"], ["do": "maybe", "goal": "play music on Spotify"], ["do": "status"]] { c.say(d); #expect(await c.hear()["error"] == nil, "\(d)") }
+        for d in [["do": "task", "goal": "play music on Spotify"], ["do": "task", "goal": "close all tabs"], ["do": "tell", "task": typed, "text": "by the sea"], ["do": "resume"]] as [[String: Any]] { c.say(d); #expect(await c.hear()["error"] is String, "\(d)") }
+        #expect(desk.jobs.map(\.id) == [typed] && desk.job(typed)?.added == nil && desk.job(typed)?.state == .working && warmed == 0 && expected == [""])
+        line.close()
+        desk.stopAll()
     }
     @Test func aSpokenTaskIsTheUsersAndOnlyTheScreenSaysYes() async throws {
         let p = path(), desk = Desk(file: nil) { j, ask in
@@ -310,17 +342,17 @@ private final class Caller: @unchecked Sendable {
         #expect(line.call == nil && line.problem.isEmpty)
         line.close()
     }
-    /// The key while it speaks: silence, and the call goes on. Everywhere else, and with a voice that doesn't know it, the key ends the call.
+    /// The key while it speaks: silence, and the call goes on. While it thinks, keep the wish and switch off the microphone.
     @Test func theKeyCutsItShort() async throws {
         let p = path(), (_, line) = try line(p), c = Caller(p)
-        c.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing", "quiet"]])
+        c.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing", "quiet", "micOff"]])
         _ = await c.hear()
         #expect(!line.silence(), "there is no call")
         line.startCall()
         let n = try #require(await c.hear()["call"] as? Int)
         func say(_ s: String, _ n: Int) async { c.say(["id": 5, "do": "call", "call": n, "state": s]); while let h = Optional(await c.hear()), !h.isEmpty, h["id"] as? Int != 5 {} }
         #expect(!line.silence(), "it is still starting")
-        for s in ["listening", "thinking"] { await say(s, n); #expect(!line.silence(), "\(s)") }
+        await say("listening", n); #expect(!line.silence())
         for _ in 0..<2 {
             await say("speaking", n)
             #expect(line.silence())
@@ -329,6 +361,10 @@ private final class Caller: @unchecked Sendable {
             #expect(!line.silence(), "it goes on speaking all the same, so the key ends the call")
             await say("listening", n)
         }
+        await say("thinking", n)
+        try #require(line.silence())
+        let event = await c.hear()
+        #expect(event["event"] as? String == "micOff" && event["call"] as? Int == n && line.call?.number == n)
         await say("resting", n)
         #expect(!line.silence())
         line.close()
@@ -340,6 +376,10 @@ private final class Caller: @unchecked Sendable {
         d.say(["id": 5, "do": "call", "call": m, "state": "speaking"])
         _ = await d.hear()
         #expect(old.call?.state == .speaking && !old.silence())
+        d.say(["id": 6, "do": "call", "call": m, "state": "thinking"])
+        _ = await d.hear()
+        try #require(old.silence())
+        #expect(await d.hear()["event"] as? String == "typing")
         old.close()
     }
     /// What the voice itself costs counts for the user's limits, and they read why it has no answer while the call goes on.
@@ -353,6 +393,13 @@ private final class Caller: @unchecked Sendable {
         var good = 0
         for _ in 0..<4 { if await c.hear()["ok"] as? Bool == true { good += 1 } }
         #expect(good == 2 && all.count == 1 && abs(all[0] - 0.0004321) < 1e-9)
+        // It hears once that a limit is used up, and that there is room again. A voice that comes later hears it at the start.
+        for l in ["day", "day", nil, "month"] as [String?] { line.limit = l }
+        for l in ["day", nil, "month"] as [String?] { let e = await c.hear(); #expect(e["event"] as? String == "limit" && e["reached"] as? String == l, "\(e)") }
+        c.say(["id": 20, "do": "hello", "version": 5, "can": ["rest", "typing"]])
+        #expect(await c.hear()["limit"] as? String == "month")
+        line.limit = nil
+        _ = await c.hear()
         line.startCall()
         let n = try #require(await c.hear()["call"] as? Int)
         c.say(["id": 2, "do": "call", "call": n, "state": "listening", "problem": "There is no connection to the internet."])
@@ -404,6 +451,42 @@ private final class Caller: @unchecked Sendable {
         #expect(await d.hear()["listen"] == nil && old.call == nil && old.problem.isEmpty)
         old.close()
     }
+
+    /// A typed correction to a task the call already follows ends waiting for typing without subscribing twice.
+    @Test func typedEditToFollowedTaskEndsTypingWithoutDuplicate() async throws {
+        let p = path()
+        var finish = false
+        let desk = Desk(file: nil) { _, _ in
+            while !finish, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            return .init(state: .done, answer: "Direct flights found.")
+        }
+        let line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        defer { line.close(); desk.stopAll() }
+        let c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5, "can": ["rest", "typing"]])
+        _ = await c.hear()
+        line.startCall()
+        let n = try #require(await c.hear()["call"] as? Int)
+        c.say(["id": 2, "do": "call", "call": n, "state": "listening"])
+        _ = await c.hear()
+        c.say(["id": 3, "do": "task", "goal": "Search flights"])
+        let id = try #require(await c.hear()["task"] as? Int)
+        line.typing()
+        #expect(await c.hear()["event"] as? String == "typing")
+        c.say(["id": 4, "do": "call", "call": n, "state": "resting"])
+        _ = await c.hear()
+        #expect(desk.tell(id, "only direct flights"))
+        line.typed(id)
+        let typed = await c.hear()
+        #expect(typed["event"] as? String == "typed" && (typed["task"] as? [String: Any])?["task"] as? Int == id, "\(typed)")
+        finish = true
+        let done = await c.hear()
+        #expect(done["event"] as? String == "done" && done["task"] as? Int == id, "\(done)")
+        c.say(["id": 5, "do": "status"])
+        #expect(await c.hear()["id"] as? Int == 5, "done was sent only once")
+    }
     /// Talk Back is started for it, and its hello gets the call. Without an answer the microphone is off again.
     @Test func aCallThatHasToWakeTalkBack() async throws {
         let p = path(), (_, line) = try line(p, patience: 0.6)
@@ -441,7 +524,7 @@ private final class Caller: @unchecked Sendable {
         let line = VoiceLine(desk: desk, path: p) { _ in nil }
         var shown: [Int] = []
         desk.changed = { line.update() }
-        line.show = { shown.append($0); desk.wasOpened($0) }
+        line.show = { shown.append($0); desk.wasOpened($0); return true }
         try line.open()
         let c = Caller(p)
         func ended() async -> [String: Any] { while true { let e = await c.hear(); if e["event"] as? String == "done" || e.isEmpty { return e } } }
@@ -466,6 +549,29 @@ private final class Caller: @unchecked Sendable {
         desk.end(turn.id, "done")
         c.say(["id": 6, "do": "task", "goal": "Find cats", "background": true])
         #expect(await ended()["opened"] == nil)
+        line.close()
+    }
+
+    /// "Open it": they hear that it's open only when it is, that it's on its way when that takes long, and later that it didn't come.
+    @Test(arguments: [true, false]) func openIsSaidOnlyOfWhatIsOpen(comes: Bool) async throws {
+        let p = path(), desk = Desk(file: nil) { _, _ in .init(state: .done, answer: "Found it.", page: "https://example.com/") }, line = VoiceLine(desk: desk, path: p) { _ in nil }
+        var takes = 0.0
+        line.show = { _ in try? await Task.sleep(for: .seconds(takes)); return comes }
+        line.untilOpen = 0.2
+        try line.open()
+        let c = Caller(p), id = desk.add("Find me a video about cats", from: "You", byUser: true).id
+        for _ in 0..<300 where desk.job(id)?.state != .done { try await Task.sleep(for: .milliseconds(10)) }
+        c.say(["id": 1, "do": "open", "task": id])
+        let r = await c.hear()
+        #expect(r["id"] as? Int == 1 && r["pending"] == nil && (r["ok"] as? Bool == true) == comes && (r["error"] is String) == !comes, "\(r)")
+        takes = 0.6
+        c.say(["id": 2, "do": "open", "task": id])
+        let slow = await c.hear()
+        #expect(slow["id"] as? Int == 2 && slow["pending"] as? Bool == true && slow["error"] == nil, "\(slow)")
+        if !comes { let e = await c.hear(); #expect(e["event"] as? String == "unopened" && e["task"] as? Int == id, "\(e)") }
+        try await Task.sleep(for: .milliseconds(600))
+        c.say(["id": 3, "do": "status"])
+        #expect(await c.hear()["id"] as? Int == 3, "each is answered once")
         line.close()
     }
 
@@ -542,6 +648,162 @@ private final class Caller: @unchecked Sendable {
         #expect(!events.contains { $0["task"] as? Int == typed || $0["task"] as? Int == theirs }, "it reads out only what was spoken")
         all = await ask(["do": "status"])["tasks"] as? [[String: Any]] ?? []
         #expect(all.contains { $0["task"] as? Int == a && $0["answer"] as? String == "ready" }, "and can still say how it ended")
+        line.close()
+        desk.stopAll()
+    }
+
+    /// They have typed a task, and then change it by voice: from then on it belongs to the call, and they hear how it ends. Of the other typed one they don't.
+    @Test func aTypedTaskThatIsChangedByVoice() async throws {
+        let p = path()
+        var finish = false
+        let desk = Desk(file: nil) { _, _ in while !finish, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }; return .init(state: .done, answer: "Which one, the blue or the green?") }, line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        let id = desk.add("find a chair", from: "You", byUser: true).id, other = desk.add("find a lamp", from: "You", byUser: true).id, c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5])
+        #expect((await c.hear()["tasks"] as? [[String: Any]])?.count == 2)
+        for n in [2, 3] { c.say(["id": n, "do": "tell", "task": id, "text": "only blue ones"]); #expect(await c.hear()["ok"] as? Bool == true) }
+        finish = true
+        let e = await c.hear()
+        #expect(e["event"] as? String == "done" && e["task"] as? Int == id && (e["answer"] as? String)?.hasPrefix("Which one, the blue or the green?") == true, "\(e)")
+        for _ in 0..<300 where desk.job(other)?.state != .done { try await Task.sleep(for: .milliseconds(10)) }
+        c.say(["id": 4, "do": "status"])
+        #expect(await c.hear()["id"] as? Int == 4, "told once, and nothing of the other one")
+        line.close()
+    }
+
+    /// Starting a previously typed kept or paused task by voice subscribes it to the call without touching unrelated typed tasks.
+    @Test func typedTasksStartedBySpokenGoAnnounceTheirEnd() async throws {
+        let p = path()
+        var finish: Set<Int> = []
+        let desk = Desk(file: nil) { j, _ in
+            while !finish.contains(j.id), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            return .init(state: .done, answer: "Done \(j.goal).")
+        }
+        let line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        defer { line.close(); desk.stopAll() }
+        let kept = desk.add("Find train times", from: "You", byUser: true, later: true).id
+        let running = desk.add("Check the weather", from: "You", byUser: true).id
+        let c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5])
+        _ = await c.hear()
+        c.say(["id": 2, "do": "resume", "task": kept])
+        #expect((await c.hear()["tasks"] as? [Int]) == [kept])
+        finish.insert(running); finish.insert(kept)
+        let done1 = await c.hear()
+        #expect(done1["event"] as? String == "done" && done1["task"] as? Int == kept, "\(done1)")
+        for _ in 0..<300 where desk.job(running)?.state != .done { try await Task.sleep(for: .milliseconds(10)) }
+        c.say(["id": 3, "do": "status"])
+        #expect(await c.hear()["id"] as? Int == 3, "running typed task was not subscribed")
+        // Starting all kept tasks with later: true subscribes each of them once.
+        let k1 = desk.add("Check flights", from: "You", byUser: true, later: true).id
+        let k2 = desk.add("Check hotels", from: "You", byUser: true, later: true).id
+        let other = desk.add("Open Notes", from: "You", byUser: true).id
+        c.say(["id": 4, "do": "resume", "later": true])
+        #expect((await c.hear()["tasks"] as? [Int]) == [k1, k2])
+        finish.formUnion([k1, k2, other])
+        var got: [Int] = []
+        while got.count < 2 {
+            let e = await c.hear()
+            if e["event"] as? String == "done", let t = e["task"] as? Int { got.append(t) }
+            else if e.isEmpty { break }
+        }
+        #expect(Set(got) == [k1, k2], "\(got)")
+        for _ in 0..<300 where desk.job(other)?.state != .done { try await Task.sleep(for: .milliseconds(10)) }
+        c.say(["id": 5, "do": "status"])
+        #expect(await c.hear()["id"] as? Int == 5, "unrelated typed task stays silent")
+    }
+
+    /// Saying "Go on" right after a restart resumes a cut-off chain in order instead of only its last step.
+    @Test func spokenGoOnAfterRelaunchKeepsChainOrder() async throws {
+        let p = path(), file = FileManager.default.temporaryDirectory.appendingPathComponent("us-goon-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        func make() -> Desk { Desk(file: file) { _, _ in try? await Task.sleep(for: .seconds(5)); return .init(state: .stopped, answer: "Stopped.") } }
+        let before = make()
+        let a = before.add("Find and open the museum site", from: "You", byUser: true)
+        _ = before.add("Close this tab", from: "You", byUser: true, after: a.id)
+        before.shutDown()
+        let desk = make(), line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        defer { line.close(); desk.stopAll() }
+        let c = Caller(p)
+        c.say(["id": 1, "do": "task", "goal": "Go on"])
+        let r = await c.hear()
+        let first = try #require(r["task"] as? Int)
+        #expect(desk.job(first)?.goal == a.goal && desk.cutOff.isEmpty)
+        #expect(desk.active.map(\.goal) == [a.goal])
+        #expect(desk.waiting.map(\.goal) == ["Close this tab"] && desk.waiting.first?.after == first)
+    }
+
+    /// "Go on" for a chain, said or typed during a call: the voice hears when the second one begins, and how each of them ends, once.
+    @Test(arguments: ["said", "meant", "typed"]) func aChainThatGoesOnBelongsToTheCall(_ how: String) async throws {
+        let p = path()
+        var isDown = true, finish = false
+        let desk = Desk(file: nil) { j, _ in
+            if isDown { return .init(state: .failed, answer: "No connection.", isCut: true) }
+            while !finish, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            return .init(state: .done, answer: "Done \(j.goal).")
+        }
+        let line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        defer { line.close(); desk.stopAll() }
+        let a = desk.add("Open the museum site", from: "You", byUser: true), b = desk.add("Find its opening hours", from: "You", byUser: true, after: a.id)
+        for _ in 0..<300 where desk.job(b.id)?.state.over != true { try await Task.sleep(for: .milliseconds(10)) }
+        isDown = false
+        let c = Caller(p)
+        c.say(["id": 1, "do": "hello", "version": 5])
+        _ = await c.hear()
+        let last = b.id
+        if how == "typed" {
+            line.startCall()
+            _ = await c.hear()
+            desk.typed("Go on"); line.typed(since: last)
+        } else {
+            c.say(how == "said" ? ["id": 3, "do": "task", "goal": "Go on"] : ["id": 3, "do": "resume", "task": b.id])
+            let r = await c.hear()
+            #expect(how == "said" ? r["task"] as? Int == last + 1 : r["tasks"] as? [Int] == [last + 1, last + 2], "\(r)")
+        }
+        #expect(desk.jobs.filter { $0.id > last }.map(\.goal) == ["Open the museum site", "Find its opening hours"])
+        finish = true
+        var got: [String] = []
+        while !got.contains("done \(last + 2)"), got.count < 20, case let e = await c.hear(), !e.isEmpty { got.append("\(e["event"] ?? "?") \(e["task"] as? Int ?? (e["task"] as? [String: Any])?["task"] as? Int ?? 0)") }
+        #expect(got.filter { $0.hasPrefix("done") } == ["done \(last + 1)", "done \(last + 2)"], "\(got)")
+        #expect(got.filter { $0 == "started \(last + 2)" }.count == 1, "\(got)")
+        #expect(got.contains("started \(last + 1)") == (how == "meant"), "it can't know of that one otherwise: \(got)")
+        #expect(got.filter { $0.hasPrefix("typed") } == (how == "typed" ? ["typed \(last + 1)", "typed \(last + 2)"] : []), "\(got)")
+    }
+
+    /// "When both are finished, close all tabs": not while one of the two is still at it, and not at all when one of them didn't work.
+    @Test func whatComesAfterSeveral() async throws {
+        let p = path(), file = FileManager.default.temporaryDirectory.appendingPathComponent("us-\(UInt32.random(in: 0...(.max))).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var end: [Int: Job.State] = [:]
+        let desk = Desk(file: file) { j, _ in while end[j.id] == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }; return .init(state: end[j.id] ?? .stopped, answer: "") }
+        let line = VoiceLine(desk: desk, path: p) { _ in nil }
+        desk.changed = { line.update() }
+        try line.open()
+        let c = Caller(p)
+        func ask(_ a: [String: Any]) async -> [String: Any] { c.say(a.merging(["id": 9]) { x, _ in x }); while true { let r = await c.hear(); if r["id"] != nil || r.isEmpty { return r } } }
+        func over(_ id: Int, _ s: Job.State) async { end[id] = s; for _ in 0..<300 where desk.job(id)?.state.over != true { try? await Task.sleep(for: .milliseconds(10)) }; #expect(desk.job(id)?.state == s) }
+        func task(_ goal: String, _ more: [String: Any] = [:]) async throws -> Int { try #require(await ask(["do": "task", "goal": goal].merging(more) { x, _ in x })["task"] as? Int) }
+        for fails in [false, true] {
+            let slow = try await task("find a flight"), quick = try await task("find a hotel"), last = try await task("close all tabs", ["after": [slow, quick]])
+            #expect(desk.job(last)?.state == .waiting && desk.job(last)?.why.contains("find a flight") == true)
+            let own = try await task("play music")
+            #expect(desk.job(own)?.state == .working, "it waits for none of them")
+            await over(quick, .done)
+            #expect(desk.job(last)?.state == .waiting && desk.job(last)?.started == nil, "the other one is still at it")
+            // It is still known after a start of the app what it waits for.
+            #expect(try JSONDecoder().decode([Job].self, from: Data(contentsOf: file)).first { $0.id == last }?.firsts == [slow, quick])
+            await over(slow, fails ? .failed : .done)
+            if fails { #expect(desk.job(last)?.state == .stopped && desk.job(last)?.started == nil) } else { #expect(desk.job(last)?.state == .working); await over(last, .done) }
+            await over(own, .done)
+        }
+        #expect(await ask(["do": "task", "goal": "x", "after": [1, 999]])["error"] is String)
         line.close()
         desk.stopAll()
     }

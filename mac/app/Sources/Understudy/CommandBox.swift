@@ -64,7 +64,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// What was typed, and the task it belongs to, if it adds to one.
     var entered: (String, _ to: Int?) -> Void = { _, _ in }, opened: () -> Void = {}
     /// Set together, all for the list. `move` counts places in line from 1.
-    var lines: () -> [TaskLine] = { [] }, move: (Int, _ by: Int) -> Void = { _, _ in }, pause: (Int, Bool) -> Void = { _, _ in }, stop: (Int) -> Void = { _ in }, stopAll: () -> Void = {}
+    var lines: () -> [TaskLine] = { [] }, canContinue: (Int) -> Bool = { _ in false }, move: (Int, _ by: Int) -> Void = { _, _ in }, pause: (Int, Bool) -> Void = { _, _ in }, stop: (Int) -> Void = { _ in }, stopAll: () -> Void = {}
     private var rows: [Int: TaskRow] = [:], order: [Int] = [], adding: TaskLine?
     private let list = NSStackView(), more = Look.label("", 13, .regular, Look.grey)
     private static let most = 6
@@ -76,7 +76,20 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Earlier tasks, newest first, for the up arrow.
     var earlier: () -> [String] = { [] }
     private let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: Look.width, height: 120), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-    private let field = NSTextField(), flat: Bool
+    /// Tells when all of its text is replaced at once, as by typing over what is selected when the box opens.
+    private final class Field: NSTextField, NSTextViewDelegate {
+        var isReplaced: () -> Void = {}
+        @objc(textView:shouldChangeTextInRange:replacementString:)
+        func textView(_ v: NSTextView, shouldChangeTextIn r: NSRange, replacementString _: String?) -> Bool {
+            if r.length > 0, r.length == (v.string as NSString).length { isReplaced() }
+            return true
+        }
+    }
+    private let field = Field(), flat: Bool
+    /// The box was opened again with a correction still in it, or the task it belonged to has ended.
+    private var isOld = false, isEnded = false
+    /// Which task the field is adding to, or that the task ended before the edit was sent.
+    private let target = Look.label("", 13, .medium, Look.grey)
     /// The upper line, left and right of the notch: what it does, and what the user can do.
     private let micro = Look.icon("microphone.fill", 13, Look.blue, "Microphone"), voice = Wave(5, 14, Look.green, thick: 3, space: 3, words: "speaking"), ring = Ring(14), state = Look.label("", 13, .semibold), key = NSStackView(), hint = Look.label("", 13, .medium, Look.grey)
     /// The call, when one is on: the words it heard and what it says.
@@ -130,6 +143,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.setAccessibilityLabel("Task")
+        field.isReplaced = { [weak self] in if let self, isOld || isEnded { add(to: nil) } }
         let back = Rounded(Look.field, 22), inside = Look.width - 2 * Look.side
         field.translatesAutoresizingMaskIntoConstraints = false
         back.addSubview(field)
@@ -150,7 +164,8 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         wave.translatesAutoresizingMaskIntoConstraints = false
         waving.addSubview(wave)
         self.waving = waving
-        let all = NSStackView(views: [top, waving, heard, said, back, list, foot, tasks])
+        target.isHidden = true
+        let all = NSStackView(views: [top, waving, heard, said, back, target, list, foot, tasks])
         (all.orientation, all.alignment, all.spacing) = (.vertical, .leading, 14)
         all.setCustomSpacing(8, after: top)
         all.setCustomSpacing(10, after: back)
@@ -162,7 +177,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             head, top.widthAnchor.constraint(equalToConstant: inside), left.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: -6), right.trailingAnchor.constraint(equalTo: top.trailingAnchor, constant: 6),
             waving.widthAnchor.constraint(equalToConstant: inside), waving.heightAnchor.constraint(equalTo: wave.heightAnchor), wave.centerXAnchor.constraint(equalTo: waving.centerXAnchor), wave.centerYAnchor.constraint(equalTo: waving.centerYAnchor),
             back.widthAnchor.constraint(equalToConstant: inside), back.heightAnchor.constraint(equalToConstant: 44), field.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: 18), field.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -8), field.centerYAnchor.constraint(equalTo: back.centerYAnchor), button.trailingAnchor.constraint(equalTo: back.trailingAnchor, constant: -6), button.centerYAnchor.constraint(equalTo: back.centerYAnchor),
-            list.widthAnchor.constraint(equalToConstant: inside), foot.widthAnchor.constraint(equalToConstant: inside), all.widthAnchor.constraint(equalToConstant: Look.width),
+            list.widthAnchor.constraint(equalToConstant: inside), target.widthAnchor.constraint(equalToConstant: inside), foot.widthAnchor.constraint(equalToConstant: inside), all.widthAnchor.constraint(equalToConstant: Look.width),
             tasks.widthAnchor.constraint(equalToConstant: inside), tasks.heightAnchor.constraint(equalToConstant: 20), tasksText.leadingAnchor.constraint(equalTo: tasks.leadingAnchor), tasksText.centerYAnchor.constraint(equalTo: tasks.centerYAnchor),
         ])
         let s = Shape(all, top: 0, bottom: 30)
@@ -221,7 +236,7 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         button.isHidden = hides
         (voice.isHidden, ring.isHidden) = (!isSpeaking, isSpeaking || call?.state != .thinking && (call?.isOpen != false || running == 0))
         let press = talkKey()
-        let words = isTalking ? call?.state == .speaking ? "Talk over it any time" : "ends it" : call == nil && !all.isEmpty ? summary : press == nil ? "" : call == nil && !problem.isEmpty ? "to close" : "to talk"
+        let words = isTalking ? call?.state == .speaking ? "Talk over it any time" : call?.state == .thinking ? "mic off" : "ends it" : call == nil && !all.isEmpty ? summary : press == nil ? "" : call == nil && !problem.isEmpty ? "to close" : "to talk"
         hint.stringValue = words
         for v in key.arrangedSubviews { v.removeFromSuperview() }
         if let press, isTalking ? call?.state != .speaking : call != nil || all.isEmpty { key.addArrangedSubview(KeyCap(press)) }
@@ -247,7 +262,14 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             for r in order.compactMap({ rows[$0] }) { list.addArrangedSubview(r); r.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true }
         }
         (list.isHidden, foot.isHidden, more.stringValue) = (order.isEmpty, order.isEmpty || all.count < 2, all.count > Self.most ? "and \(all.count - Self.most) more" : "")
-        if let a = adding, !all.contains(where: { $0.id == a.id }) { add(to: nil) } // it has ended meanwhile
+        if let a = adding {
+            let live = all.first { $0.id == a.id }
+            if live == nil, isEmpty { add(to: nil) } else {
+                if let live { adding = live }
+                isEnded = live == nil
+                showTarget()
+            }
+        }
         top()
         fit()
     }
@@ -271,23 +293,36 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.makeFirstResponder(field)
     }
     /// What is typed next belongs to this task, or is a task of its own again.
-    private func add(to l: TaskLine?) {
-        adding = l
+    func add(to l: TaskLine?) {
+        (adding, isOld, isEnded) = (l, false, false)
         field.placeholderString = l.map { "Add or change: \($0.title.prefix(60))" } ?? usual
+        showTarget()
+        fit()
+    }
+    private func showTarget() {
+        guard let a = adding else { target.isHidden = true; return }
+        target.isHidden = false
+        target.textColor = isEnded ? Look.amber : Look.grey
+        target.stringValue = isEnded ? "“\(a.title.prefix(50))” ended. Return \(canContinue(a.id) ? "goes on with it" : "starts a new task")." : "For: \(a.title.prefix(60))"
     }
 
     /// Its upper line is as high as the menu bar, so that it stands beside the notch.
     func sit(under bar: CGFloat) { head?.constant = max(bar, 37) }
     func toggle() { panel.isVisible ? close() : open() }
 
+    func prepare() {
+        back = -1
+        showsList = !isTalking
+        if isEmpty { add(to: nil) }
+        isOld = adding != nil
+        update()
+    }
+
     func open() {
         // At the notch of the screen the pointer is on, or at the upper edge of one without a notch.
         let p = NSEvent.mouseLocation, screen = NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main ?? NSScreen.screens[0], perch = Perch(screen)
         sit(under: perch.bar)
-        back = -1
-        showsList = !isTalking
-        add(to: nil)
-        update()
+        prepare()
         panel.setFrame(perch.hanging(NSSize(width: Look.width, height: ceil(shape?.fittingSize.height ?? 120))), display: true)
         panel.makeKeyAndOrderFront(nil)
         button.hold()
@@ -318,8 +353,9 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
             // What comes of it is said out loud, so the call goes on without the box.
             call == nil ? close() : call?.isOpen == false || hasTyped ? goAway() : ()
             entered(t, to)
-        case #selector(NSResponder.cancelOperation(_:)): adding == nil || call != nil ? close() : add(to: nil) // during a call it always switches the microphone off
+        case #selector(NSResponder.cancelOperation(_:)): adding == nil || call != nil || !isEmpty ? close() : add(to: nil) // during a call it always switches the microphone off
         case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+            guard adding == nil else { return false }
             let list = earlier()
             back = min(max(back + (s == #selector(NSResponder.moveUp(_:)) ? 1 : -1), -1), list.count - 1)
             field.stringValue = back < 0 ? "" : list[back]
@@ -329,7 +365,10 @@ final class CommandBox: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         return true
     }
-    func controlTextDidChange(_: Notification) { type() }
+    func controlTextDidChange(_: Notification) {
+        if isEmpty, adding != nil { add(to: nil) }
+        type()
+    }
     private func type() { if call != nil, !isEmpty { hasTyped = true; typing() } }
 }
 

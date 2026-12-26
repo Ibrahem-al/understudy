@@ -154,6 +154,7 @@ package final class Commands {
         if !t.note.isEmpty { d["note"] = t.note }
         if t.state == .granted, let u = t.until { d["seconds_left"] = max(0, Int(u.timeIntervalSinceNow)) }
         if t.isPaused { (d["state"], d["note"]) = ("paused", "the user is using the Mac themselves; don't touch anything until they let you go on") }
+        else if t.job.map(desk.isPaused) == true { (d["state"], d["note"]) = ("paused", "the user has paused it; don't touch anything until they let you go on") }
         return d
     }
 
@@ -424,7 +425,7 @@ package final class Commands {
         }
         r.phase = .opening
         h.pass.begin()
-        if desk.turn(r.turn)?.isPaused == true { h.pass.pause() }
+        if let t = desk.turn(r.turn), desk.isTurnPaused(t) { h.pass.pause() }
         // It is still there when it couldn't be saved after the turn before.
         if h.session.isOnScreen(r.window) { r.result = .init(text: "Window \(r.window) is still on the user's screen.") } else { await move(h.pass) }
         guard h.session.isOnScreen(r.window) else { return desk.end(r.turn, "the window could not be brought to the screen") }

@@ -309,31 +309,40 @@ package enum Words {
     }
     /// Whether the user has put this off themselves: "find me a flight later", "add … to the queue". Then what is left without those words, otherwise nil. Everything else is
     /// for now, also what only sounds like it, such as a video for "watch later", a reminder or the queue of a music player.
-    package static func later(_ s: String) -> String? {
+    package static func later(_ s: String) -> String? { deferred(s)?.goal }
+    /// Like `later`, also telling whether the user made it depend on the running task finishing ("when that's finished").
+    package static func deferred(_ s: String) -> (goal: String, after: Bool)? {
         // "Find a flight later, nvm open it now" is for now, and "open it, no wait, do it later" isn't.
-        if let (before, now) = instead(s), !before.isEmpty { return later(now).map { ["do it", "do that"].contains($0.lowercased()) ? before.prefix(1).uppercased() + before.dropFirst() : $0 } }
-        let t = clean(s), done = #"(?:when|once|after) (?:you(?:'re| are|’re)|(?:that|this|it)(?:'s|’s| is)|you(?:'ve| have|’ve)) (?:done|finished|through|ready)(?: with (?:that|this|it|everything|the (?:other|rest)[^,.]*))?"#, put = #"(?:add|put|queue|line)(?: up)?"#
+        if let (before, now) = instead(s), !before.isEmpty { return deferred(now).map { (["do it", "do that"].contains($0.goal.lowercased()) ? before.prefix(1).uppercased() + before.dropFirst() : $0.goal, $0.after) } }
+        let t = clean(s), done = #"(?:when|once|after) (?:you(?:'re| are|’re|'ve| have|’ve)|(?:that|this|it|everything)(?:'s|’s| is)|(?:they(?:'re|’re| are)|(?:(?:both|all)(?: of (?:them|that|it))?|those) are)(?: (?:both|all))?) (?:done|finished|through|ready)(?: with (?:that|this|it|both|them|everything|the (?:other|rest)[^,.]*))?"#, put = #"(?:add|put|queue|line)(?: up)?"#
         // The list of this app, and not one of theirs, such as what they have to do or buy: "the list" alone is theirs.
         let place = #"(?:to|on|in|at) (?:(?:the |my |your )?(?:very )?(?:(?:end|back|bottom) of (?:the |my |your )?)?(?:queue|line|waiting list)|(?:the (?:end|back|bottom) of )?(?:your (?:task )?list|the task list)|(?:the (?:end|back|bottom) of )?your tasks)"#, polite = #"(?:(?:ok|okay|hey|please|and|then|also|can you|could you|just),? )*"#, end = #"(?:,? (?:please|for me|thanks|thank you))*[.!?]*$"#
         // "Tell Grace I'll call her later": that is part of what they want said.
         let isSaid = #"\b(i|we|you|he|she|it|they)( |['’])(ll|d|m|re|s|am|are|is|can|can['’]t|could|would|should|may|might|have|has|want|need)\b|\b(tell|say|reply|answer|write|send|message|email)\b.*\b(i|we|he|she|they)\b|\btell .*\bto \w|\b(until|till|not)$"#
         func rest(_ p: String, _ n: Int = 1) -> String? {
             guard let m = matches("^" + polite + p, t).first, m.count > n else { return nil }
-            let g = m[n].trimmingCharacters(in: .init(charactersIn: " ,.;:-–—")), isTask = g.range(of: "^" + polite + verb, options: [.regularExpression, .caseInsensitive]) != nil
+            let g = m[n].trimmingCharacters(in: .init(charactersIn: " ,.;:-–—")), isTask = g.range(of: "^" + polite + verb, options: [.regularExpression, .caseInsensitive]) != nil || quick(g) != nil
             return isTask ? g.prefix(1).uppercased() + g.dropFirst() : nil
         }
         guard t.range(of: #"\b(remind|reminder|alarm|timer|snooze|sooner or later|watch later|read later|buy later|for later|later (today|tonight|this|that|in|on|at|than|version|episode|one|date|train|flight)|(see|talk to|call|text) you later|(talk|speak|chat|catch up|ttyl) later|(message|text|dm|tell|e-?mail|send|reply to|answer|write|write to) (my )?(?!(?:the|a|an|it|this|that|them|down|up|my|me)\b)[\w'’]+(,? | (?!(?:the|an?|my|his|her|their|our|your|that|this|it|some)\b)[\w'’]+, )(let['’]?s|maybe|probably|ok|okay|sure|yes|no|not|sorry|thanks|call|meet|come|hey|hi)\b[^.;!?]* later|\w+ (minutes?|hours?|days?|weeks?|months?|years?) later)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
-        if let g = rest(#"(?:later(?: on)?|after that|afterwards|"# + done + #"),? (.+?)"# + end) ?? rest(#"(.+?),? (?:do (?:it|that) )?"# + done + end), g.range(of: isSaid, options: [.regularExpression, .caseInsensitive]) == nil || t.range(of: "^" + polite + "(?:later|after|when|once)", options: [.regularExpression, .caseInsensitive]) != nil { return g }
+        if let g = rest(done + #",? (.+?)"# + end) ?? rest(#"(.+?),? (?:do (?:it|that) )?"# + done + end), g.range(of: isSaid, options: [.regularExpression, .caseInsensitive]) == nil || t.range(of: "^" + polite + "(?:after|when|once)", options: [.regularExpression, .caseInsensitive]) != nil { return (g, true) }
+        if let g = rest(#"(?:later(?: on)?|after that|afterwards),? (.+?)"# + end), g.range(of: isSaid, options: [.regularExpression, .caseInsensitive]) == nil || t.range(of: "^" + polite + "(?:later|after)", options: [.regularExpression, .caseInsensitive]) != nil { return (g, false) }
         // "Check if it's going to rain later" and "find a place that's open later" are about later, and for now.
-        if let g = rest(#"(.+?),? (?:later(?: on)?|after that|afterwards)"# + end), g.range(of: #"\b(if|whether|what|when|who|whose|whom|which|where|why|how|that's|going to|gonna|will|was|were|happen(s|ed|ing)?|leaving|starting|playing|showing|airing|arriving|coming|opening|closing|streaming)\b|\w \w*\bopen$|(is|are|'s|’s|be|stays?|still) open\b|"# + isSaid, options: [.regularExpression, .caseInsensitive]) == nil { return g }
+        if let g = rest(#"(.+?),? (?:later(?: on)?|after that|afterwards)"# + end), g.range(of: #"\b(if|whether|what|when|who|whose|whom|which|where|why|how|that's|going to|gonna|will|was|were|happen(s|ed|ing)?|leaving|starting|playing|showing|airing|arriving|coming|opening|closing|streaming)\b|\w \w*\bopen$|(is|are|'s|’s|be|stays?|still) open\b|"# + isSaid, options: [.regularExpression, .caseInsensitive]) == nil { return (g, false) }
         guard t.range(of: #"\b(songs?|music|tracks?|albums?|playlists?|spotify|podcasts?|episodes?|cart|wish ?list|shopping|grocer(y|ies))\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
         // "The end" alone is more often that of what they are writing than that of our list.
-        return rest(#"(.+?)[,.;:]? (?:and |but |then )*"# + put + " (?:it|this|that) " + place + end) ?? rest(put + " (?:(?:this|it|that) )?" + place + #"[:,.]? (?:to )?(.+?)"# + end) ?? rest(put + #" (?:a task )?(?:to )?(.+?) "# + place + end)
+        return (rest(#"(.+?)[,.;:]? (?:and |but |then )*"# + put + " (?:it|this|that) " + place + end) ?? rest(put + " (?:(?:this|it|that) )?" + place + #"[:,.]? (?:to )?(.+?)"# + end) ?? rest(put + #" (?:a task )?(?:to )?(.+?) "# + place + end)).map { ($0, false) }
     }
     /// Only "go on", said about what isn't finished.
     package static func isGoOn(_ s: String) -> Bool { clean(s).lowercased().range(of: #"^(ok(ay)?,? |yes,? |please )*(go on|continue|keep (going|working)|carry on|go ahead|finish|do the rest|resume)( (it|that|this|please|with (it|that|this)|from (there|here)|(from )?where you (left off|stopped)))*[.!]*$"#, options: .regularExpression) != nil }
     /// Only "open it", said about what is there already.
     package static func isOpenIt(_ s: String) -> Bool { clean(s).lowercased().range(of: openIt, options: .regularExpression) != nil }
+    /// Only that they want to see what a task does or has found: "open it", "no, not in the background". Said together with anything else it changes the wish:
+    /// "scratch that, open Notes instead".
+    static func onlyShows(_ s: String) -> Bool {
+        let all = clean(s), rest = all.replacingOccurrences(of: #"\bnot in (the )?back ?ground\b[ .,;:!?]*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        return isOpenIt(rest) || rest != all && isOpenIt(rest.trimmingCharacters(in: CharacterSet(charactersIn: " .,;:!?")) + " open it")
+    }
     /// What will be typed, whole. nil when it is too long to be shown.
     static func typed(_ s: String) -> String? {
         let c = clean(s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: " ⏎ "))

@@ -1,5 +1,6 @@
 @testable import AgentCore
 import Foundation
+import os
 import Testing
 
 @Suite struct RulesTests {
@@ -283,11 +284,18 @@ import Testing
         try await p.check()
         await p.add(0.5)
         await #expect(throws: Failure.self) { try await p.check() }
+        // Whoever asks Claude without this app is told, and again when there is room.
+        let heard = OSAllocatedUnfairLock(initialState: [String?]())
+        await p.tell { l in heard.withLock { $0.append(l) } }
+        await p.limit(month: 5, day: 2)
+        await p.add(1)
+        await p.limit(month: 2, day: 5)
+        #expect(heard.withLock { $0 } == ["day", nil, "day", "month"])
         let again = Purse(file: f, month: 5, day: 1) // after a restart
-        #expect(abs(await again.thisMonth - 1.1) < 1e-9)
+        #expect(abs(await again.thisMonth - 2.1) < 1e-9)
         await #expect(throws: Failure.self) { try await again.check() }
         // Another limit counts at once, both ways.
-        await again.limit(month: 5, day: 2)
+        await again.limit(month: 5, day: 3)
         try await again.check()
         await again.limit(month: 1, day: 2)
         do { try await again.check(); Issue.record("over the month's limit") } catch { #expect("\(error)".contains("at most $1 a month") && "\(error)".contains("Settings")) }

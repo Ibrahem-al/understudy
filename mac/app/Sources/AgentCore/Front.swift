@@ -51,11 +51,13 @@ package final class Front {
         (self.scene, self.id, self.isBusy) = (scene, id, isBusy)
         here = scene?.glance(id, look)
     }
-    /// The tab they mean with "this": the one in front when they said it, whatever another task of theirs has put there by the time it is read.
-    private var here: Task<OpenTab?, Never>?
+    /// The tab they mean with "this": the one in front when they said it, with how many tabs its window had, whatever another task of theirs has put there by the time it is read.
+    private var here: Task<(tab: OpenTab, count: Int)?, Never>?
     /// Called when they say something. Only where there can be other tasks.
     package func glance() { here = scene == nil ? nil : look() }
-    private func look() -> Task<OpenTab?, Never>? { safari.isInFront ? Task { [safari] in await safari.glance() } : nil }
+    private func look() -> Task<(tab: OpenTab, count: Int)?, Never>? {
+        safari.isInFront ? Task { [safari] in await safari.glance() } : nil
+    }
 
     /// The user signs in by themselves. False when they don't want to.
     func turn(_ site: String, _ isIn: @escaping @MainActor () async -> Bool) async throws -> Bool { try await isTheirTurn(site, isIn) }
@@ -276,11 +278,13 @@ package final class Front {
         guard !some.isEmpty else { throw Failure("no open tab has \(Words.quote(words)) in its title or address") }
         return some
     }
-    func shown() async throws -> OpenTab {
+    func shown(forClosing: Bool = false) async throws -> OpenTab {
         let all = try await safari.tabs()
-        if let t = await here?.value {
-            let same = all.filter { $0.tab.window == t.tab.window && $0.address == t.address }
+        if let (t, count) = await here?.value {
+            let row = all.filter { $0.tab.window == t.tab.window }, same = row.filter { $0.address == t.address }
             if let still = same.first(where: { $0.tab == t.tab }) ?? (same.count == 1 ? same[0] : nil) { return still }
+            // Another window may have had the same page all along, so nobody looks for it there.
+            if forClosing, row.count < count { throw Failure("that tab isn't there any more, so nothing was closed") }
         }
         guard let t = all.first(where: \.isShown) else { throw Failure("Safari has no open tab") }
         return t
@@ -320,12 +324,14 @@ package final class Front {
                 // that was in front when they said it, so that goes only once.
                 let said = Words.closings(goal)
                 guard !words.isEmpty else {
-                    let t = try await shown()
+                    let t = try await shown(forClosing: true)
                     // Also in other words, such as "I'm done with this, close it": it is one tab, and it can be opened again. Only where they have named another one it is asked.
                     let isSaid = said.contains(.thisTab) || said.isEmpty && Words.wantsClosed(goal)
                     if !isSaid || hasClosed, try await !sure("Close the tab in front of you?", "closes one tab in Safari") { throw Failure("the user doesn't want that") }
                     hasClosed = true
-                    return try await close([t])
+                    let r = try await close([t])
+                    if !r.failed { here = nil }
+                    return r
                 }
                 let some = try await matching(words, goal), n = some.count
                 let isNamed = Words.isNamed(words, in: said, tab: true, count: n), isOne = !isNamed && n == 1 && !hasClosed && said.isEmpty && Words.wantsClosed(goal)
@@ -366,17 +372,32 @@ package final class Front {
         let closed = try await count(closing: some)
         return .init(text: Self.told(closed, of: some.count) + note, failed: closed != some.count)
     }
+    /// Whatever they have added by now holds what can't be brought back.
+    private func stillWanted() throws { if scene?.desk.hasOtherNews(id) == true { throw Withdrawn() } }
     private func count(closing some: [OpenTab]) async throws -> Int {
-        let before = try await safari.tabs().count
-        try await safari.close(some)
+        guard !some.isEmpty else { return 0 }
+        let before = try await safari.tabs()
+        try stillWanted()
+        let sent = try await safari.closing(some)
+        guard !sent.isEmpty else { return 0 }
+        struct Key: Hashable { let window: Int, address: String }
+        func byKey(_ list: [OpenTab]) -> [Key: Int] { list.reduce(into: [:]) { $0[Key(window: $1.tab.window, address: $1.address), default: 0] += 1 } }
+        func byWindow(_ list: [OpenTab]) -> [Int: Int] { list.reduce(into: [:]) { $0[$1.tab.window, default: 0] += 1 } }
+        let wanted = byKey(sent), had = byKey(before), hadW = byWindow(before), windows = Set(sent.map(\.tab.window))
+        func verified(_ now: [OpenTab]) -> Int {
+            let still = byKey(now), nowW = byWindow(now)
+            var perWindow: [Int: Int] = [:]
+            for (k, w) in wanted { perWindow[k.window, default: 0] += min(w, max((had[k] ?? 0) - (still[k] ?? 0), 0)) }
+            return windows.reduce(0) { $0 + min(perWindow[$1] ?? 0, max((hadW[$1] ?? 0) - (nowW[$1] ?? 0), 0)) }
+        }
         // Safari takes a moment for it.
-        var left = before
+        var closed = 0
         for _ in 0..<10 {
-            left = try await safari.tabs().count
-            if left <= before - some.count { break }
+            closed = verified(try await safari.tabs())
+            if closed >= sent.count { break }
             try await Task.sleep(for: .milliseconds(150))
         }
-        return min(max(before - left, 0), some.count)
+        return closed
     }
     /// Every tab, also those in private windows, without telling anybody which. `isSaid`: the user has said it plainly, so nobody asks them again.
     private func closeAll(isSaid: Bool) async throws -> Session.Result {
@@ -387,7 +408,7 @@ package final class Front {
     }
     /// All but the tabs with these names, or but the one in front. When one of the names fits no tab, nothing closes: it may have been heard wrong.
     private func closeOthers(but names: [String], everywhere: Bool, isSaid: Bool, goal: String) async throws -> Session.Result {
-        let all = try await safari.tabs(), front = names.isEmpty ? try await shown() : nil
+        let all = try await safari.tabs(), front = names.isEmpty ? try await shown(forClosing: true) : nil
         for n in names {
             if !isSaid { try Self.check(n, goal) }
             guard all.contains(where: { Self.matches($0, n) }) else { throw Failure("no open tab has \(Words.quote(n)) in its title or address, so nothing was closed") }
@@ -417,8 +438,8 @@ package final class Front {
     }
     func place() async -> String? {
         if let startedIn, !Rules.isSafari(startedIn) { return Self.place(app: startedIn, tab: nil, knowsPrivate: knowsPrivate) }
-        var t = await here?.value
-        if t == nil, safari.isInFront { t = await safari.glance() }
+        var t = await here?.value?.tab
+        if t == nil, safari.isInFront { t = await safari.glance()?.tab }
         return Self.place(app: nil, tab: t, knowsPrivate: knowsPrivate)
     }
 
@@ -426,6 +447,11 @@ package final class Front {
     package static let elsewhere = "elsewhere"
     /// Without a model. `started` is called for all but sound, which needs no turn at the screen.
     package func quick(_ q: Words.Quick, goal: String, started: () async throws -> Void) async throws -> (done: Bool, text: String) {
+        func begin() async throws {
+            try await started()
+            if let d = scene?.desk { try await d.gate(id) }
+            try stillWanted()
+        }
         if case .media(let m) = q { let r = try await play(m, quick: true); return (!r.failed, r.text) }
         if case .knob(let k) = q { let r = knobs.turn(k); return (r.isDone, r.text) }
         if case .safari(let c) = q {
@@ -433,15 +459,15 @@ package final class Front {
             guard c.isAboutSafari || safari.isInFront else { return (false, Self.elsewhere) }
             // And on a map it is the map that should come closer.
             if [.zoomIn, .zoomOut].contains(c), Self.isMap((try? await shown())?.address ?? "") { return (false, Self.elsewhere) }
-            try await started()
+            try await begin()
             let r = try await safari(c, goal: goal)
             return (!r.failed, r.failed ? Words.toThem(r.text).replacingOccurrences(of: "Not done: ", with: "It didn’t work: ") : r.text)
         }
         // The one that is in front while they say it, whatever another task puts there before this one gets its turn.
-        let one = [.closeTab, .closeOthers].contains(q) ? try await shown() : nil
+        let one = [.closeTab, .closeOthers].contains(q) ? try await shown(forClosing: true) : nil
         // Tabs move while this waits. Safari closes only those that are still where they are on this list.
         let others = q == .closeOthers ? try await safari.tabs().filter { $0.tab.window == one?.tab.window && $0.tab != one?.tab } : []
-        try await started()
+        try await begin()
         if case .settings(let p) = q { return try await open(p) ? (true, "Here you are.") : (false, "System Settings didn't open.") }
         if q == .closeAll {
             let all = try await safari.tabs()
@@ -574,13 +600,14 @@ package final class PatientSafari: SafariBridge {
     }
     package func open(_ url: URL, alone: Bool) async throws -> SafariTab { try await go { try await $0.open(url, alone: alone) } }
     package func open(_ url: URL, in window: Int) async throws -> SafariTab { try await go { try await $0.open(url, in: window) } }
-    package func glance() async -> OpenTab? { await (try? real())?.glance() }
+    package func glance() async -> (tab: OpenTab, count: Int)? { await (try? real())?.glance() }
     package func tabs() async throws -> [OpenTab] { try await go { try await $0.tabs() } }
     package func at(_ tab: SafariTab) async throws -> (address: String, others: [String])? { try await go { try await $0.at(tab) } }
     package func go(_ url: URL, in tab: SafariTab, from: String) async throws { try await go { try await $0.go(url, in: tab, from: from) } }
     package func show(_ tab: SafariTab, from: String) async throws { try await go { try await $0.show(tab, from: from) } }
     package func run(_ script: String, in tab: SafariTab) async throws -> String? { try await go(probing: tab) { try await $0.run(script, in: tab) } }
     package func close(_ tabs: [OpenTab]) async throws { try await go { try await $0.close(tabs) } }
+    package func closing(_ tabs: [OpenTab]) async throws -> [OpenTab] { try await go { try await $0.closing(tabs) } }
     package var isInFront: Bool { (try? real())?.isInFront ?? false }
     package func isSeen(_ window: Int) -> Bool { (try? real())?.isSeen(window) ?? false }
     package func isNear(_ window: Int) -> Bool { (try? real())?.isNear(window) ?? false }

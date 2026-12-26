@@ -265,9 +265,13 @@ package final class Hand: Reach, @unchecked Sendable {
 enum Keys {
     static func parse(_ s: String) throws -> (code: CGKeyCode, flags: CGEventFlags) {
         // Nothing may be pressed that the rules have read differently.
-        guard Rules.keys(s).isKnown else { throw Failure("\"\(s.prefix(40))\" is no shortcut that is known here; use cmd, shift, alt, ctrl and a key") }
-        var parts = s.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+").map(String.init), flags: CGEventFlags = []
-        guard let last = parts.popLast(), let code = codes[last] else { throw Failure("unknown key \"\(s.prefix(40))\"; to enter text use type") }
+        let key = Rules.keys(s)
+        guard key.isKnown else { throw Failure("\"\(s.prefix(40))\" is no shortcut that is known here; use cmd, shift, alt, ctrl and a key") }
+        var text = s.lowercased().replacingOccurrences(of: " ", with: "")
+        if text.hasSuffix("++") { text = text.dropLast() + "plus" }
+        var parts = text.split(separator: "+").map(String.init), flags: CGEventFlags = []
+        guard let last = parts.popLast(), let code = codes[key.key == "+" ? "=" : last] else { throw Failure("unknown key \"\(s.prefix(40))\"; to enter text use type") }
+        if key.key == "+" { flags.insert(.maskShift) }
         for m in parts {
             switch m {
             case "cmd", "command": flags.insert(.maskCommand)

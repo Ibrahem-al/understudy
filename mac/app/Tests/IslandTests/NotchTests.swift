@@ -183,6 +183,8 @@ import Testing
         func isThere(_ words: String) -> Bool { func find(_ v: NSView) -> Bool { !v.isHidden && (v.accessibilityLabel() == words || (v as? NSTextField)?.stringValue == words || v.subviews.contains(where: find)) }; return find(v) }
         b.show(Call(number: 1, state: .listening, heard: "find a train"), "")
         #expect(isThere("Listening") && isThere("Microphone") && isThere("ends it") && !isThere("Talk"))
+        b.show(Call(number: 1, state: .thinking), "")
+        #expect(isThere("mic off") && !isThere("ends it"))
         b.show(Call(number: 1, state: .resting), "")
         #expect(isThere("Working") && !isThere("Microphone") && isThere("to talk") && isThere("Talk") && isThere("find a train"))
         b.show(Call(number: 1, state: .resting, said: "The 7:09 is the cheapest."), "")
@@ -286,5 +288,117 @@ import Testing
     }
     @Test func theShapeKeepsItsRadiusSmallEnough() {
         for (w, h) in [(59.0, 24.0), (560, 200), (40, 1)] { let b = Shape.path(CGRect(x: 0, y: 0, width: w, height: h), 22, 26).boundingBox; #expect(abs(b.width - w) < 0.01 && abs(b.height - h) < 0.01) }
+    }
+
+    @Test func typedEditStaysWithItsTaskAndShowsWhichOne() async throws {
+        _ = NSApplication.shared
+        let box = CommandBox(flat: true)
+        let panel = try #require(Mirror(reflecting: box).children.first { $0.label == "panel" }?.value as? NSPanel)
+        let root = try #require(panel.contentView)
+        func input(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(input).first }
+        let field = try #require(input(root))
+        var lines = [TaskLine(id: 8, title: "Find a table", status: "", state: .working, byUser: true), TaskLine(id: 9, title: "Write to Tom", status: "", state: .working, byUser: true)]
+        var sent: [(String, Int?)] = []
+        box.lines = { lines }
+        box.entered = { sent.append(($0, $1)) }
+        func reopen() { panel.makeFirstResponder(nil); box.prepare(); panel.makeFirstResponder(field) }
+        func type(_ s: String) throws { let e = try #require(field.currentEditor() as? NSTextView); for c in s { e.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) } }
+        func enter() throws { try #require(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+
+        // 1. Box stays open while the target task finishes: label tells whether Return goes on with it or starts a new task, and Return sends with that task's ID.
+        var continuable: Set<Int> = [8]
+        box.canContinue = { continuable.contains($0) }
+        reopen()
+        box.add(to: lines[0])
+        try type("only direct flights")
+        #expect(texts(root).contains { $0 == "For: Find a table" })
+        lines = []
+        box.update()
+        #expect(field.stringValue == "only direct flights" && texts(root).contains { $0 == "“Find a table” ended. Return goes on with it." })
+        try enter()
+        #expect(sent.count == 1 && sent[0] == ("only direct flights", 8) && field.stringValue.isEmpty)
+        // When the ended task cannot be continued (e.g. stopped), the label says Return starts a new task.
+        continuable = []
+        lines = [TaskLine(id: 8, title: "Find a table", status: "", state: .working, byUser: true)]
+        reopen()
+        box.add(to: lines[0])
+        try type("open it")
+        lines = []
+        box.update()
+        #expect(texts(root).contains { $0 == "“Find a table” ended. Return starts a new task." })
+        try enter()
+        #expect(sent.count == 2 && sent[1] == ("open it", 8) && field.stringValue.isEmpty)
+        sent = []
+        try type("Open a map")
+        try enter()
+        #expect(sent.count == 1 && sent[0] == ("Open a map", nil))
+
+        // 2. Typing over a selected old correction after reopening starts a new task, while appending keeps the target.
+        lines = [TaskLine(id: 8, title: "Find a table", status: "", state: .working, byUser: true)]
+        reopen()
+        box.add(to: lines[0])
+        try type("make it seven")
+        reopen()
+        try type("play some music")
+        try enter()
+        #expect(sent.last?.0 == "play some music" && sent.last?.1 == nil)
+        // Same when the task ended before reopening.
+        reopen()
+        box.add(to: lines[0])
+        try type("make it seven")
+        lines = []
+        reopen()
+        try type("play jazz now")
+        try enter()
+        #expect(sent.last?.0 == "play jazz now" && sent.last?.1 == nil)
+        lines = [TaskLine(id: 8, title: "Find a table", status: "", state: .working, byUser: true)]
+        reopen()
+        box.add(to: lines[0])
+        try type("make it seven")
+        reopen()
+        try #require(field.currentEditor() as? NSTextView).moveToEndOfDocument(nil)
+        try type(" thirty")
+        try enter()
+        #expect(sent.last?.0 == "make it seven thirty" && sent.last?.1 == 8)
+
+        // 3. Rewriting in the same opening keeps the target; empty field when task ends clears it; switching rows switches target.
+        reopen()
+        box.add(to: lines[0])
+        try type("make it eight")
+        field.currentEditor()!.selectAll(nil)
+        try type("make it nine")
+        try enter()
+        #expect(sent.last?.0 == "make it nine" && sent.last?.1 == 8)
+        reopen()
+        box.add(to: lines[0])
+        lines = []
+        box.update()
+        try type("play jazz")
+        try enter()
+        #expect(sent.last?.0 == "play jazz" && sent.last?.1 == nil)
+        lines = [TaskLine(id: 8, title: "Find a table", status: "", state: .working, byUser: true), TaskLine(id: 9, title: "Write to Tom", status: "", state: .working, byUser: true)]
+        reopen()
+        box.add(to: lines[0])
+        try type("say Friday")
+        box.add(to: lines[1])
+        #expect(texts(root).contains { $0 == "For: Write to Tom" })
+        try enter()
+        #expect(sent.last?.0 == "say Friday" && sent.last?.1 == 9)
+
+        // 4. Desk.canAnswer and Desk.answer match the fallback: finished tasks continue the same task, stopped ones never touch another.
+        let d = Desk(file: nil) { j, _ in
+            if j.goal == "Find a table" { return .init(state: .done, answer: "Which time?") }
+            try? await Task.sleep(for: .seconds(5))
+            return .init(state: .stopped, answer: "Stopped.")
+        }
+        defer { d.stopAll() }
+        let doneJob = d.add("Find a table", from: "You", byUser: true)
+        let stoppedJob = d.add("Write to Tom", from: "You", byUser: true)
+        d.stop(stoppedJob.id)
+        for _ in 0..<200 where d.job(doneJob.id)?.state != .done { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(d.canAnswer(doneJob.id) && !d.canAnswer(stoppedJob.id))
+        let continued = try #require(d.answer(doneJob.id, "only direct flights"))
+        #expect(continued.follows == doneJob.id && continued.goal == "Find a table" && continued.added == ["only direct flights"])
+        #expect(d.answer(stoppedJob.id, "open it") == nil)
     }
 }

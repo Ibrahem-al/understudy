@@ -24,6 +24,9 @@ package struct Job: Codable, Identifiable, Sendable {
     package var spoken: Bool?
     /// The task that has to be done first.
     package var after: Int?
+    /// The others that have to be done first: "when both are finished".
+    package var also: [Int]?
+    var firsts: [Int] { [after].compactMap(\.self) + (also ?? []) }
     /// The user has said "later" or "add it to the list": it comes after everything else of theirs. When nothing else of theirs was going on, it waits for their go.
     package var later: Bool?
     /// Which connection an agent's task came from. Only that one can ask about it or stop it.
@@ -44,8 +47,10 @@ package struct Job: Codable, Identifiable, Sendable {
     package var seen: [String]?, read: [String]?
     /// What it does right now, and why it waits. In our own words, never a page's.
     package var doing = "", why = ""
+    /// Where it sits in the waiting line, saved so a reordered list stays in that order across restarts.
+    var order: Int?
 
-    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, later, added, owner, opened, background, place, cut, follows, answers, seen, read }
+    enum CodingKeys: CodingKey { case id, goal, from, byUser, state, answer, page, created, started, ended, dollars, steps, log, spoken, after, also, later, added, owner, opened, background, place, cut, follows, answers, seen, read, order }
     init(id: Int, goal: String, from: String, byUser: Bool) { (self.id, self.goal, self.from, self.byUser) = (id, goal, from, byUser) }
     /// What it is called where it shows: a change is part of what was asked for.
     package var title: String { ([goal] + (added ?? [])).joined(separator: " · ") }
@@ -163,14 +168,25 @@ package final class Desk {
             let left = old.filter { $0.byUser && !$0.state.over }.map(\.id)
             jobs = old.map { var j = $0; if !j.state.over { if j.byUser, j.later == true, j.started == nil { j.state = .paused } else { (j.state, j.answer, j.ended, j.cut) = (.stopped, "The app was closed before this was finished.", j.ended ?? j.started ?? j.created, j.byUser ? true : nil) } }; return j }
             last = jobs.map(\.id).max() ?? 0
-            line = jobs.filter { !$0.state.over }.map(\.id)
+            line = jobs.filter { !$0.state.over }.sorted {
+                switch ($0.order, $1.order) {
+                case (let a?, let b?): a < b
+                case (_?, nil): true
+                case (nil, _?): false
+                case (nil, nil): $0.id < $1.id
+                }
+            }.map(\.id)
             paused = Set(line)
             cutOff = left.filter { i in job(i).map { $0.cut == true && ($0.ended ?? $0.created).timeIntervalSinceNow > -10_800 } == true }
         }
     }
     /// What they had asked for that was still going when the app was last closed, or crashed, and that they haven't gone on with yet. Nothing goes on by itself.
     package private(set) var cutOff: [Int] = []
-    package func furtherCutOff() { for i in cutOff { further(i) }; cutOff = [] }
+    @discardableResult package func furtherCutOff(spoken: Bool = false) -> [Job] {
+        let all = cutOff
+        cutOff = []
+        return further(all, spoken: spoken)
+    }
 
     private func number() -> Int { last += 1; return last }
     package func job(_ id: Int) -> Job? { jobs.first { $0.id == id } }
@@ -208,10 +224,10 @@ package final class Desk {
     /// What the user asks for begins at once, before agents' work, and side by side with what they asked for earlier: where both need the same thing, such as one app,
     /// the earlier one steps aside and goes on by itself afterwards. Only their own words put it off: `after` a task that has to be done first, or `later` than
     /// everything else of theirs. `with` is the task they asked for in the same breath, which goes first where only one can.
-    @discardableResult package func add(_ goal: String, from: String, byUser: Bool, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later isLater: Bool = false, background: Bool? = nil, owner: String? = nil, place: Place? = nil, isUnnamed: Bool = false, isPaused: Bool = false, added: [String]? = nil, follows: Int? = nil, answers: Bool = false) -> Job {
+    @discardableResult package func add(_ goal: String, from: String, byUser: Bool, spoken: Bool = false, after: Int? = nil, also: [Int] = [], with: Int? = nil, later isLater: Bool = false, background: Bool? = nil, owner: String? = nil, place: Place? = nil, isUnnamed: Bool = false, isPaused: Bool = false, added: [String]? = nil, follows: Int? = nil, answers: Bool = false) -> Job {
         var j = Job(id: number(), goal: goal, from: from, byUser: byUser)
         (j.added, j.follows, j.answers) = (added, follows, answers ? true : nil)
-        (j.spoken, j.after, j.owner) = (spoken ? true : nil, after, owner)
+        (j.spoken, j.after, j.also, j.owner) = (spoken ? true : nil, after, also.isEmpty ? nil : also, owner)
         (j.place, j.isUnnamed) = (place, isUnnamed)
         if isPaused { j.state = .paused; paused.insert(j.id) } // it begins when the user lets it
         if byUser {
@@ -228,6 +244,22 @@ package final class Desk {
         return job(j.id)!
     }
 
+    /// What the user has typed: goes on with a cut-off task, waits for all open tasks when they said "when that's/both are finished", or begins at once.
+    @discardableResult package func typed(_ text: String) -> Job {
+        if Words.isGoOn(text), let id = lastCut {
+            if let first = (cutOff.contains(id) ? furtherCutOff() : further(chain(id))).first { return first }
+        }
+        let d = Words.deferred(text)
+        var open = d?.after == true ? jobs.filter { $0.byUser && !$0.state.over && !isKept($0.id) } : []
+        if d?.after == true, open.isEmpty {
+            // It may have ended while they were typing. Without a recent task, keep their words whole.
+            let last = jobs.filter { $0.byUser && $0.state.over }.max { ($0.ended ?? $0.created, $0.id) < ($1.ended ?? $1.created, $1.id) }
+            guard let last, (last.ended ?? last.created).timeIntervalSinceNow > -60 else { return add(text, from: "You", byUser: true) }
+            open = [last]
+        }
+        return add(d?.goal ?? text, from: "You", byUser: true, after: open.first?.id, also: Array(open.dropFirst().map(\.id)), later: d?.after == false)
+    }
+
     /// The same once more, with everything they had changed about it.
     @discardableResult package func again(_ id: Int) -> Job? {
         guard let j = job(id), j.byUser, j.state.over else { return nil }
@@ -235,20 +267,51 @@ package final class Desk {
         let asked = (before(id) + [j]).last { $0.answers == true }?.follows
         return add(j.goal, from: "You", byUser: true, background: j.background, added: j.added, follows: asked, answers: asked != nil)
     }
-    /// Goes on with one that ended before it was finished. The new one is told what was done already.
-    @discardableResult package func further(_ id: Int, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
-        guard let j = job(id), j.byUser, j.state.over, j.cut == true else { return nil }
-        edit(id) { $0.cut = nil }
-        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, with: with, later: later, background: background == true ? true : j.background, added: j.added, follows: id)
+    /// Goes on with one that ended before it was finished, and with the rest of its chain. The new one is told what was done already.
+    @discardableResult package func further(_ id: Int, spoken: Bool = false, after: Int? = nil, also: [Int] = [], with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
+        further(chain(id), spoken: spoken, after: after, also: also, with: with, later: later, background: background).first { $0.follows == id }
+    }
+    /// This one, and all that has to be done before or after it and can go on as well: the last step never goes on alone.
+    package func chain(_ id: Int) -> [Int] {
+        guard let j = job(id), j.byUser, j.state.over, j.cut == true else { return [] }
+        var all: Set = [id], n = 0
+        while all.count > n {
+            n = all.count
+            for j in jobs where j.cut == true && (!all.isDisjoint(with: j.firsts) || all.contains { job($0)?.firsts.contains(j.id) == true }) { all.insert(j.id) }
+        }
+        return all.sorted()
+    }
+    /// Goes on with these, in their order. `after`, `also`, `with` and `later` are for those that wait for none of the others. Returns the new ones.
+    @discardableResult package func further(_ all: [Int], spoken: Bool = false, after: Int? = nil, also: [Int] = [], with: Int? = nil, later: Bool = false, background: Bool? = nil) -> [Job] {
+        var order: [Int] = [], seen: Set<Int> = [], map: [Int: Int] = [:]
+        func visit(_ i: Int) {
+            guard all.contains(i), seen.insert(i).inserted else { return }
+            job(i)?.firsts.forEach(visit)
+            order.append(i)
+        }
+        all.forEach(visit)
+        return order.compactMap(job).filter { $0.byUser && $0.state.over && $0.cut == true }.map { j in
+            edit(j.id) { $0.cut = nil }
+            let isBehind = j.firsts.contains { map[$0] != nil }
+            let firsts = isBehind ? j.firsts.map { map[$0] ?? $0 } : [after].compactMap(\.self) + also + j.firsts.filter { job($0)?.state.over == false }
+            let made = add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: firsts.first, also: Array(firsts.dropFirst()), with: isBehind ? nil : with, later: later && !isBehind, background: background == true ? true : j.background, added: j.added, follows: j.id)
+            map[j.id] = made.id
+            return made
+        }
+    }
+    /// Whether the user can still go on with this finished task.
+    package func canAnswer(_ id: Int) -> Bool {
+        guard let j = job(id), j.byUser, [.done, .failed].contains(j.state) else { return false }
+        return (j.ended ?? j.created).timeIntervalSinceNow > -600
     }
     /// The user answers what a task of theirs has asked at its end: "which one?", "the second one". A new one goes on with it. It has the same wish, and their answer
     /// as what they have added; what was asked is only told as something that was done (`past`), because it can have text from pages in it.
-    @discardableResult package func answer(_ id: Int, _ text: String, spoken: Bool = false, after: Int? = nil, with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
-        guard let j = job(id), j.byUser, [.done, .failed].contains(j.state), (j.ended ?? j.created).timeIntervalSinceNow > -600 else { return nil }
+    @discardableResult package func answer(_ id: Int, _ text: String, spoken: Bool = false, after: Int? = nil, also: [Int] = [], with: Int? = nil, later: Bool = false, background: Bool? = nil) -> Job? {
+        guard canAnswer(id), let j = job(id) else { return nil }
         edit(id) { $0.cut = nil }
         // "Don't open anything yet" was said until now.
         let still = ([j.goal] + (j.added ?? [])).last { Words.background($0) != nil }.map(Words.isOnlyYet) == true ? nil : j.background
-        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, with: with, later: later, background: background ?? Words.background(text) ?? still, added: (j.added ?? []) + [text], follows: id, answers: true)
+        return add(j.goal, from: j.from, byUser: true, spoken: spoken || j.spoken == true, after: after, also: also, with: with, later: later, background: background ?? Words.background(text) ?? still, added: (j.added ?? []) + [text], follows: id, answers: true)
     }
     /// "Go on", when the last thing of theirs that ended wasn't finished.
     package var lastCut: Int? {
@@ -277,6 +340,7 @@ package final class Desk {
         let at = min(max(place, 1) - 1, line.count)
         line.insert(id, at: at)
         next()
+        save()
         return at + 1
     }
     /// "Do that one first": a task of the user's that hasn't begun is done now, whatever they had said about it before.
@@ -285,7 +349,7 @@ package final class Desk {
         line.remove(at: i)
         line.insert(id, at: 0)
         paused.remove(id)
-        edit(id) { ($0.later, $0.after, $0.state) = (nil, nil, .waiting) }
+        edit(id) { ($0.later, $0.after, $0.also, $0.state) = (nil, nil, nil, .waiting) }
         rank(id)
         next()
         save()
@@ -307,10 +371,11 @@ package final class Desk {
     private func name(_ o: Job, for j: Job) -> String { o.byUser == j.byUser && (j.byUser || o.owner == j.owner) ? Words.quote(o.goal) : "another task" }
     /// Why a task can't begin yet although there is room, or nil.
     private func blocked(_ j: Job) -> String? {
-        if let a = j.after.flatMap(job), !a.state.over { return "it comes after \(name(a, for: j))" }
+        if let a = j.firsts.lazy.compactMap(job).first(where: { !$0.state.over }) { return "it comes after \(name(a, for: j))" }
         if j.later == true, let i = line.firstIndex(of: j.id) {
-            // Everything of theirs that is before it. Not what waits for this one, and not what they keep for later themselves.
-            func needs(_ o: Job) -> Bool { var o = o, n = 0; while let a = o.after.flatMap(job), n < 50 { if a.id == j.id { return true }; (o, n) = (a, n + 1) }; return false }
+            // Everything of theirs that is before it. Not what waits for this one or for a later one, and not what they keep for later themselves.
+            func isBehind(_ a: Int) -> Bool { a == j.id || isKept(a) || job(a)?.later == true && running[a] == nil && line.firstIndex(of: a).map { $0 >= i } == true }
+            func needs(_ o: Job) -> Bool { var all = o.firsts, n = 0; while let a = all.popLast(), n < 50 { if isBehind(a) { return true }; all += job(a)?.firsts ?? []; n += 1 }; return false }
             if let o = jobs.first(where: { o in o.byUser && !o.state.over && o.id != j.id && !isKept(o.id) && (o.later != true || running[o.id] != nil || line.firstIndex(of: o.id).map { $0 < i } == true) && !needs(o) }) { return "it comes after \(name(o, for: j))" }
         }
         // An agent that waits for the user holds up nobody. How many can do that is limited where they ask.
@@ -325,10 +390,10 @@ package final class Desk {
     }
     private func next() {
         // One whose turn depends on another that didn't work out will never run.
-        while let j = waiting.first(where: { $0.after.flatMap(job).map { $0.state.over && $0.state != .done } ?? false }) {
+        while let j = waiting.first(where: { $0.firsts.compactMap(job).contains { $0.state.over && $0.state != .done } }) {
             over(j.id, .stopped, "The task before it didn't work.")
-            // One that went on with another can still be gone on with.
-            if j.follows != nil { edit(j.id) { $0.cut = true }; save() }
+            // It can go on together with that one, or alone when it had begun once.
+            if j.firsts.compactMap(job).allSatisfy({ !$0.state.over || $0.state == .done || $0.cut == true }) || before(j.id).contains(where: { $0.started != nil }) { edit(j.id) { $0.cut = true }; save() }
         }
         for j in waiting {
             let why = blocked(j), busy = jobs.filter { $0.state == .working }.count
@@ -395,6 +460,8 @@ package final class Desk {
     }
     /// Also while it waits for an answer.
     package func isPaused(_ id: Int) -> Bool { paused.contains(id) }
+    /// Whether this turn must wait: either the user took back the Mac, or its task is paused.
+    package func isTurnPaused(_ t: Turn) -> Bool { t.isPaused || t.job.map(paused.contains) == true }
     package func isTurn(_ id: Int) -> Bool { running[id] != nil && job(id).map { !$0.byUser && !$0.state.over } == true }
     /// The agent has done something.
     package func touch(_ id: Int) { if quiet[id] != nil { quiet[id] = Date() } }
@@ -422,7 +489,7 @@ package final class Desk {
         for (id, since) in quiet {
             guard let j = job(id) else { quiet[id] = nil; continue }
             if paused.contains(id) || j.state == .asking || isAtWork(j.owner ?? "") { quiet[id] = Date(); continue }
-            let isWanted = waiting.contains { !$0.byUser && !paused.contains($0.id) && $0.after.flatMap(job)?.state.over != false }, limit = isWanted ? patience.others : patience.alone
+            let isWanted = waiting.contains { !$0.byUser && !paused.contains($0.id) && $0.firsts.compactMap(job).allSatisfy(\.state.over) }, limit = isWanted ? patience.others : patience.alone
             guard since.timeIntervalSinceNow <= -limit else { continue }
             finish(id, .stopped, "Its turn ended because the agent did nothing for \(Self.length(limit / 60)).")
             lost(j.owner ?? "", false, true)
@@ -441,6 +508,7 @@ package final class Desk {
             if f.isCut, $0.state == .failed { $0.cut = true }
             $0.ended = Date()
         }
+        for q in questions where q.job == id { drop(q.id) } // nobody waits for that answer any more
         save()
         next()
         handOut() // an agent may have waited for the screen, and the user's next task goes first
@@ -494,19 +562,23 @@ package final class Desk {
             paused.insert(id)
             edit(id) { if $0.state != .asking { $0.state = .paused } }
         }
+        if let j = turn?.job, ids.contains(j) { turnMoved(true) }
         handOut() // an agent may have waited for one that is paused now
         next()
     }
     package func resume(_ id: Int) { resume([id]) }
     /// Of several of the user's, the first is the one they see first.
     package func resume(_ ids: [Int]) {
+        var resumesTurn = false
         for id in ids.reversed() {
             if isKept(id) { now(id); continue }
             guard paused.remove(id) != nil else { continue }
             line.contains(id) ? edit(id) { $0.state = .waiting } : goOn(id)
             if job(id)?.byUser == true { rank(id) }
+            if turn?.job == id { resumesTurn = true }
         }
         putTurnAside()
+        if resumesTurn, turnAside == nil, turn?.isPaused == false { turnMoved(false) }
         next()
     }
 
@@ -522,8 +594,8 @@ package final class Desk {
         return true
     }
     package func hasNews(_ id: Int) -> Bool { news[id] != nil }
-    /// Whether the user has said something that the task hasn't read, other than to open its page.
-    package func hasOtherNews(_ id: Int) -> Bool { news[id]?.contains { Words.background($0) != false } == true }
+    /// Whether the user has said something that the task hasn't read, other than that they want to see its page.
+    package func hasOtherNews(_ id: Int) -> Bool { news[id]?.contains { !Words.onlyShows($0) } == true }
     /// What the user said since the last time.
     package func readNews(_ id: Int) -> [String] { news.removeValue(forKey: id) ?? [] }
 
@@ -698,8 +770,8 @@ package final class Desk {
         guard let a = turnAside, !isUserWatching else { return }
         turnAside = nil
         guard turn?.id == a.id else { return }
-        edit { $0.until = $0.until?.addingTimeInterval(-a.since.timeIntervalSinceNow) }
-        if !a.wasPaused { turnMoved(false) }
+        edit { $0.until = $0.until?.addingTimeInterval(-a.since.timeIntervalSinceNow); if !a.wasPaused { $0.isPaused = false } }
+        if !a.wasPaused, turn?.job.map(paused.contains) != true { turnMoved(false) }
     }
     package func doing(_ id: Int, _ what: String) {
         guard let j = job(id), !j.state.over, j.doing != what else { return }
@@ -766,10 +838,12 @@ package final class Desk {
     private func save() {
         guard let file, !isClosed else { return }
         // What isn't over stays, however much has come since.
-        let needed = Set(jobs.filter { !$0.state.over }.compactMap(\.after)) // whether that one worked out is still asked
+        let needed = Set(jobs.filter { !$0.state.over }.flatMap(\.firsts)) // whether that one worked out is still asked
         let old = Set(jobs.filter(\.state.over).sorted { $0.ended ?? $0.created < $1.ended ?? $1.created }.dropLast(200).map(\.id)).subtracting(needed)
         if !old.isEmpty { jobs.removeAll { old.contains($0.id) } }
-        try? JSONEncoder().encode(jobs.filter { !$0.isUnnamed }).write(to: file, options: .atomic)
+        let places = Dictionary(uniqueKeysWithValues: line.enumerated().map { ($1, $0) })
+        let out = jobs.filter { !$0.isUnnamed }.map { var j = $0; j.order = places[j.id]; return j }
+        try? JSONEncoder().encode(out).write(to: file, options: .atomic)
     }
 
     // MARK: Questions

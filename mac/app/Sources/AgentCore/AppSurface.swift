@@ -401,7 +401,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
                                                      "AXSlider": "slider", "AXLink": "link", "AXMenuItem": "menu item", "AXDisclosureTriangle": "disclosure", "AXIncrementor": "stepper", "AXRow": "row", "AXWindow": "window"]
     /// So many parts of a window are read, and the window that had more than that.
     static let most = 700
-    private var big: Piece?
+    private var big: Piece?, scrollValues: [Double] = []
     /// How much of a text is shown.
     static let shown = 3000
     private static func cut(_ s: String) -> String { s.count > shown ? s.prefix(shown) + "… (cut here: the first \(shown) of \(s.count) characters)" : s }
@@ -409,8 +409,14 @@ package final class AppSurface: Surface, @unchecked Sendable {
     private static let windowButtons: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
 
     private func texts(_ e: Piece, _ depth: Int = 0, _ look: ((Piece) -> Node)? = nil) -> [String] {
-        let n = (look ?? read)(e), own = (n.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (n.title.isEmpty ? n.detail : n.title)
+        let n = (look ?? read)(e), v = Self.told(n), own = !v.isEmpty ? v : n.title.isEmpty ? n.detail : n.title
         return (own.isEmpty ? [] : [own]) + (depth < 5 ? n.children.flatMap { texts($0, depth + 1, look) } : [])
+    }
+
+    /// The text that is in it. What a field for a password or for card details holds is only shown as dots, as on a web page.
+    private static func told(_ n: Node) -> String {
+        guard let v = n.value as? String, !v.isEmpty else { return "" }
+        return n.subrole == "AXSecureTextField" || fields.contains(n.role) && [n.title, n.detail, n.help].contains(where: Rules.isCard) ? "•••" : v
     }
 
     /// The user has quit it, or it has quit by itself.
@@ -419,6 +425,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
     private func look() throws -> View {
         if hasQuit { throw Quit(name: name) }
         var v = View(), count = 0
+        scrollValues = []
         let (windows, read) = try glance(), bar = isStudio ? Self.commandBar(windows, read) : nil
         var list = windows.map { ($0, read($0)) }.sorted { $0.1.frame.width * $0.1.frame.height > $1.1.frame.width * $1.1.frame.height }, others: [(Piece, Node)] = []
         // Of the user's own app only what they have in front of them, with its dialogs and panels. Of its other windows only the names.
@@ -478,6 +485,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
             }
         }
         func walk(_ e: Piece, _ n: Node, _ depth: Int, _ seen: CGRect) {
+            if n.role == "AXScrollBar", let num = (n.value as? NSNumber)?.doubleValue, num.isFinite { scrollValues.append(num); return }
             count += 1
             guard count < Self.most else { isCut = true; return }
             guard depth < 40, !Self.skipped.contains(n.role), !Self.windowButtons.contains(n.subrole) else { return }
@@ -491,7 +499,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
                 else if !label.isEmpty { line += " \"\(label.prefix(90))\"" }
                 switch n.role {
                 case "AXCheckBox", "AXRadioButton": line += (n.value as? NSNumber)?.boolValue == true ? " (on)" : " (off)"
-                case "AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton": line += " = \"\(Self.cut(n.value as? String ?? "").replacingOccurrences(of: "\n", with: "\\n"))\""; named = true; if n.role != "AXPopUpButton" { inside = [] }
+                case "AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton": line += " = \"\(Self.cut(Self.told(n)).replacingOccurrences(of: "\n", with: "\\n"))\""; named = true; if n.role != "AXPopUpButton" { inside = [] }
                 case "AXSlider", "AXIncrementor": line += " = \((n.value as? NSNumber)?.stringValue ?? "?")"
                 default: break
                 }
@@ -513,7 +521,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
         }
         if !isBig { walk() }
         if isBig || isCut, let first = list.first?.0 {
-            (big, isBig, isCut, count, v.lines, v.items) = (first, true, false, 0, [], [])
+            (big, isBig, isCut, count, v.lines, v.items, scrollValues) = (first, true, false, 0, [], [], [])
             var up = eyes.get(nil, kAXFocusedUIElementAttribute) as? Piece
             while let p = up, way.count < 40, way.insert(p).inserted { up = eyes.get(p, kAXParentAttribute) as? Piece }
             walk()
@@ -758,7 +766,7 @@ package final class AppSurface: Surface, @unchecked Sendable {
             guard var p = found ?? (a.id == nil && ["type", "key"].contains(a.kind) ? defaultButton(of: nil)?.window : nil) ?? (a.kind == "menu" ? eyes.get(nil, kAXFocusedWindowAttribute) as? Piece : nil) else { return "" }
             let seen = try glance().read
             func node(_ p: Piece) -> Node { let n = seen(p); return n.role.isEmpty ? read(p) : n }
-            func words(_ n: Node) -> String { [n.title, n.detail, n.value as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
+            func words(_ n: Node) -> String { [n.title, n.detail, Self.told(n)].filter { !$0.isEmpty }.joined(separator: " ") }
             let me = p, mine = node(me)
             /// All of its text, whether some of that is outside of controls, and whether there is another control like this one.
             func told(_ p: Piece) -> (text: String, isBare: Bool, hasTwin: Bool) {
@@ -1126,16 +1134,33 @@ package final class AppSurface: Surface, @unchecked Sendable {
             if isTheirs { return "sent, but the file on disk didn't change. That is normal when nothing was left to save, and then it counts as done" }
             return "the file on disk did not change: so nothing was saved. Click into the document and try again. If it still does not change, the task has failed"
         case "scroll":
+            let way = (a.text ?? "").lowercased()
+            let toEnd = way.range(of: #"\b(end|bottom)\b"#, options: .regularExpression) != nil
+            let toTop = way.range(of: #"\b(top|start|beginning)\b"#, options: .regularExpression) != nil
+            let target: (window: Any, point: CGPoint)
             if isTheirs {
-                let w = try inFront(), p = e == nil ? CGPoint(x: w.frame.width / 2, y: w.frame.height / 2) : center
-                _ = try reach.call("scroll", ["window": w.id, "x": p.x, "y": p.y, "dy": (a.text ?? "").lowercased().contains("up") ? 12 : -12])
+                let w = try inFront()
+                target = (w.id, e == nil ? CGPoint(x: w.frame.width / 2, y: w.frame.height / 2) : center)
+            } else {
+                let w = try reach.call("windows", [:])["windows"] as? [[String: Any]] ?? []
+                guard let m = w.first(where: { ($0["pid"] as? NSNumber)?.int32Value == pid }), let ww = m["width"] as? Int, let wh = m["height"] as? Int else { return "no window" }
+                target = (m["window"]!, e == nil ? CGPoint(x: ww / 2, y: wh / 2) : center)
+            }
+            guard toEnd || toTop else {
+                _ = try reach.call("scroll", ["window": target.window, "x": target.point.x, "y": target.point.y, "dy": way.contains("up") ? 12 : -12])
                 return nil
             }
-            let w = try reach.call("windows", [:])["windows"] as? [[String: Any]] ?? []
-            guard let m = w.first(where: { ($0["pid"] as? NSNumber)?.int32Value == pid }), let ww = m["width"] as? Int, let wh = m["height"] as? Int else { return "no window" }
-            let p = e == nil ? CGPoint(x: ww / 2, y: wh / 2) : center
-            _ = try reach.call("scroll", ["window": m["window"]!, "x": p.x, "y": p.y, "dy": (a.text ?? "").lowercased().contains("up") ? 12 : -12])
-            return nil
+            let step = toTop ? 36 : -36
+            func state() throws -> ([String], [CGRect], [Double]) { let v = try look(); return (v.lines, v.items.map(\.rect), scrollValues) }
+            var last = try state(), same = 0
+            for _ in 0..<40 {
+                if let no = refusal { return no }
+                _ = try reach.call("scroll", ["window": target.window, "x": target.point.x, "y": target.point.y, "dy": step])
+                usleep(60_000)
+                let now = try state()
+                if now == last { same += 1; if same >= 2 { return nil } } else { same = 0; last = now }
+            }
+            return "scrolled \(toTop ? "up" : "down") as far as one step goes, so this may not be the \(toTop ? "top" : "end"). Scroll to the \(toTop ? "top" : "end") again to go on"
         case "menu":
             let last = Menus.parts(a.text ?? "").last
             if Self.isPaste(last), let no = Self.secret() { return no }

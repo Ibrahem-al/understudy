@@ -257,4 +257,21 @@ private let result = Card(kind: .good, title: "Which version?", text: "3.8", but
         #expect(w.island.takes([result]) == [result])
         #expect(w.island.takes([]).isEmpty)
     }
+
+    @Test func oldStopPressIsIgnoredAfterScopeChanges() throws {
+        let w = World()
+        w.island.show([work])
+        let old = try #require(w.island.state)
+        w.island.show([more])
+        w.press(stop, old)
+        #expect(w.pressed.isEmpty)
+        w.press(stop)
+        #expect(w.pressed == [.stopAll])
+        // Also when Stop changes alongside an open question.
+        w.island.show([ask(7), work])
+        let oldAsk = try #require(w.island.state)
+        w.island.show([ask(7), more])
+        w.press(stop, oldAsk)
+        #expect(w.pressed == [.stopAll])
+    }
 }

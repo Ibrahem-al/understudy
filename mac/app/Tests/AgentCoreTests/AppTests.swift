@@ -64,6 +64,8 @@ private final class PretendBackstage: @unchecked Sendable {
         default: return ["element": (a["x"] as? NSNumber).flatMap { x in (a["y"] as? NSNumber).flatMap { liesAt(x.doubleValue, $0.doubleValue) } } ?? lies]
         }
     }
+    /// Called when Backstage receives a scroll, with its `dy`.
+    var onScroll: ((Int) -> Void)?
     /// The file that cmd+s changes, if saving works.
     var saves: String?
     /// Where a started "Studio" writes its number.
@@ -123,6 +125,9 @@ private final class PretendBackstage: @unchecked Sendable {
             return ["result": [:]]
         case "close" where holdsOn: return ["result": [:]]
         case "close": kill(pid_t(a["pid"] as! Int), SIGTERM); return ["result": [:]]
+        case "scroll":
+            onScroll?((a["dy"] as? NSNumber)?.intValue ?? 0)
+            return ["result": [:]]
         case "windows":
             let p = (try? String(contentsOfFile: studio, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             if hasWindow { return ["result": ["windows": [["pid": lock.withLock { Int(children.last!.processIdentifier) }, "window": 7, "visible": true]]]] }
@@ -169,6 +174,22 @@ private final class PretendBackstage: @unchecked Sendable {
         then(b)
         await s.close()
         return all
+    }
+    /// What a field for a password or a card holds stays with them, also in a row of a list and in a dialog.
+    @Test(arguments: [false, true]) func whatIsHiddenStaysHidden(isTheirs: Bool) async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        let w = try await shop(b, stage, isTheirs: isTheirs)
+        func field(_ s: String, _ v: String, _ sub: String = "") -> [String: Any] { ["role": "AXTextField", "subrole": sub, "title": s, "value": v, "frame": [120, 90, 200, 20]] }
+        b.controls = [1: ["role": "AXWindow", "title": "Shop", "frame": [100, 50, 800, 600], "children": [10, 11, 12, 13, 20, 30]], 10: field("Card number", "4111"), 11: field("Word", "4222", "AXSecureTextField"), 12: field("Town", "Lisbon"), 13: field("New card number", ""),
+                      20: ["role": "AXRow", "frame": [120, 200, 200, 20], "children": [21, 22]], 21: field("CVV", "4333"), 22: ["role": "AXStaticText", "value": "Ada"],
+                      30: ["role": "AXSheet", "frame": [300, 80, 300, 150], "children": [31, 32]], 31: field("IBAN", "4444"), 32: ["role": "AXButton", "title": "Save", "enabled": true, "frame": [500, 180, 60, 20]]]
+        let t = try await w.view().lines.joined(separator: "\n"), save = Action(["do": "click", "id": Int(try #require(Words.matches(#"\[(\d+) button "Save""#, t).first, "\(t)")[1])!])
+        let around = try await w.about(save)?.around ?? "", row = try await w.row(save)
+        #expect(!["4111", "4222", "4333", "4444"].contains { (t + around + row).contains($0) }, "\(t) \(around) \(row)")
+        #expect(t.contains("\"Card number\" = \"•••\"") && t.contains("\"Word\" = \"•••\"") && t.contains("\"New card number\" = \"\"") && t.contains("\"Town\" = \"Lisbon\"") && t.contains("Ada"), "\(t)")
+        #expect(around.contains("•••"), "\(around)")
+        await w.close()
     }
     @Test(arguments: [false, true]) func aLineBreakIsReturn(isTheirs: Bool) async throws {
         // On the button itself, whatever button the window names for Return, and in a field of the same form or right before such a button.
@@ -1800,6 +1821,12 @@ private final class PretendBackstage: @unchecked Sendable {
         #expect(Hand.away(0.5, now: 1010) == 0.5, "that one wasn't")
     }
     @Test func keysForTheRealKeyboard() throws {
+        let equal = try Keys.parse("=")
+        for key in ["cmd++", "Command + plus"] {
+            let zoom = try Keys.parse(key)
+            #expect(zoom.code == equal.code && zoom.flags == [.maskCommand, .maskShift])
+        }
+        #expect(try Keys.parse("fn+cmd++").flags == [.maskSecondaryFn, .maskCommand, .maskShift])
         #expect(try Keys.parse("Cmd + S").code == 1 && Keys.parse("cmd+s").flags == .maskCommand && Keys.parse("ctrl+shift+left").flags == [.maskControl, .maskShift])
         for k in ["", "cmd+", "hello", "hyper+a", "alt++p", "cmd+shift++o", "+p"] { #expect(throws: Failure.self, "\(k)") { try Keys.parse(k) } }
     }
@@ -1883,5 +1910,43 @@ private final class PretendBackstage: @unchecked Sendable {
         #expect(!desk.isTurnAside && c.apps.first?.isOnScreen == true)
         desk.stopAll(); c.stopAll()
         try await Task.sleep(for: .milliseconds(500))
+    }
+
+    @Test func scrollingToEndAndTopInAnApp() async throws {
+        let b = try PretendBackstage(), stage = try b.stage(patience: 0.2) { false }
+        defer { b.stop() }
+        var pos = 0, maxPos = 5
+        b.controls = [
+            1: ["role": "AXWindow", "title": "Notes", "frame": [100, 50, 800, 600], "children": [2, 3]],
+            2: ["role": "AXStaticText", "value": "Page 0", "frame": [120, 90, 400, 20]],
+            3: ["role": "AXScrollBar", "value": 0.0],
+        ]
+        b.onScroll = { dy in
+            pos = min(max(pos + (dy < 0 ? 1 : -1), 0), maxPos)
+            b.controls[2]?["value"] = "Page \(pos)"
+            b.controls[3]?["value"] = Double(pos) / Double(max(maxPos, 1))
+        }
+        let w = try await Task.detached { try AppSurface(stage: stage, target: "Notes") }.value
+        try "\(w.pid)".write(toFile: b.studio, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: b.studio) }
+        // Plain `down` stays a single scroll.
+        let beforeDown = b.calls.count
+        #expect(try await w.act(Action(["do": "scroll", "text": "down"])) == nil && pos == 1 && b.calls.dropFirst(beforeDown).filter { $0.hasPrefix("scroll") }.count == 1)
+        // `end` keeps scrolling until nothing changes any more.
+        let endWrong = try await w.act(Action(["do": "scroll", "text": "end"]))
+        #expect(endWrong == nil && pos == 5, "pos=\(pos) wrong=\(String(describing: endWrong))")
+        // `top` scrolls back to the start (also when only the scrollbar value moves, as in a PDF).
+        b.controls[2]?["value"] = "PDF"
+        b.onScroll = { dy in
+            pos = min(max(pos + (dy < 0 ? 1 : -1), 0), maxPos)
+            b.controls[3]?["value"] = Double(pos) / Double(max(maxPos, 1))
+        }
+        let topWrong = try await w.act(Action(["do": "scroll", "text": "top"]))
+        #expect(topWrong == nil && pos == 0, "pos=\(pos) wrong=\(String(describing: topWrong))")
+        // When a document keeps changing past the limit, say so instead of claiming success.
+        maxPos = 100
+        let hitLimit = try await w.act(Action(["do": "scroll", "text": "end"]))
+        #expect(hitLimit != nil && hitLimit!.contains("not be the end") && pos == 40, "pos=\(pos) wrong=\(String(describing: hitLimit))")
+        await w.close()
     }
 }

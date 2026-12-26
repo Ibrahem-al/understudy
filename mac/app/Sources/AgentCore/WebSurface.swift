@@ -411,6 +411,10 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
         return v
     }
 
+    static let leading = "const s=new Set();for(const a of document.links){if(a.protocol=='https:'&&a.hostname!==location.hostname&&a.href.length<2000)s.add(a.href);if(s.size>=600)break}return[...s]"
+    /// Where this page leads to on other sites, as in the user's own Safari.
+    func leads() async -> [String] { closed != nil ? [] : (try? await run("(()=>{\(Self.leading)})()")) as? [String] ?? [] }
+
     private func read(_ frame: WKFrameInfo?, _ base: Int) async throws -> View? {
         guard let s = try await run("window.__agent?JSON.stringify(__agent.view(\(base))):null", in: frame) as? String, let d = try JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] else { return nil }
         return View(lines: d["lines"] as? [String] ?? [], items: (d["items"] as? [[Double]] ?? []).map { Item(id: Int($0[0]), rect: CGRect(x: $0[1], y: $0[2], width: $0[3], height: $0[4]), named: $0[5] == 1) })
@@ -712,7 +716,9 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
     const isCard=e=>(/^(INPUT|TEXTAREA)$/.test(e.tagName)||e.isContentEditable)&&(/^cc-/.test(e.autocomplete||'')||/card.?(number|no\b)|\bcvv|\bcvc|security.?code|\biban\b|routing.?number|account.?number|kartennummer|prüfziffer|num[eé]ro de carte|cryptogramme|n[uú]mero de (la )?tarjeta|n[uú]mero do cart|numero (della )?carta|kaartnummer|kortnummer|kontonummer|numer karty|číslo karty|kart numaras|номер карт|رقم البطاقة|מספר כרטיס|カード番号|卡号|卡號|카드 ?번호/i.test(called(e,nameOf(e))));
     // Dots instead of letters, without being a field for a password.
     const dotted=e=>{const s=getComputedStyle(e);return(s.webkitTextSecurity||'none')!='none'||/text-security/i.test(s.fontFamily)};
-    function describe(e,r,label){let o=`[${idOf(e)} ${r}`;if(label)o+=` "${cut(label,90)}"`;if(r=='field'||r=='textbox'){const v=e.value??e.innerText??'';o+=` = "${e.type=='password'||dotted(e)||e.tagName=='INPUT'&&isCard(e)?((e.value??v.trim())?'•••':''):cut(v,300)}"`+(e.type=='date'?' (yyyy-mm-dd)':e.type=='password'?' (password)':e.type=='file'?' (file)':'')}
+    // A field that keeps to itself what is in it, whichever way.
+    const hides=e=>e.type=='password'||(e.isContentEditable||e.tagName=='TEXTAREA'||e.tagName=='INPUT'&&!/^(button|submit|reset|image|checkbox|radio|file|range|color|hidden)$/.test(e.type))&&dotted(e);
+    function describe(e,r,label){let o=`[${idOf(e)} ${r}`;if(label)o+=` "${cut(label,90)}"`;if(r=='field'||r=='textbox'){const v=e.value??e.innerText??'';o+=` = "${e.type=='password'||dotted(e)||e.tagName=='INPUT'&&isCard(e)?((e.value??v.trim())?'•••':''):cut(v,300)}"`+(e.type=='date'?' (yyyy-mm-dd)':e.type=='password'||dotted(e)?' (password)':e.type=='file'?' (file)':'')}
       if(r=='select')o+=` = "${clean(e.selectedOptions[0]?.text)}" options: ${cut([...e.options].map(x=>clean(x.text)).join(', '),700)}`;if(/^(checkbox|radio)$/.test(e.type))o+=e.checked?' (on)':' (off)';
       for(const a of['checked','selected','expanded','pressed','current']){const v=e.getAttribute('aria-'+a);if(v&&v!='false')o+=` (${a}${v=='true'?'':': '+v})`}if(e.disabled||e.getAttribute('aria-disabled')=='true')o+=' (disabled)';
       if(!label&&!/field|select|checkbox|radio|row/.test(r)){const b=e.getBoundingClientRect();o+=` (no label${e.className&&typeof e.className=='string'?', class "'+cut(e.className,40)+'"':''}, at ${Math.round(b.x+b.width/2)},${Math.round(b.y+b.height/2)})`}return o+']'}
@@ -768,7 +774,7 @@ package final class WebSurface: NSObject, Surface, WKNavigationDelegate, WKUIDel
       if(e.tagName=='LABEL'&&/^(checkbox|radio)$/.test(e.control?.type))e=e.control;
       const n=nameOf(e),words=called(e,n),f=e.form,b=f&&(f.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]')||[...f.elements].find(x=>x.type=='submit'));
       const unnamed=n||typeof e.className!='string'?n:(/(trash|delete|remove|send|share)/i.exec(e.className+' '+(e.querySelector?.('[class],[href]')?.getAttribute('class')||''))||[''])[0];
-      return{role:role(e,getComputedStyle(e))||e.tagName.toLowerCase(),name:cut(unnamed||(click?clean(text(e)):''),200),secret:e.type=='password'||f&&a.kind=='key'&&!!f.querySelector('input[type=password]'),
+      return{role:role(e,getComputedStyle(e))||e.tagName.toLowerCase(),name:cut(unnamed||(click?clean(text(e)):''),200),secret:hides(e)||!!f&&a.kind=='key'&&[...f.elements].some(hides),
         card:isCard(e),message:(e.tagName=='TEXTAREA'||e.isContentEditable)&&/message|comment|reply|post|chat|write|tweet|happening|e?mail|nachricht|kommentar|antwort|mensaje|comentario|respuesta|mensagem|comentário|messaggio|commento|risposta|bericht|reactie|besked|svar|meddelande|melding|viesti|komment|wiadomo|zpráv|správ|mesaj|yorum|üzenet|μήνυμα|σχόλι|сообщени|комментар|повідомлен|коментар|ответ|pesan|komentar|tin nhắn|bình luận|رسالة|تعليق|הודעה|תגובה|संदेश|टिप्पणी|ข้อความ|メッセージ|コメント|返信|消息|评论|評論|留言|訊息|메시지|댓글/i.test(words),submits:b?name(b)||'Submit':null,around:around(e),dialog:box(e),old:!!A.old?.has(e),language:(e.closest?.('[lang]')||document.documentElement).lang||''}};
     const fire=(e,C,t,o={})=>e.dispatchEvent(new C(t,{bubbles:true,cancelable:true,composed:true,view:window,...o}));
     // As a mouse does it: the keyboard goes to the nearest one around it that takes it, and otherwise leaves the field it was in.

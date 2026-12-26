@@ -359,6 +359,39 @@ import Testing
         #expect(try await show(task("e"), "e.example").isThere && windows().last == 9)
         d.stopAll()
     }
+    /// They have closed a result. Its neighbour lies at its place by then, and that isn't what they want to open.
+    @Test func aClosedResultIsNotItsNeighbour() async throws {
+        let safari = PretendSafari { "<title>\($0.host()!)</title>" }, d = Desk(file: nil) { _, _ in try? await Task.sleep(for: .seconds(30)); return .init(state: .done, answer: "") }, scene = Scene(desk: d)
+        d.isFront = { _ in true }
+        defer { d.stopAll() }
+        safari.add(URL(string: "https://own.example/diary")!)
+        func show(_ s: String) async throws -> Scene.Way {
+            try await Front(safari: safari, knowsPrivate: false, apps: .init(running: { [] }, open: { _ in }), media: { _ in "" }, turn: { _, _ in false }, sure: { _, _ in false }, isBusy: { false }, scene: scene, id: d.add(s, from: "You", byUser: true).id).show(URL(string: "https://" + s)!).way
+        }
+        let a = try await show("a.example").bring, b = try await show("b.example").bring
+        // At another place it is still the same page.
+        safari.add(URL(string: "https://new.example/")!, window: 8, at: 0)
+        #expect(await a() && safari.shown[8] == 2)
+        safari.pages.remove(at: 2)
+        safari.front = 7
+        #expect(await !a() && safari.front == 7, "it isn't open any more, so the app opens it anew")
+        #expect(await b() && safari.shown[8] == 2)
+        // The same site, but another page.
+        let first = try await show("find.example/?q=1").bring
+        safari.pages.removeLast()
+        safari.add(URL(string: "https://find.example/?q=2")!, window: 8)
+        safari.front = 7
+        #expect(await !first() && safari.front == 7)
+        safari.pages.removeLast()
+        // Opened by its short name, it is still the same one.
+        safari.pages[2].address = "https://www.b.example/inbox"
+        #expect(await b() && safari.shown[8] == 2)
+        // One that has gone on by itself still comes back from behind something else, wherever that is.
+        _ = try await show("b.example/mail")
+        safari.pages[3].address = "https://b.example/inbox"
+        safari.front = 7
+        #expect(await scene.shown?.bring() == true && safari.front == 8)
+    }
     @Test func nothingComesOverTheirSigningIn() async {
         let (d, s, i) = desk(2), (a, b) = (i[0], i[1])
         defer { d.stopAll() }

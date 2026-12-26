@@ -87,7 +87,7 @@ extension Engine {
                 return [
                     .init(id: "listensFor", title: "Keeps listening after a task", text: "Waits this long after the last word before ending. Longer when a question is open.", list: (duration(listen), listens.map { .init(title: duration($0), tag: .listensFor($0)) }, listens.firstIndex(of: listen))),
                     .init(id: "keep", title: "Write down conversations", text: "On this Mac only. Sound is never kept.", choice: [.init(title: "On", tag: .keep(true)), .init(title: "Off", tag: .keep(false))], chosen: Self.voiceSettings?.object(forKey: "saveTranscripts") as? Bool ?? true ? 0 : 1),
-                    .init(id: "claude", title: "Use Claude when you talk", text: "For harder questions and for tasks. Off: only this Mac answers, and it does no tasks you say.", choice: [.init(title: "On", tag: .claude(true)), .init(title: "Off", tag: .claude(false))], chosen: Self.voiceSettings?.object(forKey: "askHaiku") as? Bool ?? true ? 0 : 1),
+                    .init(id: "claude", title: "Use Claude when you talk", text: "For harder questions and for tasks. Off: only this Mac answers, and it does no tasks you say.", choice: [.init(title: "On", tag: .claude(true)), .init(title: "Off", tag: .claude(false))], chosen: Self.talksWithClaude ? 0 : 1),
                 ]
             }()),
             .init(title: "This Mac", rows: [
