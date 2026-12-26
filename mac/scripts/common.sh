@@ -6,6 +6,7 @@
 #   KEY_ITEM=, VOICE_KEY_ITEM=      the Keychain items with the Anthropic API key
 #   SIGN_IDENTITY=                  empty: chosen for you. A name or SHA-1 from `security find-identity -v -p codesigning`. self: a certificate made on this Mac. -: none
 #   MODELS_FOLDER=                  one more folder where the speech model may already lie
+#   BETTER_HEARING=                 no: without the second speech model (2.35 GB), which hears names better
 MAC="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APPS="${UNDERSTUDY_APPS:-/Applications}"                                       # for tests: where the app goes,
 DATA="${UNDERSTUDY_HOME:-$HOME/Library/Application Support/Understudy}"        # and where its data lies
@@ -30,6 +31,7 @@ read_settings() {
     SIGN_IDENTITY="$(setting SIGN_IDENTITY "" '[^"\]{0,200}')" || exit 1
     MODELS_FOLDER="$(setting MODELS_FOLDER "" '([~/][^"\]*)?')" || exit 1
     MODELS_FOLDER="${MODELS_FOLDER/#\~\//$HOME/}"
+    BETTER_HEARING="${BETTER_HEARING:-$(setting BETTER_HEARING yes "yes|no")}" || exit 1
     [[ "$APP_ID" != "$VOICE_ID" ]] || stop "APP_ID and VOICE_ID in mac/local.env have to differ."
 }
 

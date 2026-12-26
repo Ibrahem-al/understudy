@@ -8,7 +8,7 @@ This is the Mac. For Windows see [windows/README.md](../windows/README.md#set-it
 |---|---|---|
 | Mac | Apple silicon, macOS 26 | Apple silicon, macOS 27 |
 | Apple's tools | Command Line Tools 27: `xcode-select --install` | Xcode 27 from the App Store, opened once, and `xcodebuild -downloadComponent MetalToolchain` |
-| Free space while it builds | 2 GB | 8 GB, about 1 GB of it speech models |
+| Free space while it builds | 2 GB | 11 GB, about 3.4 GB of it speech models |
 | Apple developer account | no | no |
 | Anthropic API key | for everything beyond opening sites and apps by name | the same |
 
@@ -57,6 +57,7 @@ By these macOS knows the app, so what you allowed hangs on them. Most people nev
 | `KEY_ITEM`, `VOICE_KEY_ITEM` | the names of the Keychain items with an API key: one that you put there by hand (`understudy-anthropic`), and the voice's own (the same as `VOICE_ID`). A key pasted into the app has the name of `APP_ID` |
 | `SIGN_IDENTITY` | chosen for you, see below. Or a name from `security find-identity -v -p codesigning`, `self`, or `-` for none |
 | `MODELS_FOLDER` | one more folder in which the speech model `parakeet-unified-en-0.6b-Q8_0.gguf` may already lie |
+| `BETTER_HEARING` | `yes`. With `no` the setup doesn't download the second speech model, 2.35 GB, and names are heard less well. If its file is already there, it is still used |
 
 An app has to be signed, always by the same one, or macOS forgets at every update what you allowed.
 

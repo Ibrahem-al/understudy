@@ -53,7 +53,7 @@ Text instead of pictures is why it is fast and cheap: a picture is only taken wh
 
 ## The voice (mac/voice)
 
-A program inside the app with one end of an unnamed pair of sockets, so no other program can take its place. It hears with NVIDIA's Parakeet, tells people apart with Nemotron diarization, pulls voices apart that talk at once with PS4, and speaks with Phonon, all on the Mac. What you say becomes a task in your own words. The microphone goes on only for a real press of the key or a real click. It keeps listening so that you can add something: about 30 seconds after the last word, 90 when a question is open, and up to 5 minutes while a task runs. The key makes it stop talking and listen, and pressed while it listens it ends the call. Claude Sonnet talks and hands over the tasks; small talk stays with Apple's own model on the Mac.
+A program inside the app with one end of an unnamed pair of sockets, so no other program can take its place. It hears with NVIDIA's Parakeet and reads every finished sentence once more with Cohere Transcribe 2.0, which hears names better but is too slow for following along. It tells people apart with Nemotron diarization, pulls voices apart that talk at once with PS4, and speaks with Phonon, all on the Mac. What you say becomes a task in your own words. The microphone goes on only for a real press of the key or a real click. It keeps listening so that you can add something: about 30 seconds after the last word, 90 when a question is open, and up to 5 minutes while a task runs. The key makes it stop talking and listen, and pressed while it listens it ends the call. Claude Sonnet talks and hands over the tasks; small talk stays with Apple's own model on the Mac.
 
 ## Settings
 

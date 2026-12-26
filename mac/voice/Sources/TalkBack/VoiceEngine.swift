@@ -2,8 +2,8 @@ import Foundation
 import Synchronization
 import TalkCore
 
-/// The VoiceEngine helper: a small program that holds one of NVIDIA's speech models on the GPU for one call and then quits, so macOS gets
-/// all of its memory back: Parakeet for the words, or Nemotron 3 Diarization for who is talking.
+/// The VoiceEngine helper: a small program that holds one speech model on the GPU for one call and then quits, so macOS gets
+/// all of its memory back: Parakeet for the words, Cohere Transcribe 2.0 for finished sentences, or Nemotron 3 Diarization for who is talking.
 final class VoiceEngine: @unchecked Sendable {
     /// Parakeet, where the setup put it. A private copy looks in its own folder first.
     static var parakeet: URL? {
@@ -19,6 +19,8 @@ final class VoiceEngine: @unchecked Sendable {
         guard let parakeet else { throw TalkError("The Parakeet speech model isn't on this Mac.") }
         return try VoiceEngine([parakeet.path])
     }
+    /// For reading a finished sentence once more.
+    static func second(_ file: URL) throws -> VoiceEngine { try VoiceEngine(["--second", file.path]) }
     static func people() throws -> VoiceEngine {
         guard let folder = Bundle.main.url(forResource: "Speakers", withExtension: nil) else { throw TalkError("The speaker model is missing from the app.") }
         return try VoiceEngine(["--people", folder.appending(path: "Nemotron-3-Diarization-Q8_0.gguf").path])

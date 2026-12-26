@@ -25,7 +25,7 @@ jobs:
 
       - name: Check environment and Metal toolchain
         run: |
-          echo 'SIGN_IDENTITY=self' > mac/local.env
+          printf 'SIGN_IDENTITY=self\nBETTER_HEARING=no\n' > mac/local.env
           mac/setup.sh check || true
           if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
             echo "Downloading Metal toolchain …"

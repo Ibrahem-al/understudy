@@ -3,6 +3,7 @@
 PHONON="$MAC/models/phonon/phonon-31m-en"
 SPEAKERS="$MAC/models/speakers"
 PARAKEET=parakeet-unified-en-0.6b-Q8_0.gguf PARAKEET_SIZE=731357568 PARAKEET_SUM=4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795
+COHERE=cohere-transcribe-2.0-Q8_0.gguf COHERE_SIZE=2352361856 COHERE_SUM=5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca
 NEMOTRON=Nemotron-3-Diarization-Q8_0.gguf NEMOTRON_SIZE=108664384 NEMOTRON_SUM=8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028
 VENDOR="$MAC/voice/VoiceEngine/Vendor"
 
@@ -45,6 +46,7 @@ has_engine() { [[ -d "$VENDOR/CTranscribe.xcframework" && -f "$VENDOR/Shaders/de
 has_phonon() { [[ -f "$PHONON/bundle.json" ]]; }
 has_nemotron() { [[ "$(size "$SPEAKERS/$NEMOTRON")" == "$NEMOTRON_SIZE" ]]; }
 has_ps4() { [[ -d "$SPEAKERS/PS4Separator4s.mlmodelc" && -d "$SPEAKERS/PS4Voice.mlmodelc" ]]; }
+has_cohere() { [[ "$(size "$DATA/Models/$COHERE")" == "$COHERE_SIZE" ]]; }
 
 get_models() {
     local hf=https://huggingface.co/handy-computer work
@@ -69,5 +71,9 @@ get_models() {
     if [[ -z "$(parakeet)" ]]; then
         fetch "what hears words (Parakeet, 731 MB)" "$hf/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/$PARAKEET" \
             $PARAKEET_SUM "$DATA/Models/$PARAKEET" || stop "the model that hears words could not be downloaded. Run this again: it goes on where it stopped."
+    fi
+    if [[ "$BETTER_HEARING" != no ]] && ! has_cohere; then
+        fetch "what hears names better (Cohere Transcribe 2.0, 2.35 GB; not with BETTER_HEARING=no in mac/local.env)" "$hf/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/$COHERE" \
+            $COHERE_SUM "$DATA/Models/$COHERE" || echo "  Cohere Transcribe isn't there. The voice works without it, but hears names less well. The next run tries again."
     fi
 }

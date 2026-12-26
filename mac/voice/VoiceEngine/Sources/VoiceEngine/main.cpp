@@ -3,6 +3,7 @@
 //   VoiceEngine --people <model file>    who is talking (Nemotron 3 Diarization). Every request goes on where the last one stopped.
 //                                        Reply: "T" and the ms of audio judged so far, then one line per stretch of speech in the
 //                                        last minute (start ms, end ms, person). People keep their number for the whole call.
+//   VoiceEngine --second <model file>    Cohere Transcribe 2.0. Requests and replies as for Parakeet below, but without the lines for the words.
 //
 // The speech model (NVIDIA Parakeet, through transcribe.cpp on the GPU), in a process of its own that lives only as
 // long as one dictation. The model and the GPU driver need 100–200 MB while they work and never give all of it back;
@@ -68,12 +69,12 @@ void reply(const std::string & body) {
 void check(transcribe_status status, const char * step) {
     if (status != TRANSCRIBE_OK) {
         const char * reason = transcribe_status_string(static_cast<int>(status));
-        reply(std::string("EParakeet couldn’t ") + step + ": " + (reason ? reason : "unknown error"));
+        reply(std::string("EThe speech model couldn’t ") + step + ": " + (reason ? reason : "unknown error"));
         _exit(1);
     }
 }
 
-std::string transcribe(transcribe_model * model, std::vector<float> & samples) {
+std::string transcribe(transcribe_model * model, std::vector<float> & samples, bool second) {
     // It closes the last sentence more reliably when some silence follows.
     samples.resize(samples.size() + 9600, 0.0f);
 
@@ -87,7 +88,10 @@ std::string transcribe(transcribe_model * model, std::vector<float> & samples) {
 
     transcribe_run_params run;
     transcribe_run_params_init(&run);
-    run.timestamps = TRANSCRIBE_TIMESTAMPS_WORD;
+    run.timestamps = second ? TRANSCRIBE_TIMESTAMPS_NONE : TRANSCRIBE_TIMESTAMPS_WORD;
+    if (second) {
+        run.language = "en";  // the voice is for English
+    }
     check(transcribe_run(session, samples.data(), static_cast<int>(samples.size()), &run), "transcribe");
 
     const char * text = transcribe_full_text(session);
@@ -143,7 +147,7 @@ struct people {
 
 int main(int argc, char ** argv) {
     const std::string mode = argc == 3 ? argv[1] : "";
-    if (argc != 2 && mode != "--people") {
+    if (argc != 2 && mode != "--people" && mode != "--second") {
         return 2;
     }
     out_fd = dup(STDOUT_FILENO);
@@ -178,7 +182,7 @@ int main(int argc, char ** argv) {
     if (mode == "--people") {
         room.begin(model);
     } else {
-        transcribe(model, samples);
+        transcribe(model, samples, mode == "--second");
     }
 
     uint32_t count = 0;
@@ -190,7 +194,7 @@ int main(int argc, char ** argv) {
         if (!read_all(samples.data(), count * sizeof(float))) {
             break;
         }
-        reply(mode == "--people" ? room.feed(samples) : transcribe(model, samples));
+        reply(mode == "--people" ? room.feed(samples) : transcribe(model, samples, mode == "--second"));
     }
     // Skips freeing the model piece by piece: the process is going away.
     _exit(0);

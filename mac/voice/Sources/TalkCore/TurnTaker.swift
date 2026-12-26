@@ -40,6 +40,8 @@ public struct TurnTaker {
     public var userIsTalking: Bool { began != nil }
     /// The same, but not once the ears have looked and found no words: keys, clicks and rustling next to the microphone can go on for minutes, and nothing may wait for them.
     public var userIsSpeaking: Bool { began != nil && (readTo == 0 || !text.isEmpty) }
+    /// They have just stopped, and that may have been all.
+    public var isPausing: Bool { askedAfterSilence && !askedAgain && !agentSpeaking }
     /// When there was last a sound as long as a syllable. Most key presses are over sooner, and the others are taken back once the ears have found no words in them.
     public private(set) var lastSyllable = -60.0
     private var spokeAt = -60.0

@@ -26,6 +26,16 @@ private struct Room {
         r.quiet(0.4); #expect(r.said == ["What is the capital of Canada?"])
     }
 
+    /// The second reading starts once in a pause, and never while the agent can be heard or somebody talks on and on.
+    @Test func pausesOnce() {
+        func pauses(_ talk: Double, agent: Bool = false) -> [Bool] {
+            var turns = TurnTaker(), t = 0.0, all: [Bool] = []; turns.agentSpeaking = agent
+            for i in 0..<Int((talk + 0.3) / 0.02) { t += 0.02; for a in turns.frame(voice: Double(i) * 0.02 < talk, at: t) where a == .check { all.append(turns.isPausing); if !agent { _ = turns.heard("Look up the weather in Oslo", at: t) } } }
+            return all
+        }
+        #expect(pauses(1.5) == [true, false]); #expect(pauses(25) == [false, true, false]); #expect(!pauses(1.5, agent: true).contains(true)); #expect(!TurnTaker().isPausing)
+    }
+
     /// Whoever talks on and on without a gap is read in between, and when the time is up, that is what they said.
     @Test func neverPausing() {
         var r = Room(); r.talk(65, "So this is a very long story"); #expect(r.log.count { $0 == .check } == 3); #expect(r.said.isEmpty); #expect(r.turns.userIsSpeaking)

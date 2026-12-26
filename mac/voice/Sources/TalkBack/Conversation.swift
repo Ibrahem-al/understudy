@@ -195,6 +195,8 @@ actor Conversation {
     private var latest = "", unfinished: [Task<Void, Never>] = [], ending = false
     /// What the agent said last, to know its echo by.
     private var lastSaid = ""
+    /// All of the last reply that they stopped with the key. What they heard of a question in it has no question mark.
+    private var stoppedIn = ""
     private var voiceEnded = 0.0, lowered = false, checking = false, checkAgain = false, doubted = 0.0
     /// The microphone is off since `restBegan`, and has been for `rested` seconds in this call. The ears don't know about that time.
     private var resting = false, restBegan = 0.0, rested = 0.0, toldOver = false
@@ -512,6 +514,8 @@ actor Conversation {
         let all = r.carried + r.new, theirs = who.several && q.person != 0 ? all.filter { $0.person == q.person } : all
         guard !theirs.isEmpty else { return nil }
         let said = theirs.map(\.text).joined(separator: " "); var got = q.doubt.answer(said)
+        // When only the second reading has a no or a stop, the task goes out neither way. (Among several people it isn't known here what the first one was for each of them.)
+        if !who.several, got != q.doubt.answer((r.carried.map(\.text) + [r.words]).joined(separator: " ")) { switch got { case .yes, .no: got = .drop; default: break } }
         // Nobody can say yes to a name they haven't heard. A mere no is about all of it then.
         if !q.heard { switch got { case .yes, .unclear: return nil; case .no where !SpokenText.words(said).contains(q.doubt.heard.lowercased()): got = .drop; default: break } }
         switch got {
@@ -1024,7 +1028,7 @@ actor Conversation {
         Task {
             repeat {
                 checkAgain = false
-                let asked = now, doubtful = gate.isDoubtful(since: beganAt - rested, who), began = beganAt, text = await ears.words()
+                let asked = now, doubtful = gate.isDoubtful(since: beganAt - rested, who), began = beganAt, text = await ears.words(pause: turns.isPausing)
                 if ending { break }
                 // The agent's own voice coming back through the microphone isn't the person talking.
                 // Also when it has just finished: what is heard then began while it was talking.
@@ -1074,9 +1078,9 @@ actor Conversation {
         }
         let ahead = alone ? ask(text, text, text, past, false, false, false, nil) : nil; clock(alone ? "asked" : "sorting")
         let sent = Mutex(ahead.map { [$0.work] } ?? [])
-        reply!.task = Task { [ears, unsure = undecided.count] in
+        reply!.task = Task { [ears, unsure = undecided.count, asked = awaitsYes(said)] in
             await withTaskCancellationHandler {
-            let lines = await ears.lines(span, words: text); await self.clock("lines")
+            let lines = await ears.lines(span, words: text, asked: asked); await self.clock("lines “\(Line.render(lines, labels: false))”")
             guard let (user, before, several) = self.sorted(open, unsure: unsure, lines, id) else { ahead?.work.cancel(); return }
             var cutter = SpokenText(), judged: (Bool, sure: Bool)?
             // In a group it first has to find out whether that was meant for it. A plain wish is worked out meanwhile, and nothing of that counts before the answer is yes.
@@ -1104,6 +1108,11 @@ actor Conversation {
             await self.finished(id)
             } onCancel: { sent.withLock { $0.forEach { $0.cancel() } } }
         }
+    }
+    /// A yes could let something happen now: a question is open, or it has asked something since they were last answered, or something is on hold until they say go. `said`: what it is just saying.
+    private func awaitsYes(_ said: String) -> Bool {
+        if fileQuestion != nil || nameQuestion != nil || missing != nil || !openQuestions.isEmpty || errands.openQuestion != nil || errands.open.contains(where: { $0.state == .paused }) { return true }
+        return ([said, lastSaid] + history[(history.lastIndex { !$0.user.isEmpty } ?? 0)...].map(\.agent)).contains { $0.contains("?") || $0.hasSuffix("—") && stoppedIn.contains("?") }
     }
     /// Only as much of what they say to each other goes out with it as the question whether it was meant takes along.
     private func isWorthTrying(_ id: Int) async -> Bool {
@@ -1300,6 +1309,7 @@ actor Conversation {
     }
     /// A reply that they stopped with the key, and nothing is left to do. It counts as far as they have heard it, and a goodbye at its end doesn't.
     private func endStopped(_ r: Reply, _ heard: String, _ said: String) {
+        stoppedIn = said
         dropUnheard(r.told, heard, said)
         if r.carriedOut || r.asksForFile || r.asksForName || r.asksAgain != nil { settle(r, heard, said); justBegun = !r.started.isEmpty } else { leave(r, heard, said) }
         dropHalfHeard(r.told)

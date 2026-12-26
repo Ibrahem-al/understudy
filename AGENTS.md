@@ -13,7 +13,7 @@ You were probably given this repo for one of three reasons.
    - Mac: `mac/setup.sh` (or `mac/setup.sh --no-voice`)
    - Windows: `powershell -ExecutionPolicy Bypass -File windows\setup.ps1`
 
-   On a Mac without an Apple developer certificate it makes one that is only for this Mac; tell the user what [docs/SETUP.md](docs/SETUP.md#ids-and-certificate) says about that. It says for every step whether it worked. The first build takes several minutes and on a Mac downloads about 1 GB of speech models; `--no-voice` leaves those out. On Windows it gets .NET 10 from Microsoft if it is missing.
+   On a Mac without an Apple developer certificate it makes one that is only for this Mac; tell the user what [docs/SETUP.md](docs/SETUP.md#ids-and-certificate) says about that. It says for every step whether it worked. The first build takes several minutes and on a Mac downloads about 3.4 GB of speech models; `--no-voice` leaves those out, and `BETTER_HEARING=no` in `mac/local.env` leaves out 2.35 GB of them. On Windows it gets .NET 10 from Microsoft if it is missing.
 5. Connect the agents on this computer: `mac/setup.sh agents` or `powershell -ExecutionPolicy Bypass -File windows\setup.ps1 -Agents`. It says which ones it found and what it writes, keeps a copy of every settings file it changes, and links the skills into `~/.claude/skills` and `~/.agents/skills`. A running agent only sees the new tools after a restart; say so.
 6. Run `check` again (without talking: `mac/setup.sh check --no-voice`), and tell the user what is left for them.
 

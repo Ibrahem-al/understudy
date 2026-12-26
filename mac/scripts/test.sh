@@ -12,7 +12,7 @@ trap '[[ -z "$SERVER" ]] || kill "$SERVER" 2>/dev/null || true; rm -rf "${T:?}"'
 fail() { echo "FAILED: $*" >&2; exit 1; }
 # CFFIXED_USER_HOME: what macOS's own code takes for the home folder.
 # With ENDS it takes the place of its shell, so that ending the one ends the other.
-run() { ${ENDS:+exec} env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$T" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} ${JOBS:+JOBS="$JOBS"} HOME="$H" CFFIXED_USER_HOME="$H" UNDERSTUDY_APPS="$T/apps" UNDERSTUDY_HOME="$T/data" "$@"; }
+run() { ${ENDS:+exec} env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$T" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} ${JOBS:+JOBS="$JOBS"} HOME="$H" CFFIXED_USER_HOME="$H" UNDERSTUDY_APPS="$T/apps" UNDERSTUDY_HOME="$T/data" BETTER_HEARING=no "$@"; }
 setup() { echo; echo "\$ mac/setup.sh $*"; run "$MAC/setup.sh" "$@"; }
 has() { grep -qE -- "$1" "$T/out" || fail "it doesn't say: $1"; }
 

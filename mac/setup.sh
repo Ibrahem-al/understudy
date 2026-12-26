@@ -5,7 +5,7 @@
 #   mac/setup.sh build             only builds it
 #   mac/setup.sh agents [--remove] connects Claude Code, Codex and others on this Mac to it, or takes that out again
 #   mac/setup.sh uninstall         removes it, and asks before it deletes anything of yours (--everything: without asking, --copies: also Copies, --keep: keeps it)
-# --no-voice, with check, build or alone: without talking, so without about 1 GB of speech models and without the whole of Xcode.
+# --no-voice, with check, build or alone: without talking, so without about 3.4 GB of speech models and without the whole of Xcode.
 # mac/local.env holds settings for this Mac, see scripts/common.sh. JOBS=n: how many cores it may use.
 set -euo pipefail
 source "$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/common.sh"
@@ -64,7 +64,7 @@ check() {
     if [[ -z "$s" ]]; then line missing "Developer tools" "run: xcode-select --install$([[ -n "$WITHOUT" ]] || echo ". For talking install Xcode 27 from the App Store instead")"
     elif ! at_least "$s" 27; then line missing "Developer tools" "they are for macOS $s. Update them to version 27 (System Settings, Software Update, or the App Store for Xcode)"
     else line ok "Developer tools" "for macOS $s"; fi
-    v="$(df -g "$MAC" | awk 'NR==2 {print $4}')"; a=$([[ -n "$WITHOUT" ]] && echo 2 || echo 8)
+    v="$(df -g "$MAC" | awk 'NR==2 {print $4}')"; a=$([[ -n "$WITHOUT" ]] && echo 2 || { [[ "$BETTER_HEARING" == no ]] && echo 8 || echo 11; })
     if ((v >= a)); then line ok "Free space" "$v GB"; else line missing "Free space" "$v GB. It needs about $a GB while it builds"; fi
     if [[ "$SIGN_KIND" == none ]]; then line you Certificate "none, as mac/local.env says. macOS will forget what you allowed at every update"
     elif [[ "$SIGN_KIND" == self && -f "$SIGNING/certificate.pem" && ( ! -f "$SIGNING/signing.keychain-db" || -z "$(signing_password)" ) ]]; then
@@ -79,8 +79,8 @@ check() {
         elif ! has_metal; then line missing "Metal toolchain" "run: xcodebuild -downloadComponent MetalToolchain"
         else line ok Xcode "with its Metal toolchain"; fi
         if has_engine; then line ok "Speech engine" "built"; else line later "Speech engine" "the setup builds it"; fi
-        if has_phonon && has_nemotron && [[ -n "$(parakeet)" ]]; then line ok "Speech models" "$(has_ps4 || echo "without PS4: people who talk at the same time are taken for one")"
-        else line later "Speech models" "the setup downloads what is missing, about 1 GB"; fi
+        if has_phonon && has_nemotron && [[ -n "$(parakeet)" ]]; then line ok "Speech models" "$(has_ps4 || echo "without PS4: people who talk at the same time are taken for one. ")$(has_cohere || echo "without Cohere Transcribe: it hears names less well$([[ "$BETTER_HEARING" == no ]] || echo ". The setup downloads it, 2.35 GB")")"
+        else line later "Speech models" "the setup downloads what is missing, up to $([[ "$BETTER_HEARING" == no ]] && echo 1 || echo 3.4) GB"; fi
     fi
 
     echo; echo "Installed"

@@ -72,6 +72,16 @@ USE THEREOF OR OTHER DEALINGS THEREIN.
 
 ------------------------------------------------------------------------------
 
+cohere-transcribe-2.0 (speech recognition model, reads finished sentences once more)
+Made by Cohere. Converted to GGUF (Q8_0) by handy-computer:
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf
+
+Licensed under the Apache License, Version 2.0. Its text is at the end of this file.
+
+The model is not part of this app; mac/setup.sh downloads it, unless BETTER_HEARING=no.
+
+------------------------------------------------------------------------------
+
 transcribe.cpp v0.6.0
 https://github.com/handy-computer/transcribe.cpp
 
