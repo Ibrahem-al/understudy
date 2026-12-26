@@ -272,7 +272,8 @@ final class Engine {
         sentAt = Date()
         if Words.isGoOn(text), let j = desk.lastCut.flatMap({ desk.further($0) }) { voice?.typed(j.id); return }
         let later = Words.later(text)
-        voice?.typed(desk.add(later ?? text, from: "You", byUser: true, later: later != nil).id)
+        let j = desk.add(later ?? text, from: "You", byUser: true, later: later != nil) // also without a voice
+        voice?.typed(j.id)
     }
     /// What else they have asked for lately, so that a name which was heard wrong is still understood.
     private func earlier(than j: Job) -> [String] { !j.byUser ? [] : earlier(than: j.created, desk.jobs.filter { [same = Set(desk.before(j.id).map(\.id))] in $0.id < j.id && !same.contains($0.id) }) }
