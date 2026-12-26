@@ -14,17 +14,18 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: windows-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }} # on main every run is on its own
+  cancel-in-progress: true
 defaults:
   run:
     shell: pwsh
 jobs:
   tested:
-    # A push whose files are exactly those of a run that passed, for example of its branch before it became main, isn't tested again.
-    # To test it again anyway, start the workflow by hand.
+    # A push to main isn't tested again if a run has already passed with exactly these files, for example that of the pull request.
+    # The proof is an artifact that the last job, "passed", leaves only after every test job has really succeeded, named after
+    # the files it had checked out. No proof, or an error here: everything is tested. A start by hand and "Re-run all jobs" always test everything.
     name: Passed already?
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -36,12 +37,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TREE: ${{ github.event.head_commit.tree_id }}
+          PROOF: passed-windows-${{ github.event.head_commit.tree_id }}
         run: |
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows.yml/runs?status=success&per_page=100" \
-            --jq "[.workflow_runs[] | select(.head_commit.tree_id == \"$TREE\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .html_url][0] // empty")" || run=""
+          # only from this repository: anybody can make a run of a fork say anything
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$PROOF&per_page=100" \
+            --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $GITHUB_REPOSITORY_ID) | .workflow_run.id][0] // empty")" || run=""
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "${run:-No run with these files has passed yet.}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "${run:+Passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/}${run:-No $PROOF: testing.}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   test:
     name: Tests on ${{ matrix.os }} (${{ matrix.part }})
@@ -66,7 +68,7 @@ jobs:
         run: dotnet build windows -v q
       - name: What needs no Windows
         if: matrix.part == 'browser and core'
-        run: dotnet test windows/core.tests --no-build --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none
+        run: dotnet test windows/core.tests --no-build --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none -- RunConfiguration.TreatNoTestsAsError=true
       # Not at the same time as the others: these wait for real windows.
       - name: What uses windows and browsers
         if: ${{ !cancelled() }}
@@ -77,7 +79,7 @@ jobs:
           # The one that comes with Windows, because the other one has no command for its own certificates.
           powershell -NoProfile -ExecutionPolicy Bypass -File windows/desk.tests/site.ps1
           # A test that hangs is ended, and says which one it was.
-          dotnet test windows/desk.tests --no-build --filter $env:WHICH --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none
+          dotnet test windows/desk.tests --no-build --filter $env:WHICH --logger "console;verbosity=normal" --blame-hang-timeout 3m --blame-hang-dump-type none -- RunConfiguration.TreatNoTestsAsError=true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -142,3 +144,26 @@ jobs:
           name: look-${{ matrix.os }}
           path: dumps
           retention-days: 3
+
+  passed:
+    # Every test job must be in "needs". After a skipped, failed or cancelled one there is no proof.
+    name: Passed
+    needs: [test, setup]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: files
+        shell: bash
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"      # in a pull request: of its merge with main, which is what was tested
+          echo "$tree" > passed.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passed-windows-${{ steps.files.outputs.tree }}
+          path: passed.txt
+          retention-days: 7
+          overwrite: true      # when the run is started again
